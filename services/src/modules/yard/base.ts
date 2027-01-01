@@ -9,7 +9,7 @@ import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { set, soon } from "../clock/contract.ts";
 import { active, type Saved, savedIn } from "../work/contract.ts";
-import { type Answer, type Deed, isWork, keyOf, type Line, rests, SAID, saidOf, sentAt, stemOf, type Task as Flow, turnsOf } from "./flow.ts";
+import { type Answer, type Deed, isWork, keyOf, kinOf, type Line, rests, SAID, saidOf, sentAt, stemOf, type Task as Flow, turnsOf, unsettled } from "./flow.ts";
 import { editsOf, type Goal, isCommit, isEdit, leadOf, readyOf, termsOf, type Tree, treeOf } from "./tree.ts";
 
 export const NAME = "yard";
@@ -173,21 +173,26 @@ function editsSay(names: string[], answers: Full["answers"], sent: number): Answ
   if (open.length) return say(open, "early", mute ? `${mute.x}: ${mute.a.text}` : `${open.map(({ x }) => x).join(", ")}: открыт`);
   return fresh.some(({ a }) => a.word === "yes") ? say(fresh, "yes", prs) : say(fresh, "no", `${prs}: закрыт без слияния. Назови новый запрос, а не нужна правка — сдай «не выходит»`);
 }
-/** Действующие ответы. Вопрос узнают целиком (keyOf): о другом ответа просто нет. О правках он выводится из их записей. */
-function liveOf(ready: Deed["ready"], answers: Full["answers"], sent: number): Full["answers"] {
+/** Действующие ответы. Вопрос узнают целиком (keyOf): о другом ответа просто нет. О правках он выводится из их записей. «Нет» человека — об условии, а не о наборе правок: сменился только набор —
+ *  оно в силе, а решала с тех пор ведущая — спросят заново, и прежнее «да» о другом наборе уже не в счёт. */
+function liveOf(ready: Deed["ready"], { c, answers }: Pick<Full, "c" | "answers">, sent: number): Full["answers"] {
   const live = new Map(answers);
-  for (const l of ready) if (l.ask === "pr" && l.edits) { const says = editsSay(l.edits.split(", "), answers, sent); if (says) live.set(keyOf(l), says); else live.delete(keyOf(l)); }
+  for (const l of ready) {
+    const key = keyOf(l), own = answers.get(key), no = l.ask === "human" && !l.plan ? kinOf(answers, key).at(-1) : undefined;
+    const says = l.ask === "pr" && l.edits ? editsSay(l.edits.split(", "), answers, sent) : no?.word !== "no" || no.at < sent || no === own ? own : no.at > c.decided ? no : undefined;
+    if (says) live.set(key, says); else live.delete(key);
+  }
   return live;
 }
 /** Дело возвращают в работу из-за «нет»: круг засчитан каждой строке, что его сказала. */
 export function roundOps(tree: Tree, f: Full): Op[] {
   const { ready, answers } = deedOf(tree, f), sent = sentAt(f);
-  return ready.flatMap((l): Op[] => { const key = keyOf(l), a = answers.get(key); return a?.word === "no" && a.at >= sent ? [["UPDATE answers SET noes = ? WHERE n = ? AND row IN (SELECT value FROM json_each(?))", turnsOf(answers, key) + 1, f.c.n, JSON.stringify(l.ask === "pr" && l.edits ? l.edits.split(", ") : [key])]] : []; });
+  return ready.flatMap((l): Op[] => { const key = keyOf(l), a = answers.get(key); return a?.word === "no" && a.at >= sent ? [["UPDATE answers SET noes = ? WHERE n = ? AND row IN (SELECT value FROM json_each(?))", turnsOf(answers, key) + 1, f.c.n, JSON.stringify(l.ask === "pr" && l.edits ? l.edits.split(", ") : [...f.answers.keys()].filter((k) => stemOf(k) === stemOf(key)))]] : []; });
 }
 /** Дело глазами правила хода: действующие строки, ответы и сроки — от дела и его целей. У поручения строк нет: примет его та, кто дала. Готово оно, пока каждая действующая строка —
  *  «да», а ведущая не велела делать дальше: сменили условия или правку, ушло число — и готовым оно уже не считается. */
 export function deedOf(tree: Tree, { c, tasks, answers }: Full): Deed {
-  const ready = c.tag === null ? [] : readyOf(tree, { ...c, tag: c.tag }), sent = sentAt({ tasks }), live = liveOf(ready, answers, sent);
+  const ready = c.tag === null ? [] : readyOf(tree, { ...c, tag: c.tag }), sent = sentAt({ tasks }), live = liveOf(ready, { c, answers }, sent);
   const holds = c.bid === null && ready.every((l) => { const a = live.get(keyOf(l)); return a?.word === "yes" && (!!l.plan || a.at >= sent); });
   return { ready, tasks, answers: live, after: c.after, decided: c.decided, bid: c.bid !== null, good: holds ? c.good : null, terms: termsOf(goalOf(tree, c.tag), c.pace) };
 }
@@ -276,12 +281,14 @@ export const taskOp = (n: number, t: Fresh, now: number): Op => ["INSERT INTO ta
 /** Задача кончена. */
 export const overOp = (k: number, end: NonNullable<Task["end"]>, line: string | null, now: number): Op => ["UPDATE tasks SET over = ?, end = ?, line = coalesce(?, line), told = 0 WHERE k = ? AND over IS NULL", now, end, line, k];
 export const answerOp = (n: number, row: string, a: Answer): Op => ["INSERT OR REPLACE INTO answers (n, row, word, text, at, since, noes) VALUES (?, ?, ?, ?, ?, ?, ?)", n, row, a.word, a.text, a.at, a.since, a.noes];
-/** Человек сказал words о деле f и ни на что не ответил — к чему слова, говорит key (SAID): срока у открытого вопроса больше нет, а слова, вслед за прежними, помнит дело (unsettled).
+/** Человек сказал words о деле f и ни на что не ответил — к чему слова, говорит key (SAID): срока у открытого вопроса больше нет, а слова, вслед за теми, что ещё в силе, помнит дело (unsettled).
  *  Возразил о готовом — погасло и всё, что он принял раньше, молчанием или сам, даже если такой строки у дела сейчас нет: её спросят снова. */
-export const saidOps = ({ c: { n }, tasks, answers }: Full, key: string, words: string, now: number): Op[] => [
-  ["UPDATE tasks SET till = NULL, word = NULL, heard = ? WHERE n = ? AND kind = 'ask' AND over IS NULL", now, n], answerOp(n, key, { word: "early", text: [answers.get(key)?.text, words].filter(Boolean).join(" · "), at: now, since: now, noes: 0 }),
-  ...(key === SAID.row ? [["UPDATE answers SET word = 'early', text = '', at = 0 WHERE n = ? AND word = 'yes' AND row IN (SELECT value FROM json_each(?))", n, JSON.stringify(tasks.flatMap((t) => (t.kind === "ask" && t.row !== null && saidOf(t.row) === SAID.row ? t.row : [])))] as Op] : []),
-];
+export function saidOps(tree: Tree, f: Full, key: string, words: string, now: number): Op[] {
+  const { c: { n }, tasks, answers } = f, asked = tasks.flatMap((t) => (t.kind === "ask" && t.row !== null && saidOf(t.row) === SAID.row ? t.row : [])), rows = [...asked, ...deedOf(tree, f).ready.flatMap((l) => (l.ask === "human" && !l.plan ? keyOf(l) : []))];
+  const had = key === SAID.row && rows.length && rows.every((row) => unsettled(f, row) === undefined) ? "" : answers.get(key)?.text;
+  return [["UPDATE tasks SET till = NULL, word = NULL, heard = ? WHERE n = ? AND kind = 'ask' AND over IS NULL", now, n], answerOp(n, key, { word: "early", text: [had, words].filter(Boolean).join(" · "), at: now, since: now, noes: 0 }),
+    ...(key === SAID.row ? [["UPDATE answers SET word = 'early', text = '', at = 0 WHERE n = ? AND word = 'yes' AND row IN (SELECT value FROM json_each(?))", n, JSON.stringify(asked)] as Op] : [])];
+}
 /** Сказанное к вопросам ведущей решено: человек на такой ответил, или она велела делать. */
 export const settledOp = (n: number): Op => ["DELETE FROM answers WHERE n = ? AND row = ?", n, SAID.own];
 /** Дело, каким оно заводится; номер ему дадут записи. */
