@@ -348,6 +348,18 @@ describe("слова GitHub и CI", () => {
     for (let i = 0; i < 3; i++) await x.run(Date.now() + 11 * MIN);
     expect([x.m.read.filter((r) => r.to === W).map((r) => r.frame.text), (await x.get(id)).who]).toEqual([[expect.stringContaining(`запрос team/site#8 ${word}`)], W]);
   });
+  // чьё: приёмка code-triage, 1 янв. 2027
+  it("работница сама слила запрос и тут же сдаёт: слово о слиянии сдачу не останавливает", async () => {
+    const x = await moored(), id = await x.does(R, { do: "case", title: "Столб", ready: [MERGE] });
+    await x.run();
+    await x.does(W, { do: "say", ticket: id, line: "открыла", links: ["team/site#8"] });
+    await x.run();
+    x.prs.set(8, shut(true));
+    await says(x, "merged");
+    expect(await x.act(W, { do: "done", ticket: id, line: "слила" })).toMatchObject({ ok: true });
+    await x.run();
+    expect((await x.get(id)).end).toBe("done");
+  });
   it("запрос закрыли без слияния, и дело встало, а потом его всё же открыли и слили: вставшее идёт дальше само", async () => {
     const x = await moored({ pace: { rounds: 1 }, ready: [MERGE] }), id = await x.does(R, { do: "case", title: "Столб" });
     x.prs.set(8, shut(false));
