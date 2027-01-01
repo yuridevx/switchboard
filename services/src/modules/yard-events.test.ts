@@ -85,13 +85,14 @@ describe("проход", () => {
   });
 
   it.each([
-    ["Worker умер, не успев обратиться к машине", async (x: Site) => { await drop(x.s.env, x.s.fleet, { prefix: "yard/site/call/" }); }],
-    ["машина сделала, а ответ до служб не дошёл", async (x: Site) => { const { answer } = x.s.state; x.s.state.answer = (f) => { const r = answer(f); return f.type === "role.wake" ? fail(f.id!, "timeout") : r; }; await x.run(); x.s.state.answer = answer; }],
-  ])("эталон 22 · %s: через предел проход обращается снова — сессия одна, номер ввода тот же", async (_name, fall) => {
+    ["Worker умер, не успев обратиться к машине", undefined, async (x: Site) => { await drop(x.s.env, x.s.fleet, { prefix: "yard/site/call/" }); }],
+    ["машина сделала, а ответ до служб не дошёл", W, async (x: Site) => { const { answer } = x.s.state; x.s.state.answer = (f) => { const r = answer(f); return f.type === "role.wake" ? fail(f.id!, "timeout") : r; }; await x.run(); x.s.state.answer = answer; }],
+  ])("эталон 22 · %s: через предел проход обращается снова — сессия одна, номер ввода тот же", async (_name, who, fall) => {
     const x = await moored(), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" });
     await fire(x.s.env, x.s.fleet, x.outside, Date.now() + 1);
     await fall(x);
-    expect((await x.get(id)).who).toBeUndefined();
+    // открытую узнают по имени сразу: ждать повтора ей незачем
+    expect((await x.get(id)).who).toBe(who);
     await x.run(Date.now() + 13 * MIN);
     expect(await x.get(id)).toMatchObject({ state: "go", who: W });
     expect(x.s.state.sessions.filter((s) => s.callsign === W)).toHaveLength(1);

@@ -1,8 +1,8 @@
 // Решение прохода — чистое: мир на входе, на выходе записи одной пачкой, обращения наружу и ближайший час. Чем проход занят, выводится из записей, а не помнится:
 // задача без часа отправки — везти, ответа нет — спросить, ведущей нет — открыть. Поэтому Worker, умерший посреди, ничего не теряет: следующий проход решит то же.
-import { awake, bySerial, caseId, isUp, numberLink, WORKSHOP, YARD } from "@sb/protocol";
+import { awake, bySerial, caseId, isUp, numberLink, sessionName, WORKSHOP, YARD } from "@sb/protocol";
 import type { Op } from "../../records.ts";
-import { addOps, deedOf, editOps, type Full, goalOf, laid, nameOf, overOp, taskOp, withHuman } from "./base.ts";
+import { addOps, deedOf, editOps, type Full, goalOf, laid, nameOf, overOp, seatName, taskOp, withHuman } from "./base.ts";
 import { digestText, due, type News } from "./digest.ts";
 import { next, opened, seen } from "./flow.ts";
 import type { Slot } from "./pick.ts";
@@ -32,6 +32,8 @@ export function decide(w: World): Plan {
     log(kind, n, text, data = {}) { p.logs.push({ kind, n, text, data }); },
   };
   for (const f of w.open) step(w, f, p);
+  // ответ родился в этом же проходе: его везут, и ждущая нужна, пока не услышит
+  w.unsaid.push(...w.open.flatMap(({ c }) => (c.over !== null && c.asker ? [c] : [])));
   w.open = w.open.filter((f) => f.c.over === null);
   hands(w, p);
   for (const f of w.open) carry(w, f, p);
@@ -99,7 +101,9 @@ function carry(w: World, f: Full, p: Plan): void {
   if (!t || t.sent !== null || (c.tag === null && c.asker === t.who)) return;
   // только что решённая ещё без номера: её отвезёт следующий проход, он уже позван
   if (!t.k) return p.soon(now);
-  const row = t.who ? bySerial(w.sessions, t.who) : undefined;
+  // сессию открыли, а ответ машины не дошёл: её выдаёт имя. Не узнать — сдать задачу она не сможет
+  const row = t.who ? bySerial(w.sessions, t.who) : w.sessions.find((s) => s.by === YARD && s.spec.project === w.project && sessionName(s.callsign) === seatName(w.project, f, t));
+  if (!t.who && row?.serial) { t.who = row.serial; p.ops.push(["UPDATE tasks SET who = ? WHERE k = ?", row.serial, t.k]); }
   // остановил её человек — ведущая это уже слышит
   if (row?.state === "stopped" && !laid(row)) return;
   p.call(`send/${t.k}`, { n: c.n, k: t.k });
@@ -107,14 +111,14 @@ function carry(w: World, f: Full, p: Plan): void {
 }
 
 /** Молчащих остановить, ненужных убрать — только открытых службами. Ведущих не трогают никогда, с кем говорит человек — пока он говорит, а кого он остановил — тех вовсе.
- *  Нужна сессия, пока открыто её дело, пока ей не ответили и пока под ней стоит другая. */
+ *  Нужна сессия, пока открыто её дело, пока ей не ответили, пока под ней стоит другая и пока её не отпустил человек: пометку «с человеком» снимают, когда он отпустил. */
 function sweep(w: World, p: Plan): void {
   const { now, tree, sessions, open } = w, leads = new Set([...tree.of.values()].flatMap((g) => w.lead(g)?.serial ?? [])), named = new Set(w.def.tags.flatMap((t) => (t.lead ? t.name : [])));
   const needed = new Map<string, Full["c"] | undefined>([...sessions.map((s) => s.spec.under), ...[...w.unsaid, ...open.map((f) => f.c)].map((c) => c.asker)].flatMap((x) => (x ? [[x, undefined]] : [])));
   for (const { c, tasks } of open) if (c.good === null) for (const t of tasks) if (t.who) needed.set(t.who, c);
   for (const s of sessions) {
     if (!s.serial || s.spec.project !== w.project || leads.has(s.serial) || named.has(s.spec.name) || (s.by !== YARD && s.by !== WORKSHOP)) continue;
-    const c = needed.get(s.serial), { quiet } = termsOf(goalOf(tree, c?.tag ?? null), c?.pace), last = s.last ?? s.since, up = isUp(s.state), type = !needed.has(s.serial) && s.by === YARD ? "session.remove" : up ? "session.stop" : undefined;
+    const c = needed.get(s.serial), { quiet } = termsOf(goalOf(tree, c?.tag ?? null), c?.pace), last = s.last ?? s.since, up = isUp(s.state), type = !needed.has(s.serial) && s.by === YARD && !s.spec.human ? "session.remove" : up ? "session.stop" : undefined;
     // работа идёт или с ней говорит человек. Дело кончено — ушла бы сразу, но картина могла ещё не узнать о её ходе; у остановленной хода нет
     if (!type || (up && (s.state !== "idle" || awake(s, now))) || (s.state === "stopped" && !laid(s))) continue;
     const at = Math.max(withHuman(s, quiet), up ? last + (type === "session.remove" ? Math.min(quiet, FLIGHT_MS) : quiet) : 0);

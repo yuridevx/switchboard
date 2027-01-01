@@ -126,6 +126,11 @@ export const OPEN = "over IS NULL";
 export const deedOf = (tree: Tree, { c, tasks, answers }: Full): Deed => ({
   ready: readyOf(tree, { tag: c.tag ?? "", ...(c.place ? { place: c.place } : {}), ready: c.ready, links: c.links }), tasks, answers, after: c.after, decided: c.decided, good: c.good, terms: termsOf(goalOf(tree, c.tag), c.pace),
 });
+/** Имя сессии, которую открывают на задачу дела: его номер, а у приёмки — и которая она: вторая строка чужой сессии — вторая сессия. */
+export function seatName(project: string, { c, tasks }: Pick<Full, "c" | "tasks">, t: Pick<Task, "kind" | "row">): string {
+  const i = [...new Set(tasks.flatMap((x) => (x.kind === "judge" ? x.row! : [])))].indexOf(t.row ?? "");
+  return `${caseId(project, c.n)}${t.kind === "judge" ? `-judge${i > 0 ? `-${i + 1}` : ""}` : ""}`;
+}
 export const goalOf = ({ of, top }: Tree, tag: string | null): Goal => (tag && of.get(tag)) || top;
 
 /** Правка дела: поля, новые строки хронологии и записи рядом — задачи, ответы. */
