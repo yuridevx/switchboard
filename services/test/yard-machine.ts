@@ -106,6 +106,7 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
       switch (f.type) {
         case "role.wake": {
           if (!s && !x.spec) return no(f, "no_session", c);
+          if (s && x.spec?.project && s.spec.project !== x.spec.project) return no(f, "name_taken", c, s);
           if (s && s.state === "failed") return no(f, "failed", c, s);
           if (s && !takesMessages(s.state)) return no(f, "stopped", c, s);
           if (!s) {
