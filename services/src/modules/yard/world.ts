@@ -2,26 +2,26 @@
 // цель, что красное и кому следующая рука. Записей и сети дальше этого файла у решений нет.
 import { askerOf, bySerial, caseOf, type SessionRow, type YardEnd, type YardWord } from "@sb/protocol";
 import { type Shot, shots } from "../work/contract.ts";
-import { caseIn, cut, deedOf, type Full, fullOf, goalOf, OPEN, READ, type Seated, type Yard } from "./base.ts";
+import { caseIn, cut, deedOf, type Full, fullOf, goalOf, OPEN, READ, type Say, type Seated, type Yard } from "./base.ts";
 import { isWork, next, opened } from "./flow.ts";
 import { pick, type Red, type Slot, type Want } from "./pick.ts";
 import { type Goal, numbersIn, placeOf } from "./tree.ts";
 
-/** ends — чем кончились дела, которых ждут открытые; told — что ведущим сказано; calls — обращения в пути; unsaid — ответы, что ещё не отвезли; calm — до этого часа красным
+/** ends — чем кончились дела, которых ждут открытые; told — что ведущим сказано; calls — обращения в пути; unsaid и says — ответы и слова, что ещё не отвезли; calm — до этого часа красным
  *  числам рук не дают. */
 export type World = Omit<Yard, "sessions"> & {
-  now: number; rev: number; calm: number; sessions: SessionRow[]; shot: ReadonlyMap<string, Shot>; open: Full[]; unsaid: Full["c"][]; ends: ReadonlyMap<number, { over: number | null; end: YardEnd | null; links: string[] }>;
+  now: number; rev: number; calm: number; sessions: SessionRow[]; shot: ReadonlyMap<string, Shot>; open: Full[]; unsaid: Full["c"][]; says: Say[]; ends: ReadonlyMap<number, { over: number | null; end: YardEnd | null; links: string[] }>;
   told: { who: string; key: string; first: number; at: number }[]; calls: ReadonlyMap<string, number>; lead: (g: Goal) => Seated | undefined;
 };
 export async function worldOf(y: Yard, now: number): Promise<World> {
   // сессии и снимки — раньше записей: решение держится на номере правки, а он читается вместе с делами
   const [sessions, shot] = await Promise.all([y.sessions(), shots(y.env, y.fleet, y.project)]);
-  const [rev, def, told, calls, unsaid, ends, ...rows] = await y.d.batch([
-    ["SELECT n FROM rev"], ["SELECT calm FROM def"], ["SELECT * FROM told"], ["SELECT * FROM calls"], ["SELECT * FROM cases WHERE over IS NOT NULL AND answer IS NOT NULL"],
+  const [rev, def, told, calls, says, unsaid, ends, ...rows] = await y.d.batch([
+    ["SELECT n FROM rev"], ["SELECT calm FROM def"], ["SELECT * FROM told"], ["SELECT * FROM calls"], ["SELECT * FROM says ORDER BY id"], ["SELECT * FROM cases WHERE over IS NOT NULL AND answer IS NOT NULL"],
     // номер — полный или короткий; буква «y» бывает и в имени проекта
     [`SELECT n, over, end, links FROM cases WHERE end = 'dup' OR n IN (SELECT CAST(substr(named, 2) AS INTEGER) FROM (SELECT replace(json_extract(x.value, '$.ask'), ?, 'y') AS named FROM cases c, json_each(c.ready) x WHERE c.${OPEN}) WHERE named GLOB 'y[1-9]*')`, `${y.project}-y`], ...READ(OPEN),
-  ]) as unknown as [{ n: number }[], { calm: number }[], World["told"], { id: string; at: number }[], Parameters<typeof caseIn>[0][], { n: number; over: number | null; end: YardEnd | null; links: string }[], ...Parameters<typeof fullOf>];
-  return { ...y, now, rev: rev[0]!.n, calm: def[0]!.calm, sessions, shot, open: fullOf(...rows), unsaid: unsaid.map(caseIn), ends: new Map(ends.map((x) => [x.n, { ...x, links: JSON.parse(x.links) as string[] }])), told, calls: new Map(calls.map((x) => [x.id, x.at])), lead: await y.leads(sessions) };
+  ]) as unknown as [{ n: number }[], { calm: number }[], World["told"], { id: string; at: number }[], Say[], Parameters<typeof caseIn>[0][], { n: number; over: number | null; end: YardEnd | null; links: string }[], ...Parameters<typeof fullOf>];
+  return { ...y, now, rev: rev[0]!.n, calm: def[0]!.calm, sessions, shot, open: fullOf(...rows), says, unsaid: unsaid.map(caseIn), ends: new Map(ends.map((x) => [x.n, { ...x, links: JSON.parse(x.links) as string[] }])), told, calls: new Map(calls.map((x) => [x.id, x.at])), lead: await y.leads(sessions) };
 }
 export const shown = (v: number): string => String(Number(v.toPrecision(6)));
 /** Взята ли цель: её главное число в цели. Числа нет или оно не снято — не взята. */

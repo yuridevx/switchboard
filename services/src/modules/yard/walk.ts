@@ -1,7 +1,7 @@
 // Ходы одного дела: подряд, пока следующий не ждёт часа, ответа, ведущую или руку. Решено — запись и память меняются вместе: за делом в том же проходе решают, кому рука.
 import { askerOf, bySerial, caseId, YARD, type YardWord } from "@sb/protocol";
 import type { Plan } from "./decide.ts";
-import { answerOp, type Case, cut, deedOf, type Edit, type Fresh, type Full, goalOf, overOp, type Task, taskOp } from "./base.ts";
+import { answerOp, type Case, cut, deedOf, dueText, type Edit, type Fresh, type Full, goalOf, overOp, sayOp, type Task, taskOp } from "./base.ts";
 import { answered, type Line, next, type Tell } from "./flow.ts";
 import { caseSays, numberSays, sentAt, type World } from "./world.ts";
 
@@ -52,7 +52,7 @@ export function walk(w: World, f: Full, plan: Plan): Edit {
       const by = move.do === "due" ? `возражений нет: ${t.or}` : "возражений нет", how = l || move.do === "due" ? "done" as const : "lost" as const;
       ops.push(overOp(t.k, how, by, now));
       Object.assign(t, { over: now, end: how, line: by });
-      if (l) put(l, "yes", by); else plan.say(t.by, t.k, `${id} «${c.title}»: ${move.do === "due" ? `человек не возразил — делай, как сказала: ${t.or}` : "человек не ответил — решай сама"}`);
+      if (l) put(l, "yes", by); else ops.push(sayOp(c.n, t.by, "word", `${id} «${c.title}»: ${move.do === "due" ? `человек не возразил — делай, как сказала: ${t.or}` : "человек не ответил — решай сама"}`, now));
       continue;
     } else if (move.do === "good") { change({ good: now }); line("готово: каждая строка — «да»"); plan.log("good", c.n, c.title, { tag: c.tag, since: c.since }); continue; }
     else if (move.do === "over") { change({ over: now, end: "done" }); line("сделано"); plan.log("over", c.n, c.title, { tag: c.tag, since: c.since }); plan.soon(now); }
@@ -62,18 +62,16 @@ export function walk(w: World, f: Full, plan: Plan): Edit {
 }
 /** Новая задача в памяти: такая же, какой ляжет в записи. */
 export const madeTask = (n: number, t: Fresh, now: number): Task => ({ k: 0, n, row: null, at: now, sent: null, heard: now, till: null, or: null, options: null, cond: null, told: false, over: null, end: null, line: null, ...t });
-const DUE = "Срок пришёл: ";
 /** Срок задачи пришёл: её отвезут снова — словами срока. С этого мига она новая и для памяти прохода: иначе в нём же сказали бы, что она давно не доходит. */
 export function dueOp(t: Task, now: number): NonNullable<Edit["ops"]>[number] {
-  Object.assign(t, { text: `${DUE}${t.or ?? ""}`, till: null, or: null, cond: null, heard: now, at: now, sent: null, told: false });
+  Object.assign(t, { text: dueText(t.or), till: null, or: null, cond: null, heard: now, at: now, sent: null, told: false });
   return ["UPDATE tasks SET till = NULL, word = NULL, cond = NULL, heard = ?1, at = ?1, sent = NULL, told = 0, text = ?2 WHERE k = ?3", now, t.text, t.k];
 }
-export const isDue = (t: Pick<Task, "text">): boolean => t.text.startsWith(DUE);
 
 /** Что сказать работнику: слова ведущей, иначе — «нет» его строки, иначе сделать дело или написать замысел. */
 export const wordsFor = (c: Case, move: { kind: "plan" | "do"; line?: Line; words?: string }): string => c.bid
   ?? (move.line ? `строка «${move.line.text}» — «нет»${move.words ? `: ${move.words}` : ""}. Исправь и сдай снова` : move.kind === "plan" ? "напиши замысел: что сделаешь и как. Самого дела не начинай: замысел сначала примут" : "сделай дело");
 function told(id: string, title: string, { why, text, line }: Tell): string {
   const more = text ? `: ${cut(text)}` : "", head = `${id} «${title}»`;
-  return { silent: `${head}: та, в чьих руках задача, давно молчит`, back: `${head} вернулось без решения${more}`, rounds: `${head}: круги вышли, строка «${line?.text}» — «нет»${more}`, early: `${head}: строка «${line?.text}» слишком долго отвечает «рано»${more}` }[why];
+  return { silent: `${head}: та, в чьих руках задача, давно молчит`, back: line ? `${head}: приёмка строки «${line.text}» вернулась без решения${more}. Спросить снова — {do: "edit", ticket, in: "1m"}` : `${head} вернулось без решения${more}`, rounds: `${head}: круги вышли, строка «${line?.text}» — «нет»${more}`, early: `${head}: строка «${line?.text}» слишком долго отвечает «рано»${more}` }[why];
 }

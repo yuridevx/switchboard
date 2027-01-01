@@ -944,7 +944,7 @@ export class Session {
     return (this.state === "idle" && !this.tasks.length && !this.events.armed("told")) || this.state === "stopped" || this.state === "failed";
   }
 
-  /** Что не даёт компьютеру под сессией уснуть, словами; ничего — null. Остановленную и упавшую поднимает просьба: ждать на компьютере им нечего. */
+  /** Что не даёт компьютеру под сессией уснуть, а службе — её остановить, словами; ничего — null. Остановленную и упавшую поднимает просьба: ждать на компьютере им нечего. */
   get occupied(): string | null {
     if (!isUp(this.state)) return null;
     if (!this.free) return "идёт ход или фоновая работа";
@@ -1343,6 +1343,11 @@ export class Session {
     this.events.post({ t: "start", cause: { why: "asked", ...(by ? { by } : {}) } });
     const up = this.risen(was, failed);
     await Promise.race([up, this.k.onProxy(() => up, READ_MS)]);
+  }
+
+  /** Просят только спокойную: занята — отказ. Знает это одна машина: взятый ввод в картине ещё не виден. */
+  quiet(): void {
+    if (this.occupied) throw new Refusal("busy", `${this.callsign}: ${this.occupied}`);
   }
 
   /** Остановка: желаемое — «остановлена»; идущий запуск отменяется, ход прерывается, процесс снимается ступенями. */

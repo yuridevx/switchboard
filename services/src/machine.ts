@@ -1,6 +1,6 @@
 // Дорога к машине одна: любой кадр служб машине уходит отсюда — и запрос, который принял вход, и просьба самой службы (мастерская, память
 // проекта, ключи, книга, ответ человека из Telegram). Здесь же адрес части машины по цели запроса и предел ожидания.
-import { CALL_MS, checkOutcome, checkRun, type Command, contract, deliverTo, errFields, type Frame, newId, Refusal, type Reply, within } from "@sb/protocol";
+import { CALL_MS, checkOutcome, checkRun, type Command, contract, deliverTo, errFields, fail, type Frame, newId, Refusal, type Reply, within } from "@sb/protocol";
 import type { Outside } from "./env.ts";
 
 type To = Pick<Outside, "platform">;
@@ -22,6 +22,9 @@ export async function send(w: To, fleet: string, frame: Frame & { to: string }):
 
 /** Адресат кадра не получил: его нет на связи. Кадр ушёл, а связь оборвалась до ответа — другое: повтор задвоил бы просьбу. */
 export const asleep = (r: Reply | null): boolean => r?.error === "offline" && !r.sent;
+
+/** Дошла ли просьба, неизвестно: ответа не дождались или связь оборвалась после отправки. Это не отказ: такую повторяют с тем же номером. */
+export const unsure = (r: Reply | null): boolean => r?.error === "timeout" || !!r?.sent;
 
 /** Кадр машине, как она есть: без связи — слово offline. Мимо хозяина спящих ходит только он сам. Запрос Keeper идёт её Keeper, какой бы адрес
  *  машины ни назвал вызывающий. */
@@ -47,13 +50,10 @@ export async function standing(w: To, fleet: string, circle: readonly string[], 
   return `@${m.name}`;
 }
 
-/** Запрос машине от имени службы from: ответ или слова отказа. */
-export async function ask(w: To, fleet: string, trace: string, from: string, frame: Record<string, unknown> & { type: string; to: string }): Promise<{ ok: true; result?: unknown } | { ok: false; why: string }> {
-  try {
-    return { ok: true, result: await relay(w, fleet, trace, from, frame) };
-  } catch (e) {
-    return { ok: false, why: e instanceof Refusal ? `${e.word}${e.why ? `: ${e.why}` : ""}` : errFields(e).why ?? String(e) };
-  }
+/** Запрос машине от имени службы from. Исходов три: взяла, отказала словом, неизвестно (unsure). */
+export async function ask(w: To, fleet: string, trace: string, from: string, frame: Record<string, unknown> & { type: string; to: string }): Promise<{ ok: true; result?: unknown } | { ok: false; why: string; unsure?: true }> {
+  const id = newId("r"), r = await send(w, fleet, { ...frame, id, trace, from }).catch((e: unknown): Reply => (e instanceof Refusal ? fail(id, e.word, e.why) : fail(id, "timeout", errFields(e).why ?? String(e))));
+  return !r || r.ok ? { ok: true, result: r?.result } : { ok: false, why: `${r.error}${r.why ? `: ${r.why}` : ""}`, ...(unsure(r) ? { unsure: true } : {}) };
 }
 
 /** Команда определения на её машине от имени from: проверка проекта, мера числа, команда срока. Ответ — итог запуска, чем он кончился словами (end) и непустые

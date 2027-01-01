@@ -38,7 +38,9 @@ export function next(d: Deed, now: number): Step {
   /** Первая строка без «да» после сдачи — ход о ней; все «да» — хода нет. */
   const asked = (of: Line[], sent: number, kind: "plan" | "do"): Step | undefined => {
     for (const line of of) {
-      const a = d.answers.get(line.text);
+      const a = d.answers.get(line.text), left = d.tasks.findLast((t) => t.kind === "judge" && t.row === line.text && t.end === "lost" && t.over! >= sent && t.over! > d.decided);
+      // приёмка вернулась без решения — ведущей, как и работа: звать ту же снова и снова некому
+      if (left && (!a || a.at < sent)) return stuck("back", left.line ?? "", line);
       if (!a || a.at < sent) return { move: { do: "ask", line }, ...(a?.word === "early" && a.since >= sent && now - a.since >= terms.early ? { tell: { why: "early" as const, text: a.text, line } } : {}) };
       if (a.word === "yes") continue;
       if (a.word === "no") return round(kind, line, a);
@@ -76,13 +78,13 @@ export function answered(was: Answer | undefined, word: YardWord, text: string, 
 }
 
 /** Что с делом — человеку и сессиям: состояние, ступень и слова о том, что сейчас. */
-export function seen(d: Deed, now: number): { state: YardState; stage: YardStage; line?: Line; till?: number } {
+export function seen(d: Deed, now: number): { state: YardState; stage: YardStage; line?: Line; till?: number; tell?: Tell } {
   const { move, tell } = next(d, now), open = opened(d), last = lastWork(d), row = open?.row ? d.ready.find((l) => l.text === open.row) : undefined;
   if (open) return { state: open.kind === "ask" ? "you" : "go", stage: open.kind === "plan" || row?.plan ? "plan" : open.kind === "do" ? "work" : "judge", ...(row ? { line: row } : {}), ...(open.till !== null ? { till: open.till } : {}) };
   const planned = !last ? d.ready.some((l) => l.plan) : last.kind === "plan";
   switch (move.do) {
     case "give": return { state: "next", stage: move.kind === "plan" ? "plan" : "work", ...(move.line ? { line: move.line } : {}) };
-    case "stuck": return { state: "stuck", stage: tell?.line && !planned ? "judge" : planned ? "plan" : "work", ...(tell?.line ? { line: tell.line } : {}) };
+    case "stuck": return { state: "stuck", stage: tell?.line && !planned ? "judge" : planned ? "plan" : "work", tell, ...(tell?.line ? { line: tell.line } : {}) };
     case "ask": return { state: "wait", stage: move.line.plan ? "plan" : "judge", line: move.line };
     case "good": case "over": return { state: "watch", stage: "watch" };
     case "wait": case "due": case "lapse": {

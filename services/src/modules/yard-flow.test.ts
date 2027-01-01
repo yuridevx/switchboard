@@ -66,6 +66,11 @@ describe("ход дела", () => {
     expect(next(deed({ tasks }), 60)).toEqual({ move: { do: "stuck" }, tell: { why: "back", text: "нет доступа" } });
     expect(next(deed({ tasks: [task({ over: 50, end: "lost" })] }), 60).move.do).toBe("stuck");
     expect(next(deed({ tasks, decided: 55 }), 60).move).toEqual({ do: "give", kind: "do" });
+    // приёмка — так же: упала или дважды промолчала — ту же не зовут снова и снова. Сдали новую правку — прежняя приёмка не в счёт
+    const judged = [done(50), task({ kind: "judge", row: B.text, over: 60, end: "lost", line: "сессия упала" })];
+    expect(next(deed({ ready: [B], tasks: judged }), 70)).toEqual({ move: { do: "stuck" }, tell: { why: "back", text: "сессия упала", line: B } });
+    expect(next(deed({ ready: [B], tasks: judged, decided: 65 }), 70).move).toEqual({ do: "ask", line: B });
+    expect(next(deed({ ready: [B], tasks: [...judged, done(80)] }), 90).move).toEqual({ do: "ask", line: B });
   });
   it("задача открыта: ждут её; назвала час — до него; молчит дольше early — слово ведущей", () => {
     expect(next(deed({ tasks: [task({ heard: 10 })] }), 60).move).toEqual({ do: "wait", till: 10 + DAY });
