@@ -36,6 +36,7 @@ const SCHEMA = [
   // ответ: row — на что. Строка «готово» — вопросом целиком (keyOf), с набором правок. Что известно о самой правке — под её именем: «да» — слита, «рано» — открыта, «нет» — забракована (text — словами)
   // или закрыта без слияния; строку pr выводят отсюда. Слова человека, которыми он вопроса не решил, — под SAID. at — 0: спросить сейчас; noes — сколько раз из-за этого возвращали в работу
   "CREATE TABLE IF NOT EXISTS answers (n INTEGER NOT NULL, row TEXT NOT NULL, word TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, since INTEGER NOT NULL, noes INTEGER NOT NULL, PRIMARY KEY (n, row))",
+  "CREATE INDEX IF NOT EXISTS answers_row ON answers (row)",
   // хронология: sys — строку написала служба
   "CREATE TABLE IF NOT EXISTS lines (n INTEGER NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL, text TEXT NOT NULL, sys INTEGER NOT NULL)",
   "CREATE INDEX IF NOT EXISTS lines_n ON lines (n)",
@@ -142,12 +143,12 @@ export const withMain = (project: string, seed: string): string => `WITH RECURSI
 const NOES = 12;
 /** Забракована ли правка: слова отказа о ней в силе. «Нет» без слов — закрыта без слияния. */
 const spurned = (a: Answer | undefined): boolean => a?.word === "no" && a.text !== "";
-/** Запись правки после события поверх прежней (was): words — слова отказа; over — решилось, слита или закрыта; ни того ни другого — открыли снова. Что стало с правкой, скажет GitHub: его спросят
- *  сейчас. Пусто — нового нет: об исходе уже знают, а забракованная и открытая снова забракована. */
-export function learnt(was: Answer | undefined, { words, over }: { words?: string; over?: boolean }, sent: number, now: number): Answer | undefined {
-  const live = was && was.at >= sent ? was : undefined, bad = spurned(live), noes = was?.noes ?? 0;
+/** Запись правки после события поверх прежней (was): words — слова отказа; end — слита («да») или закрыта («нет»); ни того ни другого — открыли снова. Что с правкой на самом деле, скажет GitHub: его
+ *  спросят сейчас. Пусто — нового нет: об этом исходе уже знают, а забракованная и открытая снова забракована. */
+export function learnt(was: Answer, { words, end }: { words?: string; end?: "yes" | "no" }, sent: number, now: number): Answer | undefined {
+  const live = was.at >= sent ? was : undefined, bad = spurned(live), { noes } = was;
   if (words) return { word: "no", text: [...(bad ? live!.text.split("\n").filter((x) => x !== words) : []), words].slice(-NOES).join("\n"), at: now, since: now, noes };
-  return (over ? live && !bad && live.word !== "early" : bad) ? undefined : { word: "early", text: "", at: 0, since: now, noes };
+  return (end ? !bad && live?.word === end : bad) ? undefined : { word: "early", text: "", at: 0, since: now, noes };
 }
 /** Ответ строки pr — из записей самих правок: сказанное о правке одно, как бы ни менялись набор и слова строки. Забракована хоть одна — «нет» словами о каждой такой; о какой-то после сдачи ещё не
  *  спрошено — ответа нет; открыта — «рано»; слита хоть одна (коммит слит уже) — «да»; закрыты все — «нет». */
@@ -235,10 +236,12 @@ export const goalOf = ({ of, top }: Tree, tag: string | null): Goal => (tag && o
 export type Edit = { set?: Partial<Omit<Case, "n" | "rev" | "moved">>; lines?: { text: string; by: string; sys?: boolean }[]; ops?: Op[] };
 const stored = (v: unknown) => (v === undefined || v === null ? null : typeof v === "boolean" ? Number(v) : typeof v === "object" ? JSON.stringify(v) : (v as string | number));
 export const lineOps = (n: number, lines: NonNullable<Edit["lines"]>, now: number): Op[] => lines.map((l) => ["INSERT INTO lines (n, at, by, text, sys) VALUES (?, ?, ?, ?, ?)", n, now, l.by, l.text, l.sys ? 1 : 0]);
+/** У каждой названной делу правки — своя запись, с этого мига: события о ней найдут дело и тогда, когда её на время сняли. n — дело; нет — только что заведённое. */
+export const namedOps = (links: string[], now: number, n?: number): Op[] => { const prs = editsOf(links).filter((x) => !isCommit(x)); return prs.length ? [[`INSERT OR IGNORE INTO answers (n, row, word, text, at, since, noes) SELECT ${n ?? "(SELECT max(n) FROM cases)"}, value, 'early', '', 0, ?, 0 FROM json_each(?)`, now, JSON.stringify(prs)]] : []; };
 /** Правка дела записями пачки. */
 export const editOps = (n: number, e: Edit, now: number): Op[] => {
   const set = { ...e.set, moved: now, rev: newId("y") };
-  return [[`UPDATE cases SET ${Object.keys(set).map((k) => `${k} = ?`).join(", ")} WHERE n = ?`, ...Object.values(set).map(stored), n], ...lineOps(n, e.lines ?? [], now), ...(e.ops ?? [])];
+  return [...namedOps(e.set?.links ?? [], now, n), [`UPDATE cases SET ${Object.keys(set).map((k) => `${k} = ?`).join(", ")} WHERE n = ?`, ...Object.values(set).map(stored), n], ...lineOps(n, e.lines ?? [], now), ...(e.ops ?? [])];
 };
 /** Час правки прочитанного дела — позже каждой его задачи: сказанное о ней не должно выйти сказанным до неё, хотя бы проход и правку записали в один миг или по разным часам. */
 export const after = ({ tasks }: Pick<Full, "tasks">): number => Math.max(Date.now(), ...tasks.map((t) => t.at + 1));
@@ -282,6 +285,7 @@ export function addOps(c: Parameters<typeof newCase>[0], o: { tasks?: Fresh[]; l
   return [
     [`INSERT INTO cases (${keys.join(", ")}) VALUES (${keys.map(() => "?").join(", ")}) RETURNING n`, ...Object.values(all).map(stored)],
     ...(o.lines ?? []).map((l): Op => [`INSERT INTO lines (n, at, by, text, sys) SELECT ${it}, ?, ?, ?, ?`, now, l.by, l.text, l.sys ? 1 : 0]),
+    ...namedOps(all.links, now),
     ...(o.author ? [[`INSERT INTO authors (n, who) SELECT ${it}, ?`, o.author] as Op] : []),
     ...(o.tasks ?? []).map((t): Op => { const [sql, , ...rest] = taskOp(0, t, now); return [sql.replace("VALUES (?,", `SELECT ${it},`).replace(") RETURNING", " RETURNING"), ...rest]; }),
   ];

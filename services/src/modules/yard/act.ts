@@ -99,9 +99,9 @@ const lift = (c: Call, f: Full, line: string | null, text: string, { heir, inste
     : t.who !== c.me.who && t.who !== heir ? [sayOp(f.c.n, t.who ?? seatName(c.y.project, f, t), "stop", text, c.now)] : [])]));
 /** Сдано: замысел или работа, и сейчас дела не делает никто — его принимают, о нём спросили, оно ждёт рук или стоит под присмотром. */
 const handed = (f: Full): boolean => !isWork(opened(f)) && lastWork(f)?.end === "done";
-/** Вернуть дело в работу словами words: открытое у него снято (off), круги считают заново, а что спрашивали у человека, кроме готового, решено и без него. who — кому: прежней названной больше
- *  нет — работнику. */
-const rework = (c: Call, f: Full, words: string, off: Op[], who = bySerial(c.sessions, f.c.who)?.serial ?? null): { set: NonNullable<Edit["set"]>; ops: Op[] } => ({ set: { decided: c.now, bid: onto(f, "do", words), who }, ops: [...off, ["UPDATE answers SET noes = 0 WHERE n = ?", f.c.n], settledOp(f.c.n, [SAID.own])] });
+/** Вернуть дело в работу словами words: открытое у него снято (off), круги считают заново; о чём ведущая спрашивала человека, решено и без него. who — кому: прежней названной больше нет —
+ *  работнику. */
+const rework = (c: Call, f: Full, words: string, off: Op[], who = bySerial(c.sessions, f.c.who)?.serial ?? null): { set: NonNullable<Edit["set"]>; ops: Op[] } => ({ set: { decided: c.now, bid: onto(f, "do", words), who }, ops: [...off, ["UPDATE answers SET noes = 0 WHERE n = ?", f.c.n], ...(questionOf(f)?.row === null ? [settledOp(f.c.n, [SAID.own])] : [])] });
 /** Вопрос человеку поверх того, на который он не ответил: слова прежнего и, не названо своих, его варианты. О прежнем он говорил — срока нет и у нового: молчание не решит и его. */
 const asking = ({ i, me }: Call, f: Full, words: string, term: ReturnType<typeof termIn>): Fresh => {
   const options = i.options ?? questionOf(f)?.options;

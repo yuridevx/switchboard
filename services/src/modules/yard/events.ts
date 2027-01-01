@@ -55,15 +55,15 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: HookEvent):
 }
 /** Дела с этими правками: строка в хронологию, а сказанное ложится в запись самой правки — и тогда, когда её у дела на время сняли или строку о ней переписали: вернут — слова при ней. no — она
  *  отвечает «нет» этими словами, хотя бы до строки ещё не дошли: идёт приёмка или проверка; иначе GitHub спросят сейчас. Строки нет или работник ещё не сдал — слово делу. Кто ждёт саму правку,
- *  поставив себе час, — будят раньше него: решилось (over) или сломалось. */
-async function stir(y: Yard, edits: ReadonlySet<string>, text: string, by: string, { no, over }: { no?: string; over?: boolean }): Promise<number[]> {
-  const names = [...edits], its = ({ c }: Full) => (c.over === null ? editsOf(c.links).filter((x) => edits.has(x)) : []), all = await casesBy(y, `${OPEN} AND (links <> '[]' OR n IN (SELECT n FROM answers WHERE row IN (SELECT value FROM json_each(?))))`, JSON.stringify(names));
+ *  поставив себе час, — будят раньше него: решилось (end) или сломалось. */
+async function stir(y: Yard, edits: ReadonlySet<string>, text: string, by: string, { no, end }: { no?: string; end?: "yes" | "no" }): Promise<number[]> {
+  const names = [...edits], its = ({ c }: Full) => (c.over === null ? editsOf(c.links).filter((x) => edits.has(x)) : []), all = await casesBy(y, `${OPEN} AND n IN (SELECT n FROM answers WHERE row IN (SELECT value FROM json_each(?)))`, JSON.stringify(names));
   const words = no && cut(no.trim().replace(/\s*\n\s*/g, " · "), 1_000), landed: number[] = [], hers = all.filter((f) => its(f).length), lead = hers.length ? await y.leads(await y.sessions()) : undefined;
-  for (const { c: { n } } of all.filter((f) => hers.includes(f) || names.some((x) => f.answers.has(x)))) if (await revise(y, n, (f, now) => {
+  for (const { c: { n } } of all) if (await revise(y, n, (f, now) => {
     const mine = its(f), open = opened(f), sent = sentAt(f), busy = isWork(open);
-    const ops = busy || f.c.over !== null ? [] : names.flatMap((x): Op[] => { const was = f.answers.get(x), a = was || mine.includes(x) ? learnt(was, { words, over }, sent, now) : undefined; return a ? [answerOp(n, x, a)] : []; });
+    const ops = busy || f.c.over !== null ? [] : names.flatMap((x): Op[] => { const was = f.answers.get(x), a = was && learnt(was, { words, end }, sent, now); return a ? [answerOp(n, x, a)] : []; });
     if (!mine.length) return ops.length ? { ops } : undefined;
-    const waits = f.c.tag === null && open?.who === f.c.asker && (over || !!no) ? [soonOp(open, text, now)] : [], told = !busy && deedOf(y.tree, f).ready.some((l) => l.ask === "pr");
+    const waits = f.c.tag === null && open?.who === f.c.asker && (end || !!no) ? [soonOp(open, text, now)] : [], told = !busy && deedOf(y.tree, f).ready.some((l) => l.ask === "pr");
     return { lines: [{ text, by, sys: true }], ops: [...ops, ...waits, ...(words && !told && !waits.length ? wordOps(y, f, "word", `${caseId(y.project, n)}: ${mine.join(", ")}: ${words}`, now, { lead: lead?.(goalOf(y.tree, f.c.tag))?.serial }) : [])] };
   }) && hers.some((f) => f.c.n === n)) landed.push(n);
   if (all.length) await callPass(y);
@@ -87,7 +87,7 @@ export async function pr(env: Env, w: Outside, fleet: string, project: string, e
   });
   if (named.length) await callPass(y);
   const said = (words = "") => `${PR_WORD[e.outcome]}${e.by ? ` (${e.by})` : ""}${words && `: ${words}`}`;
-  await stir(y, new Set([e.pr]), `запрос ${e.pr} ${said(e.text && cut(e.text))}`, YARD, { ...(e.outcome === "changes" ? { no: said(e.text) } : {}), over: e.outcome === "merged" || e.outcome === "closed" });
+  await stir(y, new Set([e.pr]), `запрос ${e.pr} ${said(e.text && cut(e.text))}`, YARD, e.outcome === "changes" ? { no: said(e.text) } : { end: ({ merged: "yes", closed: "no", reopened: undefined } as const)[e.outcome] });
 }
 
 /** Ход сессии кончается, а задача в её руках без решения — ход вернуть со словами; сказано уже — задача уходит без ответа. Решение — сдала, назвала срок, идёт
