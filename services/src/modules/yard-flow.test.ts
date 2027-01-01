@@ -60,6 +60,13 @@ describe("ход дела", () => {
     const P = line("замысел принят", "human", { plan: true }), of = (answers: Record<string, Answer>) => next(deed({ ready: [P, A], tasks: [done(50)], answers }), 200).move;
     expect([of({}), of({ [keyOf(P)]: said("no", { text: "не то" }) }), of({ [keyOf(P)]: said("yes", { at: 10 }) })]).toEqual([{ do: "ask", line: P }, { do: "give", kind: "do", line: P }, { do: "ask", line: A }]);
   });
+  // чьё: репетиция переезда sbdev, 1 янв. 2027 — связь «ждёт другого» в мастерской держала тикет, а на Верфи руку давали сразу
+  it("ждёт другого дела — начнут после него; велела ведущая — и раньше; то дело сняли — слышит ведущая, а не работница", () => {
+    const C = line("кончено y2", "y2"), of = (o: Parameters<typeof deed>[0], now = 200) => next(deed({ ready: [A, C], ...o }), now), early = { [keyOf(C)]: said("early") };
+    expect([of({}).move, of({ answers: early }).move, of({ answers: { [keyOf(C)]: said("early", { at: 0 }) } }).move, of({ answers: { [keyOf(C)]: said("yes") } }).move]).toEqual([{ do: "ask", line: C }, { do: "wait", till: 100 + DAY }, { do: "ask", line: C }, { do: "give", kind: "do" }]);
+    expect([of({ answers: early, bid: true }).move, of({ answers: early }).tell]).toEqual([{ do: "give", kind: "do" }, undefined]);
+    for (const o of [{}, { tasks: [done(50)] }]) expect(of({ ready: [C], answers: { [keyOf(C)]: said("no", { text: "y2 снято" }) }, ...o })).toMatchObject({ move: { do: "stuck" }, tell: { why: "gone", text: "y2 снято" } });
+  });
   it("эталон 6 · под присмотром число ушло — то же дело снова в работе; не ушло — кончено в свой час; строки-числа нет — сразу; watch 0 — сразу", () => {
     const of = (now: number, word: Answer["word"], o: Partial<Deed> = {}) => next({ ...deed({ ready: [N], tasks: [done(50)], good: 150, answers: { [keyOf(N)]: said(word, { text: "7 при цели 5" }) } }), ...o }, now).move;
     expect(of(200, "yes")).toEqual({ do: "wait", till: 150 + 3 * DAY });
@@ -115,7 +122,7 @@ describe("ход дела", () => {
 });
 
 describe("эталон 1 · перебор состояний: тупика нет", () => {
-  const P = line("замысел", "session", { plan: true }), H = line("человек", "human"), LINES = [[], [A], [P, A], [A, B], [A, N], [P, A, H, N]];
+  const P = line("замысел", "session", { plan: true }), H = line("человек", "human"), C = line("кончено y2", "y2"), LINES = [[], [A], [P, A], [A, B], [A, N], [P, A, H, N], [C], [P, C, A]];
   const NOW = 10 * DAY, HOURS = [NOW - 5 * DAY, NOW - HOUR, NOW];
   const works = (kind: "plan" | "do") => HOURS.slice(0, 2).flatMap((over) => (["done", "no", "lost"] as const).map((end) => task({ kind, over, end })));
   const live = (row: string | null) => (["plan", "do", "judge", "ask"] as const).flatMap((kind) => HOURS.flatMap((heard) => [null, NOW - 1, NOW + 1].map((till) => task({ kind, row, heard, till }))));

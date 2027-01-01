@@ -216,8 +216,11 @@ describe("дело сделано или сдано: добавленная ра
     const { id } = await landed(place, "project", e), waits = await x.does("root@laptop", { do: "case", title: "Ждёт ночной", ready: [{ text: "ночная чинена", ask: id }] });
     await x.does("root@laptop", { do: "edit", ticket: id, ready: [N] });
     await x.run();
-    for (const n of [id, waits]) await x.does(`${n}@laptop`, { do: "done", ticket: n, line: "готово", links: [] });
-    for (let i = 0; i < 3; i++) await x.run(Date.now() + HOUR);
+    const hands = (n: string) => x.does(`${n}@laptop`, { do: "done", ticket: n, line: "готово", links: [] });
+    await hands(id);
+    for (let i = 0; i < 3 && !x.row(`${waits}@laptop`); i++) await x.run(Date.now() + HOUR);
+    await hands(waits);
+    await x.run();
     expect([(await x.get(id)).state, (await x.get(waits)).end]).toEqual(["watch", "done"]);
     const again = await landed(place, "project", e);
     expect([again.note, again.id === id]).toEqual([false, false]);

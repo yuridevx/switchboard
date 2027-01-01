@@ -269,14 +269,13 @@ describe("дело кончено, а работница ещё нужна", () 
 });
 
 // чьё: приёмка запроса, 31 дек. 2026 — на рабочем флоте три проекта с «y» в имени: их дела ждали бы друг друга вечно
-it.each(["pmy0yard", "Shop-Y2"])("дело ждёт другое у проекта, в чьём имени есть «y» или большая буква, — %s: полный номер и короткий; то кончено — и это готово", async (P) => {
+it.each(["pmy0yard", "Shop-Y2"])("дело ждёт другое у проекта, в чьём имени есть «y» или большая буква, — %s: полный номер и короткий; то кончено — начато и это, сняли — слышит ведущая", async (P) => {
   const x = await moored({}, [], P), open = (title: string, o: object = {}) => x.does("root@laptop", { do: "case", title, ...o }), over = async (id: string) => x.does(`${id}@laptop`, { do: "done", ticket: id, line: "сделала" });
-  const [one, two] = [await open("Первое"), await open("Второе")], full = await open("Ждёт первого", { ready: [{ text: "кончено", ask: one }] }), short = await open("Ждёт второго", { ready: [{ text: "кончено", ask: "y2" }] });
+  const [one, two, gone] = [await open("Первое"), await open("Второе"), await open("Третье", { in: "9h" })], never = await open("Ждёт снятого", { ready: [{ text: "кончено", ask: gone }] }), full = await open("Ждёт первого", { ready: [{ text: "кончено", ask: one }] }), short = await open("Ждёт второго", { ready: [{ text: "кончено", ask: "y2" }] });
+  await x.does("root@laptop", { do: "drop", ticket: gone, line: "не нужно" });
   await x.run();
-  for (const id of [full, short]) await over(id);
-  await x.run();
-  expect([one, two, ...(await Promise.all([full, short].map(async (id) => (await x.get(id)).ready[0]!.note)))]).toEqual([`${P}-y1`, `${P}-y2`, "ещё не кончено", "ещё не кончено"]);
-  for (const id of [one, two]) await over(id);
-  await x.run();
+  const now = (ids: string[]) => Promise.all(ids.map(async (id) => { const c = await x.get(id); return [c.state, c.step, !!x.row(`${id}@laptop`)]; }));
+  expect([one, two, ...(await now([full, short, never]))]).toEqual([`${P}-y1`, `${P}-y2`, ["wait", "кончено — «рано»: ещё не кончено", false], ["wait", "кончено — «рано»: ещё не кончено", false], ["stuck", `ждёт снятого — кончено: ${gone} снято`, false]]);
+  for (const ids of [[one, two], [full, short]]) { for (const id of ids) await over(id); await x.run(); }
   expect([(await x.get(full)).end, (await x.get(short)).end]).toEqual(["done", "done"]);
 });

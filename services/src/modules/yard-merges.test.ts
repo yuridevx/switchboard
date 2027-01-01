@@ -48,13 +48,11 @@ describe("сказано дважды, слито, ждут слитого", () 
   it("дело ждёт другого, а то слили, и не раз: слово — за последним основным, и правка, названная дублю потом, этого не сбивает", async () => {
     const x = await moored(), [dup, mid, main] = [await open(x, "Дубль", { in: "9h" }), await open(x, "И он дубль", { in: "9h" }), await open(x, "Основное")], waits = await open(x, "Ждёт дубля", { ready: [{ text: "дубль кончен", ask: dup }] });
     await x.run();
-    await hands(x, waits);
     for (const [a, b] of [[dup, mid], [mid, main]] as const) x.need(await merges(x, a, b));
     await pr(x.s.env, x.outside, x.s.fleet, "site", { pr: "team/site#9", outcome: "merged", body: `Закрывает: ${dup}`, by: "rev" } as Parameters<typeof pr>[4], "t1");
     await later(x, 31);
     expect([(await x.get(dup)).step, (await x.get(waits)).ready]).toEqual([`дубль ${mid}`, [expect.objectContaining({ word: "early", note: "ещё не кончено" })]]);
-    await hands(x, main);
-    await later(x, 1);
+    for (const id of [main, waits]) { await hands(x, id); await later(x, 1); }
     expect([(await x.get(main)).end, (await x.get(waits)).end]).toEqual(["done", "done"]);
   });
   it.each([["которое ждёт дубля", true], ["которого ждал дубль", false]] as const)("дубль слит с делом, %s: само себя дело не ждёт — строка снята, прочее цело", async (_, awaits) => {

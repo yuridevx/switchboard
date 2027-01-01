@@ -84,5 +84,5 @@ export function wordsFor(tree: Tree, f: Full, kind: "plan" | "do"): string {
 }
 function told(id: string, title: string, { why, text, line }: Tell): string {
   const more = text ? `: ${cut(text)}` : "", head = `${id} «${title}»`;
-  return { silent: `${head}: та, в чьих руках задача, давно молчит`, back: line ? `${head}: приёмка строки «${line.text}» вернулась без решения${more}. Спросить снова — {do: "edit", ticket, in: "1m"}` : `${head} вернулось без решения${more}`, rounds: `${head}: круги вышли, строка «${line?.text}» — «нет»${more}`, early: `${head}: строка «${line?.text}» слишком долго отвечает «рано»${more}` }[why];
+  return { silent: `${head}: та, в чьих руках задача, давно молчит`, back: line ? `${head}: приёмка строки «${line.text}» вернулась без решения${more}. Спросить снова — {do: "edit", ticket, in: "1m"}` : `${head} вернулось без решения${more}`, rounds: `${head}: круги вышли, строка «${line?.text}» — «нет»${more}`, gone: `${head}: дело, которого оно ждёт, сняли — строка «${line?.text}»${more}. Ждать больше нечего — поправь строки: {do: "edit", ticket, ready}`, early: `${head}: строка «${line?.text}» слишком долго отвечает «рано»${more}` }[why];
 }

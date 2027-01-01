@@ -21,8 +21,8 @@ export type Deed = { ready: Line[]; tasks: Task[]; answers: ReadonlyMap<string, 
 export type Move =
   | { do: "wait"; till: number } | { do: "due" | "lapse"; task: Task } | { do: "give"; kind: "plan" | "do"; line?: Line }
   | { do: "ask"; line: Line } | { do: "stuck" } | { do: "good" } | { do: "over" };
-/** Повод ведущей: задача молчит, вернулась без решения, вышли круги, ответа нет слишком долго. text — слова о нём. */
-export type Tell = { why: "silent" | "back" | "rounds" | "early"; text: string; line?: Line };
+/** Повод ведущей: задача молчит, вернулась без решения, вышли круги, дело, которого ждут, сняли, ответа нет слишком долго. text — слова о нём. */
+export type Tell = { why: "silent" | "back" | "rounds" | "gone" | "early"; text: string; line?: Line };
 export type Step = { move: Move; tell?: Tell };
 
 /** Задача работника: замысел или само дело. */
@@ -30,14 +30,14 @@ export const isWork = (t: Pick<Task, "kind"> | undefined): boolean => t?.kind ==
 export const opened = <T extends Task>(d: { tasks: T[] }): T | undefined => d.tasks.find((t) => t.over === null);
 /** Последняя задача работника. */
 export const lastWork = <T extends Task>(d: { tasks: T[] }): T | undefined => d.tasks.findLast(isWork);
-const isNumber = (l: Line) => askerOf(l.ask).kind === "number";
+const isNumber = (l: Line) => askerOf(l.ask).kind === "number", isCase = (l: Line) => askerOf(l.ask).kind === "case";
 
 export function next(d: Deed, now: number): Step {
   const { terms } = d, open = opened(d), plans = d.ready.filter((l) => l.plan), lines = d.ready.filter((l) => !l.plan);
-  const stuck = (why: "back" | "rounds", text: string, line?: Line): Step => ({ move: { do: "stuck" }, tell: { why, text, ...(line ? { line } : {}) } });
+  const stuck = (why: "back" | "rounds" | "gone", text: string, line?: Line): Step => ({ move: { do: "stuck" }, tell: { why, text, ...(line ? { line } : {}) } });
   const give = (kind: "plan" | "do", line?: Line): Step => ({ move: { do: "give", kind, ...(line ? { line } : {}) } });
-  /** «Нет»: новая задача, а вышли круги — решает ведущая. */
-  const round = (kind: "plan" | "do", line: Line, a: Answer): Step => (a.noes >= terms.rounds ? stuck("rounds", a.text, line) : give(kind, line));
+  /** «Нет»: новая задача, а вышли круги — решает ведущая; сняли то, чего дело ждёт, — она же и сразу: работница этого не поправит. */
+  const round = (kind: "plan" | "do", line: Line, a: Answer): Step => (isCase(line) ? stuck("gone", a.text, line) : a.noes >= terms.rounds ? stuck("rounds", a.text, line) : give(kind, line));
   /** Первая строка без «да» после сдачи — ход о ней; все «да» — хода нет. */
   const asked = (of: Line[], sent: number, kind: "plan" | "do"): Step | undefined => {
     for (const line of of) {
@@ -67,6 +67,12 @@ export function next(d: Deed, now: number): Step {
   }
   if (d.after !== null && now < d.after) return { move: { do: "wait", till: d.after } };
   const last = lastWork(d);
+  // ждёт другого дела — начнут после него, а велела ведущая — и раньше. Конец того дела — новость сразу, ждать часа незачем
+  if (!last && !d.bid) for (const line of lines.filter(isCase)) {
+    const a = d.answers.get(keyOf(line)), again = a?.at ? a.at + terms.early : 0;
+    if (now >= again) return { move: { do: "ask", line } };
+    if (a!.word !== "yes") return a!.word === "no" ? round("do", line, a!) : { move: { do: "wait", till: again } };
+  }
   if (!last) return give(plans.length ? "plan" : "do");
   // ведущая велела делать дальше — строки подождут новой сдачи: ответили бы все «да», и слова её пропали бы
   if (d.bid || last.end !== "done") return !d.bid && last.over! > d.decided ? stuck("back", last.line ?? "") : give(last.kind === "plan" && (last.end !== "done" || asked(plans, last.over!, "plan")) ? "plan" : "do");
@@ -97,7 +103,7 @@ export function seen(d: Deed, now: number): { state: YardState; stage: YardStage
     case "wait": case "due": case "lapse": {
       const till = move.do === "wait" ? move.till : now;
       if (d.good !== null) return { state: "watch", stage: "watch", till };
-      const line = d.ready.find((l) => (!planned || l.plan) && d.answers.get(keyOf(l))?.word === "early" && !!last?.over && d.answers.get(keyOf(l))!.at >= last.over);
+      const line = d.ready.find((l) => d.answers.get(keyOf(l))?.word === "early" && (last ? (!planned || l.plan) && !!last.over && d.answers.get(keyOf(l))!.at >= last.over : isCase(l)));
       return line ? { state: "wait", stage: planned ? "plan" : "judge", line } : { state: "wait", stage: planned ? "plan" : "work", till };
     }
   }
