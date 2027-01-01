@@ -97,6 +97,9 @@ describe("переезд", () => {
     x.need(await x.apply({ move: true }));
     const now = (await x.get(base)).id;
     expect((await x.get(id)).machine).toContain(now);
+    // то дело застряло: запасной час — через сутки, а не через час тишины
+    expect((await tomorrow(x))("coder@laptop")).not.toContain("жду столб");
+    await x.run(Date.now() + 24 * HOUR);
     expect((await tomorrow(x))("coder@laptop")).toMatch(new RegExp(`жду столб.*ждала: ${now}`, "s"));
   });
   it("взятое и поручение без срока: через час тишины держащей напомнят; успела назвать свой срок — нет", async () => {

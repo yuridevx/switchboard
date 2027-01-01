@@ -21,7 +21,7 @@ const isErrand = (i: Past): boolean => isAsk(i) || (!!i.asker && !!i.holder);
 /** Поручение вернулось, и часа ему давшая не назвала: ответ уже у неё. */
 const BACK = 'поручение вернулось ещё в мастерской, ответ — в его хронологии (yard_get). Принимаешь — делать нечего; не то — дай заново: do "task", ticket и to';
 const isBack = (i: Past): boolean => !isAsk(i) && !i.term && !!i.passes && i.asker === i.holder;
-/** Задача без своего часа получает его — через час тишины: иначе о ней не напомнил бы никто. links — чего ждал тикет, новыми номерами. */
+/** Задача без своего часа получает его — через час тишины, а ждущая другого дела — через early: её разбудит его конец. Иначе о ней не напомнил бы никто. links — чего ждал тикет, новыми номерами. */
 const hourFor = (i: Past, links: string[]): string => isBack(i) ? BACK
   : `проект переехал на Верфь${links.length ? `, ждала: ${links.join(", ")}` : ""}. ${i.asker === i.holder ? 'Не дождалась — поставь себе новый срок: do "task", to — ты сама, in и or' : 'Сделано — сдай: do "done"; ждёшь дальше — назови срок: do "say", in и or'}`;
 /** «Готово, когда» и ссылки — строками. У ссылки ответчик известен; на слова ответит чужая сессия, а у тикета числа они о том же, что строка числа, и не нужны. */
@@ -73,9 +73,9 @@ const STALE = `n IN (SELECT n FROM cases WHERE was IS NOT NULL AND ${OPEN} AND w
 /** Взять открытое делами — одной пачкой, на место положенных раньше. Кто держит — та и делает: дело названо ей, хода это не прерывает. Задача в чьих-то руках без часа не едет, кроме
  *  вопроса человеку. Свободное отложено на час тишины: ведущая поправит строки и порядок раньше первой руки; слова его срока получит та, кому его дадут. Ответ — новый номер каждого прежнего. */
 async function take(y: Yard, { open, gone }: Leaving, boards: Record<string, string>): Promise<Map<string, string>> {
-  const now = Date.now(), sessions = await y.sessions(), root = (await y.root(sessions))?.serial, { quiet } = termsOf(y.tree.top), at: number[] = [], ops = ["tasks", "answers", "lines", "cases"].map((t): Op => [`DELETE FROM ${t} WHERE ${STALE}`, JSON.stringify(gone)]);
+  const now = Date.now(), sessions = await y.sessions(), root = (await y.root(sessions))?.serial, { quiet, early } = termsOf(y.tree.top), at: number[] = [], ops = ["tasks", "answers", "lines", "cases"].map((t): Op => [`DELETE FROM ${t} WHERE ${STALE}`, JSON.stringify(gone)]);
   for (const i of open) {
-    const errand = isErrand(i), holder = i.holder ?? null, asked = isAsk(i), asker = i.asker ?? (asked ? root : null) ?? null, row = bySerial(sessions, holder), term = i.term ? { till: i.term.at, or: i.term.or, ...(i.term.when ? { cond: i.term.when } : {}) } : asked ? {} : { till: now + quiet };
+    const errand = isErrand(i), holder = i.holder ?? null, asked = isAsk(i), asker = i.asker ?? (asked ? root : null) ?? null, row = bySerial(sessions, holder), term = i.term ? { till: i.term.at, or: i.term.or, ...(i.term.when ? { cond: i.term.when } : {}) } : asked ? {} : { till: now + (errand && holder === asker && open.some((x) => i.links.includes(x.from)) ? early : quiet) };
     const c: Partial<Case> & Pick<Case, "title" | "by"> = {
       title: i.title, gist: [i.gist, errand && i.ready.trim() && `Готово, когда: ${i.ready.trim()}`].filter(Boolean).join("\n"), by: i.by, since: i.since, was: i.from, urgent: !!i.urgent, human: i.by.startsWith("~"), key: i.key ?? null,
       // спросившей уже нет или человек взял сам — ответ услышит корневая
