@@ -171,6 +171,8 @@ describe("переезд", () => {
     x.put("coder@laptop", { spec: { ...x.row("coder@laptop")!.spec, project: "other" } });
     x.need(await x.apply({ move: true }));
     expect([(await x.get(one)).who, (await x.get(two)).who]).toEqual([undefined, "root@laptop"]);
+    await x.run();
+    expect(x.heard().filter((h) => h.to === "root@laptop" && h.text.includes("Дай поручение другой"))).toHaveLength(1);
   });
   it("переехавшее поручение отдали другой: часть для машин приходит с задачей", async () => {
     const x = await shop(), id = await post(x, "root@laptop", { ...MINE, to: "coder@laptop", title: "Проверить продажи", ready: "число", machine: "источник 456" });
@@ -186,7 +188,57 @@ describe("переезд", () => {
     await x.run(Date.now() + 2 * HOUR);
     expect(await x.get(id)).toMatchObject({ state: "wait" });
     await x.run(Date.now() + 2 * HOUR);
-    expect((await x.get(id)).tasks.at(-1)).toMatchObject({ kind: "do", text: expect.stringContaining("замерить заново") });
+    const who = `${(await x.get(id)).id}@laptop`;
+    expect((x.m.read.find((r) => r.to === who)?.frame as { text?: string } | undefined)?.text).toContain("замерить заново");
+  });
+  // чьё: девятый круг совета, 1 янв. 2027 — 81, 82, 83, 92, B1, Neon 2.1, Opus 3
+  it("свободное со сроком и зависимостью: срок его раньше основы не начинает", async () => {
+    const x = await shop(), base = await post(x, "root@laptop", { title: "Основа" }), id = await post(x, "root@laptop", { title: "После основы", links: [base] });
+    x.need(await x.s.ask("board.do", { project: "site", do: "add", ticket: id, in: "2h", or: "замерить" }));
+    x.need(await x.apply({ move: true }));
+    await x.run(Date.now() + 3 * HOUR);
+    expect((await x.get(id)).tasks).toEqual([]);
+  });
+  it("вопрос или срок себе — говорит запись вопроса, а не автор тикета", async () => {
+    const x = await shop(), ask = (f: object) => x.s.ask("board.do", { project: "site", ...f });
+    const own = await post(x, "root@laptop", { title: "Проверю сам" }), asked = x.need<{ id: string }>(await ask({ do: "post", board: "problems", title: "План на завтра" })).id, left = await post(x, "coder-2@laptop", { board: "human", title: "Покупать?", in: "2h", or: "не покупаю" });
+    x.need(await ask({ do: "move", ticket: own, board: "human", in: "2h", or: "проверить подпись" }));
+    for (const f of [{ do: "take" }, { do: "move", board: "human", line: "Как поступить?" }, { do: "give", in: "2h", or: "буду делать", line: "вопрос" }]) x.need(await act(x.s, "root@laptop", { ticket: asked, ...f }));
+    x.s.state.projects.push({ ...x.s.state.projects[0]!, id: "other" });
+    x.put("coder-2@laptop", { spec: { ...x.row("coder-2@laptop")!.spec, project: "other" } });
+    x.need(await x.apply({ move: true }));
+    expect((await x.get(own)).gist).toContain("проверить подпись");
+    await x.run(Date.now() + 3 * HOUR);
+    expect([(await x.get(own)).state, (await x.get(asked)).end, (await x.get(left)).end]).toEqual(["you", "done", "done"]);
+  });
+  it("человек о вопросе уже высказался, но не закрыл его: срок после переезда его согласием не станет, и слова при вопросе", async () => {
+    const x = await shop(), id = await post(x, "coder@laptop", { board: "human", title: "Стирать копии?", in: "2h", or: "сотру" });
+    x.need(await x.s.ask("board.do", { project: "site", do: "add", ticket: id, line: "подождите, я проверю" }));
+    x.need(await x.apply({ move: true }));
+    await x.run(Date.now() + 4 * HOUR);
+    const c = await x.get(id);
+    expect([c.state, c.tasks.at(-1)!.line, x.heard().some((h) => h.text.includes("не возразил"))]).toEqual(["you", "подождите, я проверю", false]);
+  });
+  it("паузу со сроком поставил человек, а корневой нет: переезд говорит это ответом, и Верфь работает", async () => {
+    const x = await shop(), id = await post(x, "root@laptop", { title: "Дверь" });
+    x.need(await x.s.ask("workshop.pause", { project: "site", on: true, in: "5h", or: "включу обратно" }));
+    delete (x.s.state.projects[0] as { root?: string }).root;
+    expect(x.need<{ moved: YardMove }>(await x.apply({ move: true })).moved.unsaid).toEqual([expect.stringContaining("включу обратно")]);
+    await x.run(Date.now() + 2 * MIN);
+    expect((await x.get(id)).state).toBe("wait");
+  });
+  it("переезд оборвался до закрытия досок, и пришло событие того же ключа: повтор его слов не теряет, и держательница их слышит", async () => {
+    const x = await shop(), id = (await said(x, "secret:db")).id, more = () => event(x.s.env, x.outside, x.s.fleet, { project: "site", key: "secret:db", text: "срочная правка\nзвонок в 8", by: ".secrets", trace: "t2" });
+    x.need(await act(x.s, "coder@laptop", { do: "take", ticket: id }));
+    cut.after = 7;
+    expect((await x.apply({ move: true })).ok).toBe(false);
+    cut.after = Infinity;
+    expect(await x.db().all("SELECT n FROM cases WHERE was IS NOT NULL")).not.toEqual([]);
+    await more();
+    x.need(await x.apply({ move: true }));
+    await x.run();
+    expect([(await x.get(id)).machine, x.m.read.filter((r) => r.to === "coder@laptop").map((r) => (r.frame as { text?: string }).text).join()]).toEqual([expect.stringContaining("звонок в 8"), expect.stringContaining("звонок в 8")]);
+    expect((await x.page()).cases).toHaveLength(1);
   });
   it("событие того же ключа посреди переезда: дело одно — переехавшее, слова обоих в нём", async () => {
     const x = await shop(), id = (await said(x, "secret:db")).id, sessions = x.s.platform.sessions;

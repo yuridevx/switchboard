@@ -1,5 +1,5 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Место в дереве — здесь.
-import { UNDELIVERED, aboveOf, atBefore, atLast, CALL_MS, changedKind, fleetList, GIST, GIST_ASK, HIRE, type InputOf, type InRecord, inTurn, isHuman, isReady, isUp, kindOf, ledgerAdd, machineOf, message, modeOn, notice, overOf, peersOf, peopleList, type Place, type pointsSave, RAM, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type WordAt, type SpecPatch, type OpenSource, unkeyed, visible, within, workGive } from "@sb/protocol";
+import { UNDELIVERED, aboveOf, atBefore, atLast, CALL_MS, changedKind, fleetList, GIST, GIST_ASK, HIRE, type InputOf, type InRecord, inTurn, isHuman, isReady, isUp, kindOf, ledgerAdd, machineOf, type Meant, message, modeOn, notice, overOf, peersOf, peopleList, type Place, type pointsSave, RAM, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type WordAt, type SpecPatch, type OpenSource, unkeyed, visible, within, workGive } from "@sb/protocol";
 import { tildePath } from "./paths.ts";
 import { type Ctx, meant, type Module, ownKid, type SessionApi } from "./contract.ts";
 import type { Cut, Restored } from "./engine/engine.ts";
@@ -40,7 +40,7 @@ export type CoreModule = Module & { after(s: Session, op: After): Promise<(() =>
 
 export function coreModule(k: Kernel): CoreModule {
   const self: CoreModule = { name: "host", after: (s, op) => after(s, op) };
-  const session = (callsign: string) => k.sessions.get(callsign)!, its = (callsign: string, serial?: string) => (meant(session(callsign).rec, callsign, serial), session(callsign));
+  const session = (callsign: string) => k.sessions.get(callsign)!, its = (to: string, whom: Meant) => (meant(k.sessions.get(to)?.rec, to, whom), session(to));
   const ledger = (what: string, callsign: string, text: string) => void k.call(ledgerAdd, { what, machine: k.machine, callsign, text }).catch((e: unknown) => k.log.warn("ledger", { callsign, what, why: `журнал событий флота не принял запись: ${(e as Error).message}` }));
   const text = (v: unknown) => {
     if (typeof v !== "string" || !v) throw new Refusal("bad_spec", "значение — непустая строка");
@@ -447,22 +447,22 @@ export function coreModule(k: Kernel): CoreModule {
       return k.doze(!!force);
     },
 
-    async "session.stop"({ to, calm, serial }: { to: string; calm?: true; serial?: string }, ctx) {
-      const s = its(to, serial);
-      await k.roots.keep(s, "остановить");
+    async "session.stop"({ to, calm, ...whom }: { to: string; calm?: true } & Meant, ctx) {
+      await k.roots.keep(its(to, whom), "остановить");
+      const s = its(to, whom);
       if (calm) s.quiet();
       await s.stop({ why: "stop", by: ctx.from });
       return {};
     },
 
-    async "session.start"({ to, serial }: { to: string; serial?: string }, ctx) {
-      await its(to, serial).start(ctx.from);
+    async "session.start"({ to, ...whom }: { to: string } & Meant, ctx) {
+      await its(to, whom).start(ctx.from);
       return {};
     },
 
-    async "session.remove"({ to, after_turn: afterTurn, calm, serial }: { to: string; after_turn?: boolean; calm?: true; serial?: string }, ctx) {
-      const s = its(to, serial);
-      await k.roots.keep(s, "убрать");
+    async "session.remove"({ to, after_turn: afterTurn, calm, ...whom }: { to: string; after_turn?: boolean; calm?: true } & Meant, ctx) {
+      await k.roots.keep(its(to, whom), "убрать");
+      const s = its(to, whom);
       if (calm) s.quiet();
       // starting: после подмены Host ход идёт у держателя, вызов инструмента приходит до готовности
       if (afterTurn && inTurn(s.state)) {
