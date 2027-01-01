@@ -9,7 +9,7 @@ import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { set, soon } from "../clock/contract.ts";
 import { active, type Saved, savedIn } from "../work/contract.ts";
-import { type Answer, type Deed, isWork, keyOf, type Line, objection, rests, SAID, sentAt, stemOf, type Task as Flow, turnsOf } from "./flow.ts";
+import { type Answer, type Deed, isWork, keyOf, type Line, rests, SAID, saidOf, sentAt, stemOf, type Task as Flow, turnsOf } from "./flow.ts";
 import { editsOf, type Goal, isCommit, isEdit, leadOf, readyOf, termsOf, type Tree, treeOf } from "./tree.ts";
 
 export const NAME = "yard";
@@ -157,8 +157,11 @@ export function learntOps({ c: { n }, tasks, answers }: Full, x: string, { words
 export const unsaidOf = ({ c, tasks, answers }: Full, ready: Line[], fresh = false): string[] => (ready.some((l) => l.ask === "pr") ? [] : told(spurned(editsOf(c.links), answers, sentAt({ tasks })).filter(({ a }) => !fresh || a.since === 0)));
 /** Об отказах, что в силе у правок дела, с этого мига знают. */
 export const heardOps = ({ c, tasks, answers }: Full, now: number): Op[] => { const all = spurned(editsOf(c.links), answers, sentAt({ tasks })).filter(({ a }) => a.since === 0); return all.length ? [["UPDATE answers SET at = ?1, since = ?1 WHERE n = ?2 AND row IN (SELECT value FROM json_each(?3))", now, c.n, JSON.stringify(all.map(({ x }) => spurn(x)))]] : []; };
-/** Отказы о правках дубля f — основному into, и с этого мига: в силе они и там, а не слышал их там никто. */
-export const broughtOps = (into: Full, f: Full, now: number): Op[] => spurned(editsOf(f.c.links), f.answers, sentAt(f)).flatMap(({ x, a }) => learntOps(into, x, { words: a.text.split("\n"), row: true }, now));
+/** Дубль f отдаёт основному into записи всех правок, что ему называли, и снятых на время тоже: событие о них найдёт основное. Отказы в силе — с этого мига: там их не слышал никто. */
+export function broughtOps(into: Full, f: Full, now: number): Op[] {
+  const names = [...f.answers.keys()].filter(isEdit);
+  return [...namedOps(names, now, into.c.n), ...spurned(names, f.answers, sentAt(f)).flatMap(({ x, a }) => learntOps(into, x, { words: a.text.split("\n"), row: true }, now))];
+}
 /** Ответ строки pr — из записей самих правок: сказанное о правке одно, как бы ни менялись набор и слова строки. Забракована хоть одна — «нет» словами о каждой такой; о какой-то после сдачи ещё не
  *  спрошено — ответа нет; открыта — «рано»; слита хоть одна (коммит слит уже) — «да»; закрыты все — «нет». */
 function editsSay(names: string[], answers: Full["answers"], sent: number): Answer | undefined {
@@ -271,14 +274,13 @@ export const taskOp = (n: number, t: Fresh, now: number): Op => ["INSERT INTO ta
 /** Задача кончена. */
 export const overOp = (k: number, end: NonNullable<Task["end"]>, line: string | null, now: number): Op => ["UPDATE tasks SET over = ?, end = ?, line = coalesce(?, line), told = 0 WHERE k = ? AND over IS NULL", now, end, line, k];
 export const answerOp = (n: number, row: string, a: Answer): Op => ["INSERT OR REPLACE INTO answers (n, row, word, text, at, since, noes) VALUES (?, ?, ?, ?, ?, ?, ?)", n, row, a.word, a.text, a.at, a.since, a.noes];
-/** Человека спросили о деле f — о чём, говорит key (SAID), — а он сказал words и вопроса не решил: срока у открытого больше нет, а слова, вслед за теми, что ещё в силе, помнит дело (unsettled).
- *  Возразил о готовом — погасло и всё, что приняли его молчанием, даже если такой строки у дела сейчас нет: её спросят снова. */
-export function saidOps(tree: Tree, f: Full, key: string, words: string, now: number): Op[] {
-  const { c: { n }, tasks, answers } = f, had = key === SAID.row ? objection(deedOf(tree, f)) : answers.get(key)?.text, last = new Map(tasks.flatMap((t) => (t.kind === "ask" && t.row !== null && (t.end === "done" || t.end === "no") ? [[t.row, t.who]] : [])));
-  return [["UPDATE tasks SET till = NULL, word = NULL, heard = ? WHERE n = ? AND kind = 'ask' AND over IS NULL", now, n], answerOp(n, key, { word: "early", text: [had, words].filter(Boolean).join(" · "), at: now, since: now, noes: 0 }),
-    ...(key === SAID.row ? [["UPDATE answers SET word = 'early', text = '', at = 0 WHERE n = ? AND word = 'yes' AND row IN (SELECT value FROM json_each(?))", n, JSON.stringify([...last].flatMap(([row, who]) => (who === "human" ? row : [])))] as Op] : [])];
-}
-/** Сказанное не о готовом решено: человек ответил, или ведущая решила сама. */
+/** Человек сказал words о деле f и ни на что не ответил — к чему слова, говорит key (SAID): срока у открытого вопроса больше нет, а слова, вслед за прежними, помнит дело (unsettled).
+ *  Возразил о готовом — погасло и всё, что он принял раньше, молчанием или сам, даже если такой строки у дела сейчас нет: её спросят снова. */
+export const saidOps = ({ c: { n }, tasks, answers }: Full, key: string, words: string, now: number): Op[] => [
+  ["UPDATE tasks SET till = NULL, word = NULL, heard = ? WHERE n = ? AND kind = 'ask' AND over IS NULL", now, n], answerOp(n, key, { word: "early", text: [answers.get(key)?.text, words].filter(Boolean).join(" · "), at: now, since: now, noes: 0 }),
+  ...(key === SAID.row ? [["UPDATE answers SET word = 'early', text = '', at = 0 WHERE n = ? AND word = 'yes' AND row IN (SELECT value FROM json_each(?))", n, JSON.stringify(tasks.flatMap((t) => (t.kind === "ask" && t.row !== null && saidOf(t.row) === SAID.row ? t.row : [])))] as Op] : []),
+];
+/** Сказанное к вопросам ведущей решено: человек на такой ответил, или она велела делать. */
 export const settledOp = (n: number): Op => ["DELETE FROM answers WHERE n = ? AND row = ?", n, SAID.own];
 /** Дело, каким оно заводится; номер ему дадут записи. */
 export const newCase = (c: Partial<Case> & Pick<Case, "title" | "by">, now: number): Omit<Case, "n"> => ({
@@ -309,16 +311,16 @@ export type Say = { id: number; n: number; who: string; kind: "word" | "note" | 
 /** Везёт их проход; who — не сессия: говорить некому, и строку он снимет. */
 export const sayOp = (n: number, who: string, kind: Say["kind"], text: string, now: number): Op => ["INSERT INTO says (n, who, kind, text, at) VALUES (?, ?, ?, ?, ?)", n, who, kind, text, now];
 
-/** Делать дело сейчас некому, и само оно в работу не вернётся. */
+/** Делать дело сейчас некому, и само оно в работу не вернётся: сдано, встало или кончено. */
 export const idle = (tree: Tree, f: Full, now: number): boolean => f.c.over !== null || rests(deedOf(tree, f), now);
 /** Слово делу: той, кто его делает, — сейчас или следующей, а идёт приёмка — и приёмщице. Ожидание себе и вопрос человеку держит давшая: слово о них — ей, и дойдёт оно, хотя бы дело тем
- *  временем кончилось. Делать дело некому — сдано, под присмотром, кончено — слышит и ведущая (lead): нужна ли работа, решать ей; слова самой приёмщицы ей ни к чему, скажет ответ. by — кто
- *  говорит: себе самой слова не шлют. later — той, кто будет делать, скажет сама задача. */
+ *  временем кончилось. Делать дело некому — сдано, встало, под присмотром, кончено — слышит и ведущая (lead), а о поручении — давшая: нужна ли работа, решать ей; слова самой приёмщицы ей ни к чему,
+ *  скажет ответ. by — кто говорит: себе самой слова не шлют. later — той, кто будет делать, скажет сама задача. */
 export function wordOps(y: Pick<Yard, "project" | "tree">, f: Full, kind: "word" | "note", text: string, now: number, { by, lead, later }: { by?: string; lead?: string; later?: boolean }): Op[] {
-  const { c: { n, tag, asker }, tasks } = f, judge = tasks.find((t) => t.over === null && t.kind === "judge"), last = tasks.findLast(isWork)?.who;
+  const { c: { n, tag, asker }, tasks } = f, judge = tasks.find((t) => t.over === null && t.kind === "judge"), last = tasks.findLast(isWork)?.who, boss = tag === null ? asker : lead;
   if (tag === null && (!last || last === asker)) return asker && asker !== by ? [sayOp(n, asker, "news", text, now)] : [];
   const heard = [...(later || (by && by === last) ? [] : [""]), ...(judge && judge.who !== by ? [judge.who ?? seatName(y.project, f, judge)] : [])].map((who) => sayOp(n, who, kind, text, now));
-  return [...heard, ...(tag !== null && lead && lead !== by && !(by && by === judge?.who) && idle(y.tree, f, now) ? [sayOp(n, lead, "news", text, now)] : [])];
+  return [...heard, ...(boss && boss !== by && !(by && by === judge?.who) && idle(y.tree, f, now) ? [sayOp(n, boss, "news", text, now)] : [])];
 }
 
 /** Правки среди links, которых у дела ещё не было. */

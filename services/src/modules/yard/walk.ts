@@ -3,6 +3,7 @@ import { askerOf, bySerial, caseId, YARD, type YardWord } from "@sb/protocol";
 import type { Plan } from "./decide.ts";
 import { answerOp, BARE, type Case, cut, deedOf, dueText, type Edit, type Fresh, type Full, goalOf, heardOps, onto, overOp, roundOps, sayOp, seatName, type Task, taskOp, unsaidOf, wordOps } from "./base.ts";
 import { answered, isWork, keyOf, type Line, next, opened, sentAt, stemOf, type Tell } from "./flow.ts";
+import type { Op } from "../../records.ts";
 import type { Tree } from "./tree.ts";
 import { caseSays, numberSays, type World } from "./world.ts";
 
@@ -28,9 +29,6 @@ export function walk(w: World, f: Full, plan: Plan): Edit {
     line(`${why}, прежний вопрос снят: ${old.text}`);
     Object.assign(old, { over: now, end: "lost", line: why });
   }
-  // отказ о правке ждал строки, а её сняли, или правку вернули, когда дело уже делают: слышит та, кто делает, а нет её — приёмщица и ведущая, и работнице скажет следующая задача
-  const busy = isWork(opened(f)), hushed = unsaidOf(f, busy ? [] : deedOf(tree, f).ready, true);
-  if (hushed.length) ops.push(...heardOps(f, now), ...wordOps(w, f, "word", `${id} «${c.title}»: правку не приняли — ${hushed.join("; ")}`, now, { lead: w.lead(goalOf(tree, c.tag))?.serial, later: !busy }));
 
   for (let i = 0; i < MOVES; i++) {
     const { ready, answers: live } = deedOf(tree, f), sent = sentAt(f);
@@ -77,6 +75,13 @@ export function walk(w: World, f: Full, plan: Plan): Edit {
     break;
   }
   return { set, lines, ops };
+}
+/** Отказ о правке ждал строки, а её сняли, или правку вернули, когда дело уже делают: слышит та, кто делает, а нет её — приёмщица и ведущая, и работнице скажет следующая задача. Сказать сейчас
+ *  некому — ждёт дальше. */
+export function hushed(w: World, f: Full): Op[] {
+  const { c } = f, busy = isWork(opened(f)), no = unsaidOf(f, busy ? [] : deedOf(w.tree, f).ready, true);
+  const words = no.length ? wordOps(w, f, "word", `${caseId(w.project, c.n)} «${c.title}»: правку не приняли — ${no.join("; ")}`, w.now, { lead: w.lead(goalOf(w.tree, c.tag))?.serial, later: !busy }) : [];
+  return words.length ? [...heardOps(f, w.now), ...words] : [];
 }
 /** Новая задача в памяти: такая же, какой ляжет в записи. */
 export const madeTask = (n: number, t: Fresh, now: number): Task => ({ k: 0, n, row: null, at: now, sent: null, heard: now, till: null, or: null, options: null, cond: null, told: 0, over: null, end: null, line: null, ...t });
