@@ -10,12 +10,32 @@ import { drop } from "./clock/contract.ts";
 import { pr } from "./yard/events.ts";
 import { placeOf } from "./yard/base.ts";
 import { pass } from "./yard/pass.ts";
+import { raise } from "./work/contract.ts";
 
 afterEach(() => { vi.useRealTimers(); cut.after = Infinity; });
 const W = "site-y1@laptop", PR = { text: "правка слита", ask: "pr", code: true };
 const link = async (x: Site, name: string) => x.need<{ url: string }>(await x.s.ask("hook.url", { project: "site", name })).url;
 
 describe("слова GitHub и CI", () => {
+  // чьё: восьмой круг совета, 1 янв. 2027, S1 — вторые комментарии к сайту пропадали: в деле оставалась первая строка, и их не слышал никто
+  it.each(["ещё делают", "сдано, идёт приёмка", "ждёт руки"])("событие того же ключа с новыми словами, дело — %s: слова в деле целиком, и их слышат; те же слова не повторяют", async (when) => {
+    const x = await moored({ ready: [{ text: "0 блокеров", ask: "session" }], ...(when === "ждёт руки" ? { pace: { size: 0 } } : {}) }), send = (text: string) => raise(x.s.env, x.outside, x.s.fleet, { project: "site", title: "Комментарии к сайту карта", text, subject: "site/карта", by: ".sites", trace: "t1" });
+    await send("сделай кнопку синей");
+    await x.run();
+    if (when.startsWith("сдано")) await x.does(W, { do: "done", ticket: "y1", line: "синяя", links: [] }), await x.run();
+    for (let i = 0; i < 2; i++) await send("кнопка ок\nи убери тень"), await x.run();
+    const who = { "ещё делают": [W], "сдано, идёт приёмка": ["site-y1-judge@laptop", "root@laptop"], "ждёт руки": [] }[when]!, heard = x.m.read.filter((r) => (r.frame as { text?: string }).text?.includes("убери тень")).map((r) => r.to);
+    expect([(await x.get("y1")).machine?.split("убери тень").length, heard.sort()]).toEqual([2, who.sort()]);
+  });
+  it("комментарий сайта автору, который ушёл в другой проект: не ему, а делом проекта", async () => {
+    const x = await moored({}, [session("author@laptop", 5)]);
+    x.s.state.projects.push({ ...x.s.state.projects[0]!, id: "other" });
+    x.put("author@laptop", { spec: { ...x.row("author@laptop")!.spec, project: "other" } });
+    const { id } = await raise(x.s.env, x.outside, x.s.fleet, { project: "site", to: "author@laptop", title: "Комментарии", text: "указание", subject: "site/now", by: ".sites", trace: "t1" });
+    await x.run();
+    expect([(await x.get(id)).title, x.m.read.some((r) => r.to === "author@laptop")]).toEqual(["Комментарии", false]);
+  });
+
   it("эталон 5 · упали проверки запроса — работнику сразу: и до сдачи, и после неё — строка отвечает «нет»", async () => {
     const x = await moored({ ready: [PR], hook: "ci" }), url = await link(x, "ci"), red = { text: "проверки team/site#7: failure\nжурнал", links: ["team/site#7"] };
     const id = await x.does("root@laptop", { do: "case", title: "Обойти столб" });

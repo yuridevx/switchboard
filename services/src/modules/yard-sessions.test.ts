@@ -5,6 +5,15 @@ import { HOUR, MIN, moored, session, serial, type Site, site, YURI } from "../..
 const W = "site-y1@laptop";
 afterEach(() => vi.useRealTimers());
 describe("сессии", () => {
+  // чьё: восьмой круг совета, 1 янв. 2027, 43 — картина отстаёт: имя заняла другая между выбором и доставкой, и задачу прочла она
+  it("имя адресата заняла другая, пока задача шла: ей задачи не дают, а давшей говорят", async () => {
+    const x = await moored({}, [session("helper@laptop", 7)]), { deliver } = x.s.platform, id = await x.does("root@laptop", { do: "task", to: "helper@laptop", title: "План работы" });
+    x.s.platform.deliver = async (fleet, f) => { if (f.type === "notice") x.s.platform.deliver = deliver, x.put("helper@laptop", session("helper@laptop", 8)); return deliver(fleet, f); };
+    await x.run();
+    await x.run(Date.now() + 10 * MIN);
+    expect([x.m.read.some((r) => r.to === "helper@laptop"), (await x.get(id)).end]).toEqual([false, "dropped"]);
+  });
+
   it("эталон 12 · молчит час — процесс стоит, дело его; новая задача — тот же разговор; остановил человек — не поднят, а ведущая знает", async () => {
     const x = await moored({ ready: [{ text: "в стволе", ask: "pr", code: true }] });
     const id = await x.does("root@laptop", { do: "case", title: "Обойти столб" }), at = Date.now();

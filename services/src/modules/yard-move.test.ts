@@ -124,6 +124,61 @@ describe("переезд", () => {
     const c = await x.get(id);
     expect([c.end, c.tasks.map((t) => t.kind), x.heard().some((h) => h.to === "root@laptop" && h.text.includes("подписал"))]).toEqual(["done", ["ask"], true]);
   });
+  // чьё: восьмой круг совета, 1 янв. 2027 — M1–M4 и 51
+  it("человек взял с доски роли и назвал срок себе: час пришёл — это не согласие, вопрос ждёт его, а слова в сути", async () => {
+    const x = await shop(), id = await post(x, "root@laptop", { title: "Договор с банком" });
+    for (const f of [{ do: "take" }, { do: "add", in: "3h", or: "проверить подпись" }]) x.need(await x.s.ask("board.do", { project: "site", ticket: id, ...f }));
+    x.need(await x.apply({ move: true }));
+    await x.run(Date.now() + 4 * HOUR);
+    expect(await x.get(id)).toMatchObject({ state: "you", gist: expect.stringContaining("проверить подпись") });
+    expect(x.heard().some((h) => h.text.includes("не возразил"))).toBe(false);
+  });
+  it.each([["спросившая", "coder@laptop"], ["другая", "root@laptop"]])("вопрос с доски человека взяла %s: это взятая работа, а не ожидание и не поручение", async (_who, who) => {
+    const x = await shop(), id = await post(x, "coder@laptop", { board: "human", title: "Покупать реликвии?", in: "1d", or: "не покупаю" });
+    x.need(await act(x.s, who, { do: "take", ticket: id }));
+    x.need(await x.apply({ move: true }));
+    const c = await x.get(id);
+    expect([c.tag, c.who, c.asker]).toEqual(["project", who, undefined]);
+  });
+  it("на паузе держательнице дописали, а тикет другой закрыли: после переезда слышат обе, и новой работы из вестей нет", async () => {
+    const x = await shop(), [one, two] = [await post(x, "root@laptop", { title: "Дверь" }), await post(x, "root@laptop", { title: "Окно" })];
+    x.need(await act(x.s, "coder@laptop", { do: "take", ticket: one }));
+    x.need(await act(x.s, "coder-2@laptop", { do: "take", ticket: two }));
+    await x.run();
+    x.need(await x.s.ask("workshop.pause", { project: "site", on: true }));
+    x.need(await act(x.s, "root@laptop", { do: "add", ticket: one, line: "НЕ ТРОГАЙ ДВЕРЬ" }));
+    x.need(await x.s.ask("board.do", { project: "site", do: "close", ticket: two, outcome: "dropped", line: "окно убрали" }));
+    await x.run();
+    x.heard();
+    expect(x.need<{ moved: YardMove }>(await x.apply({ move: true })).moved.events).toBe(0);
+    await x.run(Date.now() + 2 * MIN);
+    await x.run();
+    const all = x.heard(), to = (who: string, word: string) => all.filter((h) => h.to === who && h.text.includes(word)).length;
+    expect([to("coder@laptop", "НЕ ТРОГАЙ ДВЕРЬ"), to("coder-2@laptop", "окно убрали"), (await x.page()).cases.length]).toEqual([1, 1, 1]);
+  });
+  it("пауза мастерской стояла со сроком: переезд её кончает, и назвавшей это говорят один раз", async () => {
+    const x = await shop();
+    x.need(await x.as("coder@laptop", "workshop.pause", { on: true, in: "5h", or: "снять паузу после замера" }));
+    x.need(await x.apply({ move: true }));
+    await x.run(Date.now() + 2 * MIN);
+    await x.run(Date.now() + 6 * HOUR);
+    expect(x.heard().filter((h) => h.text.includes("снять паузу после замера")).map((h) => h.to)).toEqual(["coder@laptop"]);
+  });
+  it("держательница ушла в другой проект: здесь она не держит — дело свободно, а поручение снова у давшей", async () => {
+    const x = await shop(), one = await post(x, "root@laptop", { title: "Дверь" }), two = await post(x, "root@laptop", { ...MINE, to: "coder@laptop", title: "Посчитай прогоны", ready: "число" });
+    x.need(await act(x.s, "coder@laptop", { do: "take", ticket: one }));
+    x.s.state.projects.push({ ...x.s.state.projects[0]!, id: "other" });
+    x.put("coder@laptop", { spec: { ...x.row("coder@laptop")!.spec, project: "other" } });
+    x.need(await x.apply({ move: true }));
+    expect([(await x.get(one)).who, (await x.get(two)).who]).toEqual([undefined, "root@laptop"]);
+  });
+  it("переехавшее поручение отдали другой: часть для машин приходит с задачей", async () => {
+    const x = await shop(), id = await post(x, "root@laptop", { ...MINE, to: "coder@laptop", title: "Проверить продажи", ready: "число", machine: "источник 456" });
+    x.need(await x.apply({ move: true }));
+    await x.does("root@laptop", { do: "task", ticket: (await x.get(id)).id, title: "проверь ты", to: "coder-2@laptop" });
+    await x.run();
+    expect(x.m.read.some((r) => r.to === "coder-2@laptop" && (r.frame as { text?: string }).text?.includes("источник 456"))).toBe(true);
+  });
   it("свободное со сроком: слова срока получает та, кому дали дело", async () => {
     const x = await shop(), id = await post(x, "root@laptop", { title: "Обойти столб" });
     x.need(await x.s.ask("board.do", { project: "site", do: "add", ticket: id, in: "3h", or: "замерить заново" }));

@@ -5,7 +5,7 @@ import { Callsign, MachineAddr, Name, request, z } from "../define.ts";
 import { kindOf } from "../frame.ts";
 import { Serial } from "../wire.ts";
 import { Note } from "./note.ts";
-import { atWork, Effort, NAME_FITS, SessionNow, type SessionRow, SessionState, Spec } from "./session.ts";
+import { atWork, Effort, ForSerial, NAME_FITS, SessionNow, type SessionRow, SessionState, Spec } from "./session.ts";
 import { WordAt } from "./talk.ts";
 import { MeasureDef, PlaceDef, ProjectDef, TagDef, Term, WsWhen } from "./work.ts";
 
@@ -308,7 +308,7 @@ export const roleKnock = request("role.knock", {
 export const roleWake = request("role.wake", {
   owner: "host-work", target: "machine", wakes: true,
   /** uuid — номер ввода: ответ потерялся — служба шлёт то же с тем же номером, и сессия получает его один раз */
-  input: z.object({ to: MachineAddr, name: Name, spec: Spec.optional(), text: z.string().min(1), ticket: z.string().optional(), uuid: z.uuid().optional() }),
+  input: z.object({ to: MachineAddr, name: Name, spec: Spec.optional(), text: z.string().min(1), ticket: z.string().optional(), uuid: z.uuid().optional(), serial: ForSerial }),
   /** serial — постоянный номер разбуженной */
   output: z.object({ callsign: Callsign, queued: z.boolean(), serial: Serial.optional() }),
 });

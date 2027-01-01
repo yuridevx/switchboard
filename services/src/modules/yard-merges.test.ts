@@ -310,7 +310,7 @@ describe("кто и на что ответил", () => {
     await pr(x.s.env, x.outside, x.s.fleet, "site", { pr: "team/site#9", outcome: "merged", body: `Закрывает: ${id}`, by: "rev" } as Parameters<typeof pr>[4], "t1");
     expect((await x.act(J, { do: "done", ticket: id, line: "чисто" }, true)).error).toBe("changed");
     await x.run();
-    expect(heard(x, J)).toContain("назвали правку team/site#9");
+    expect(heard(x, J)).toMatch(/Прими работу[^]*Правка: team\/site#7, team\/site#9/);
     await x.does(J, { do: "done", ticket: id, line: "чисто" });
     await x.run();
     expect((await x.get(id)).end).toBe("done");

@@ -9,6 +9,7 @@ let k = 0;
 const task = (o: Partial<Task> = {}): Task => ({ k: ++k, kind: "do", row: null, who: "s-1", at: 0, heard: 0, till: null, or: null, over: null, end: null, line: null, ...o });
 const done = (over: number, o: Partial<Task> = {}): Task => task({ over, end: "done", ...o });
 const line = (text: string, ask = "pr", o: Partial<Line> = {}): Line => ({ text, ask, ...o });
+const one = (a: Answer) => new Map([["k", a]]);
 const said = (word: Answer["word"], o: Partial<Answer> = {}): Answer => ({ word, text: "", at: 100, since: 100, noes: word === "no" ? 1 : 0, ...o });
 const deed = (o: Partial<Omit<Deed, "answers">> & { answers?: Record<string, Answer> } = {}): Deed => ({ ready: [], tasks: [], after: null, decided: 0, bid: false, good: null, terms, ...o, answers: new Map(Object.entries(o.answers ?? {})) });
 const A = line("в стволе"), B = line("приёмка", "session"), N = line("число в цели", "number:crash");
@@ -31,11 +32,13 @@ describe("ход дела", () => {
     expect(of(1).move).toEqual({ do: "give", kind: "do", line: A });
     expect(of(2).move.do).toBe("give");
     expect(of(3)).toEqual({ move: { do: "stuck" }, tell: { why: "rounds", text: "красные проверки", line: A } });
-    let a: Answer | undefined;
-    for (const word of ["no", "yes", "no", "early", "no"] as const) a = answered(a, word, "", 10, 0);
-    expect(a!.noes).toBe(3);
+    const all = new Map<string, Answer>();
+    for (const word of ["no", "yes", "no", "early", "no"] as const) all.set("k", answered(all, "k", word, "", 10, 0));
+    expect(all.get("k")!.noes).toBe(3);
+    // правку назвали другую — вопрос другой, а счёт кругов у условия один
+    expect(answered(new Map([["k ⟨a/b#1⟩", said("no", { noes: 2 })]]), "k ⟨a/b#1, a/b#2⟩", "no", "", 200, 150).noes).toBe(3);
     // событий в круге бывает много, а круг один: следующий начинает сдача
-    expect([answered(said("no"), "no", "", 200, 50).noes, answered(said("no"), "no", "", 200, 150).noes]).toEqual([1, 2]);
+    expect([answered(one(said("no")), "k", "no", "", 200, 50).noes, answered(one(said("no")), "k", "no", "", 200, 150).noes]).toEqual([1, 2]);
   });
   it("эталон 4 · «рано» никого не будит и спрашивается раз в beat; через early — слово ведущей; час «рано» считается от сдачи", () => {
     const of = (now: number, a: Partial<Answer> = {}) => next(deed({ ready: [N], tasks: [done(50)], answers: { [keyOf(N)]: said("early", a) } }), now);
@@ -44,8 +47,8 @@ describe("ход дела", () => {
     expect(of(100 + DAY).tell).toMatchObject({ why: "early", line: N });
     // событие ставит at в ноль — спросить сейчас, а час «рано» прежний
     expect(of(200, { at: 0 })).toEqual({ move: { do: "ask", line: N } });
-    expect(answered(said("early", { at: 0 }), "early", "снимка нет", 900, 50)).toMatchObject({ at: 900, since: 100 });
-    expect(answered(said("early"), "early", "", 900, 500).since).toBe(900);
+    expect(answered(one(said("early", { at: 0 })), "k", "early", "снимка нет", 900, 50)).toMatchObject({ at: 900, since: 100 });
+    expect(answered(one(said("early")), "k", "early", "", 900, 500).since).toBe(900);
   });
   it("эталон 5 · верхняя не «да» — следующую не спрашивают; замысел раньше всех и один раз", () => {
     const P = line("замысел принят", "session", { plan: true }), ready = [P, A];
@@ -70,7 +73,8 @@ describe("ход дела", () => {
   it("эталон 6 · под присмотром число ушло — то же дело снова в работе; не ушло — кончено в свой час; строки-числа нет — сразу; watch 0 — сразу", () => {
     const of = (now: number, word: Answer["word"], o: Partial<Deed> = {}) => next({ ...deed({ ready: [N], tasks: [done(50)], good: 150, answers: { [keyOf(N)]: said(word, { text: "7 при цели 5" }) } }), ...o }, now).move;
     expect(of(200, "yes")).toEqual({ do: "wait", till: 150 + 3 * DAY });
-    expect(of(200, "no")).toEqual({ do: "give", kind: "do", line: N });
+    // ушло — готовым его не считает уже deedOf
+    expect(of(200, "no", { good: null })).toEqual({ do: "give", kind: "do", line: N });
     expect(of(150 + 3 * DAY, "yes")).toEqual({ do: "over" });
     expect(of(200, "yes", { terms: { ...terms, watch: 0 } })).toEqual({ do: "over" });
     expect(next(deed({ ready: [A], tasks: [done(50)], good: 150, answers: { [keyOf(A)]: said("yes") } }), 200).move).toEqual({ do: "over" });

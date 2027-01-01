@@ -1,7 +1,7 @@
 // Дерево целей: кто над кем, кто отвечает, что наследуется. Поля родства у цели нет: выше стоит та, чьё место на карте ближайшее сверху, а цель без места —
 // прямо под проектом. Соседи — по порядку тегов определения. Чистые функции: те же ответы у прохода, у чтения и у страницы.
-import { askerOf, type SessionDef, isAbove, PACE, type Pace, type ReadyLine, SIZE, SIZE_ALL, type Spec, termMs, TOP, type YardDef, type YardNumber, type YardTag } from "@sb/protocol";
-import type { Line, Terms } from "./flow.ts";
+import { askerOf, type SessionDef, isAbove, PACE, type Pace, prOf, type ReadyLine, SIZE, SIZE_ALL, type Spec, termMs, TOP, type YardDef, type YardNumber, type YardTag } from "@sb/protocol";
+import { keyOf, type Line, type Terms } from "./flow.ts";
 
 /** Цель. own — что названо у неё самой; main — имя её главного числа; cells — имена прочих её чисел, по порядку определения. */
 export type Goal = { tag: string; own: Pick<YardTag, "title" | "about" | "place" | "lead" | "worker" | "judge" | "ready" | "pace" | "hook">; up?: Goal; kids: Goal[]; main?: string; cells: string[] };
@@ -67,22 +67,28 @@ export function rowsOf(tree: Tree, c: Rows): Line[] {
   const g = tree.of.get(c.tag) ?? tree.top, seat = seatOf(tree, c.place ?? undefined), from = (x: Goal): Line[] => (x.own.ready ?? []).map((l) => ({ ...l, from: x.tag }));
   return [...upward(g).reverse().flatMap(from), ...(seat && !upward(g).includes(seat) ? from(seat) : []), ...c.ready];
 }
-/** Действующие строки: строка о правке — когда правка названа. То же условие у того же ответчика — одна строка, и из двух строгостей действует строже: замысел принимают словом, а
- *  принятое до новой правки спрашивают снова. Строки замысла — первыми: их спрашивают раньше работы. */
+/** Замысел принимают раньше правок, и о них он не бывает. */
+export const PLAN_CODE = "plan и code вместе не бывают: замысел принимают раньше, чем есть правка. Нужно и то и другое — две строки";
+/** Строка о коде: действует, когда правка названа. */
+const onCode = (l: Line): boolean => !!l.code && !l.plan;
+/** Действующие строки, каждая — вопросом целиком: строка о коде и о самих правках — ровно о тех, что названы делу сейчас. То же условие у того же ответчика — одна строка, и из двух строгостей
+ *  действует строже. Строки замысла — первыми: их спрашивают раньше работы. */
 export function readyOf(tree: Tree, c: Rows & { links: string[] }): Line[] {
-  const changed = c.links.some(isEdit), by = new Map<string, Line>();
+  const edits = editsOf(c.links), by = new Map<string, Line>();
   for (const l of rowsOf(tree, c)) {
-    const same = `${l.ask} · ${l.text}`, was = by.get(same), sense = tree.sense.get(l.ask.split("/")[0]!);
-    if (changed || !l.code) by.set(same, was ? { ...was, ...(l.plan && { plan: l.plan }), ...(l.code && { code: l.code }) } : { ...l, ...(sense && { sense }) });
+    const same = keyOf({ ask: l.ask, text: l.text, plan: l.plan }), sense = tree.sense.get(l.ask.split("/")[0]!), about = onCode(l) || (l.ask === "pr" && !l.plan);
+    if (edits.length || !onCode(l)) by.set(same, { ...l, ...by.get(same), ...(sense && { sense }), ...(onCode(l) && { code: l.code }), ...(about && { edits: edits.join(", ") }) });
   }
   return [...by.values()].sort((a, b) => Number(!!b.plan) - Number(!!a.plan));
 }
 /** Есть ли у дела строки, которым нужна названная правка. */
-export const wantsEdit = (tree: Tree, c: Rows): boolean => rowsOf(tree, c).some((l) => l.code);
+export const wantsEdit = (tree: Tree, c: Rows): boolean => rowsOf(tree, c).some(onCode);
 
 const PR = /^(?:[A-Za-z0-9-]+\/[\w.-]+#[1-9]\d*|https:\/\/github\.com\/[A-Za-z0-9-]+\/[\w.-]+\/pull\/[1-9]\d*(?:[/?#].*)?)$/, COMMIT = /^[A-Za-z0-9-]+\/[\w.-]+@[0-9a-f]{7,40}$/;
 /** Ссылка — правка: запрос на слияние или коммит. */
 export const isEdit = (link: string): boolean => PR.test(link) || COMMIT.test(link);
 export const isCommit = (link: string): boolean => COMMIT.test(link);
+/** Правки среди ссылок: у каждой одно имя, порядок от порядка ссылок не зависит. */
+export const editsOf = (links: string[]): string[] => [...new Set(links.filter(isEdit).map((l) => prOf(l) ?? l))].sort();
 /** Число, у которого есть своё открытое дело: строка number:имя названа самим делом, а не целью. */
 export const numbersIn = (ready: ReadyLine[]): string[] => ready.flatMap((l) => { const a = askerOf(l.ask); return a.kind === "number" ? [`${a.name}${a.part ? `/${a.part}` : ""}`] : []; });
