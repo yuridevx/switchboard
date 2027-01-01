@@ -1,6 +1,6 @@
 // Что Верфь говорит сессиям и человеку: задача работнику, приёмка чужой сессии, слова конца хода.
 import { askerOf, type SessionRow, YARD } from "@sb/protocol";
-import { type Case, cut, type Full, nameOf } from "./base.ts";
+import { type Case, cut, type Full, nameOf, type Task } from "./base.ts";
 import type { Line } from "./flow.ts";
 
 /** Кто ответит на строку — словами. */
@@ -29,8 +29,8 @@ export const kept = (past: Past[]): Past[] => { const last = new Set(past.filter
 export const was = (past: Past[], head = "Что было"): string => [`${head}:`, ...kept(past).map((l) => `— ${l.by === YARD ? "" : `${l.by}: `}${cut(l.text, l.sys ? undefined : SAID)}`)].join("\n");
 
 /** Задача работнику: дело целиком, что сейчас сделать, по чему примут. past — хронология, когда он дела ещё не видел; old — часть для машин прежнего тикета. */
-export const workText = (id: string, c: Case, goal: string, what: string, ready: Line[], past: Past[], old = ""): string => [
-  `${id} «${c.title}» — цель «${goal}»`, c.gist, old, c.machine, `Сейчас: ${what}`,
+export const workText = (id: string, c: Case, goal: string, { kind, text }: Pick<Task, "kind" | "text">, ready: Line[], past: Past[], old = ""): string => [
+  `${id} «${c.title}» — цель «${goal}»`, c.gist, old, c.machine, `Сейчас: ${text}`, kind === "plan" && "Это замысел: что сделаешь и как. Самого дела не начинай — замысел сначала примут.",
   ready.length && `Готово, когда:\n${ready.map((l) => `— ${l.text} (${askerWord(l.ask)})`).join("\n")}`,
   c.links.length && `Уже названо: ${c.links.join(", ")}`,
   past.length && was(past),
@@ -50,7 +50,7 @@ export const leadText = (goal: string): string => [
   "Сейчас: yard_get {tag} — где мы и что держит число; не хватает дел — заведи: yard_do {do: \"case\"}. Порядок и сроки — в yard.json, поля — fleet://guide/yard.",
 ].join("\n");
 /** Поручение другой сессии; past — если его уже делала не она. */
-export const errandText = (id: string, { title, gist, machine }: Case, past: Past[]): string => [`${id} «${title}»`, gist, machine, past.length && was(past), `Ответ вернётся той, кто дала: ${WAYS(id)}`].filter(Boolean).join("\n\n");
+export const errandText = (id: string, { title, gist, machine, links }: Case, past: Past[]): string => [`${id} «${title}»`, gist, machine, links.length && `Ссылки: ${links.join(", ")}`, past.length && was(past), `Ответ вернётся той, кто дала: ${WAYS(id)}`].filter(Boolean).join("\n\n");
 
 /** Слова сессии, чей ход кончается, а задача в её руках без решения. */
 export const turnWords = (id: (n: number) => string, held: { n: number; title: string; from: string }[]): string => [

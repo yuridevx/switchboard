@@ -4,7 +4,9 @@ import { askerOf, type ReadyLine, type YardStage, type YardState, type YardWord 
 
 /** Строка «готово»; from — тег цели, чья она: у своей строки дела его нет. */
 export type Line = ReadyLine & { from?: string };
-/** Задача: замысел, работа, приёмка строки row чужой сессией, вопрос человеку. who — номер сессии или адрес человека, null — сессия ещё открывается; heard — когда
+/** Чей это ответ: строка — пара «условие и кто на него отвечает». Сменился ответчик — она другая: прежний ответ не о ней, и спросят заново. */
+export const keyOf = ({ ask, text }: Pick<Line, "ask" | "text">): string => `${ask} · ${text}`;
+/** Задача: замысел, работа, приёмка строки row (keyOf) чужой сессией, вопрос человеку. who — номер сессии или адрес человека, null — сессия ещё открывается; heard — когда
  *  о задаче последний раз что-то сказали; till и or — её срок; over и end — когда и чем кончилась: сделано, «нет», без решения. */
 export type Task = { k: number; kind: "plan" | "do" | "judge" | "ask"; row: string | null; who: string | null; at: number; heard: number; till: number | null; or: string | null; over: number | null; end: "done" | "no" | "lost" | null; line: string | null };
 /** Ответ на строку: at — когда спрошена, 0 — спросить сейчас: есть чему измениться; since — с какого часа «рано»; noes — сколько «нет» после решения ведущей. */
@@ -39,7 +41,7 @@ export function next(d: Deed, now: number): Step {
   /** Первая строка без «да» после сдачи — ход о ней; все «да» — хода нет. */
   const asked = (of: Line[], sent: number, kind: "plan" | "do"): Step | undefined => {
     for (const line of of) {
-      const a = d.answers.get(line.text), left = d.tasks.findLast((t) => t.kind === "judge" && t.row === line.text && t.end === "lost" && t.over! >= sent && t.over! > d.decided);
+      const a = d.answers.get(keyOf(line)), left = d.tasks.findLast((t) => t.kind === "judge" && t.row === keyOf(line) && t.end === "lost" && t.over! >= sent && t.over! > d.decided);
       // приёмка вернулась без решения — ведущей, как и работа: звать ту же снова и снова некому
       if (left && (!a || a.at < sent)) return stuck("back", left.line ?? "", line);
       if (!a || a.at < sent) return { move: { do: "ask", line }, ...(a?.word === "early" && a.since >= sent && now - a.since >= terms.early ? { tell: { why: "early" as const, text: a.text, line } } : {}) };
@@ -52,15 +54,15 @@ export function next(d: Deed, now: number): Step {
   };
   if (open) {
     if (open.till !== null) return { move: now >= open.till ? { do: "due", task: open } : { do: "wait", till: open.till } };
-    const late = open.heard + terms.early, row = d.ready.find((l) => l.text === open.row);
+    const late = open.heard + terms.early, row = d.ready.find((l) => keyOf(l) === open.row);
     if (now < late) return { move: { do: "wait", till: late } };
     // молчание человека — согласие с готовым: вето у него и потом. Замысел оно не принимает: в нём спрашивают то, чего не вернуть
     if (open.kind === "ask" && !row?.plan) return { move: { do: "lapse", task: open } };
     return { move: { do: "wait", till: now + terms.early }, tell: { why: "silent", text: open.line ?? "", ...(row ? { line: row } : {}) } };
   }
   if (d.good !== null) {
-    const gone = lines.find((l) => isNumber(l) && d.answers.get(l.text)?.word === "no"), till = d.good + terms.watch;
-    if (gone) return round("do", gone, d.answers.get(gone.text)!);
+    const gone = lines.find((l) => isNumber(l) && d.answers.get(keyOf(l))?.word === "no"), till = d.good + terms.watch;
+    if (gone) return round("do", gone, d.answers.get(keyOf(gone))!);
     return { move: !lines.some(isNumber) || now >= till ? { do: "over" } : { do: "wait", till } };
   }
   if (d.after !== null && now < d.after) return { move: { do: "wait", till: d.after } };
@@ -84,7 +86,7 @@ export function answered(was: Answer | undefined, word: YardWord, text: string, 
 
 /** Что с делом — человеку и сессиям: состояние, ступень и слова о том, что сейчас. */
 export function seen(d: Deed, now: number): { state: YardState; stage: YardStage; line?: Line; till?: number; tell?: Tell } {
-  const { move, tell } = next(d, now), open = opened(d), last = lastWork(d), row = open?.row ? d.ready.find((l) => l.text === open.row) : undefined;
+  const { move, tell } = next(d, now), open = opened(d), last = lastWork(d), row = open?.row ? d.ready.find((l) => keyOf(l) === open.row) : undefined;
   if (open) return { state: open.kind === "ask" ? "you" : "go", stage: open.kind === "plan" || row?.plan ? "plan" : open.kind === "do" ? "work" : "judge", ...(row ? { line: row } : {}), ...(open.till !== null ? { till: open.till } : {}) };
   const planned = !last ? d.ready.some((l) => l.plan) : last.kind === "plan";
   switch (move.do) {
@@ -95,7 +97,7 @@ export function seen(d: Deed, now: number): { state: YardState; stage: YardStage
     case "wait": case "due": case "lapse": {
       const till = move.do === "wait" ? move.till : now;
       if (d.good !== null) return { state: "watch", stage: "watch", till };
-      const line = d.ready.find((l) => !!l.plan === planned && d.answers.get(l.text)?.word === "early" && !!last?.over && d.answers.get(l.text)!.at >= last.over);
+      const line = d.ready.find((l) => !!l.plan === planned && d.answers.get(keyOf(l))?.word === "early" && !!last?.over && d.answers.get(keyOf(l))!.at >= last.over);
       return line ? { state: "wait", stage: planned ? "plan" : "judge", line } : { state: "wait", stage: planned ? "plan" : "work", till };
     }
   }

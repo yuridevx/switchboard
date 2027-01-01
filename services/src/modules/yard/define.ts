@@ -1,12 +1,12 @@
 // Определение Верфи: yard.json сверен целиком и применён — дерево целей, числа, проход. Проект ещё на мастерской — ответ планом переезда, а с move — сам переезд (move.ts).
 // Сессий применение не открывает: ведущих поднимает проход, каждую своим обращением.
-import { askerOf, type Model, type Note, Refusal, type SessionDef, TOP, YARD_FILE, yardApply, YardDef } from "@sb/protocol";
+import { askerOf, machineOf, type Model, type Note, Refusal, type SessionDef, sessionName, TOP, type WsWhen, YARD_FILE, yardApply, YardDef } from "@sb/protocol";
 import { type Bound, changed, type Ctx, handle } from "../../env.ts";
 import { exact } from "../keys/contract.ts";
 import { active, applying, common, parsed, persisted, type Reach, reachOf, source, unreached } from "../work/contract.ts";
-import { callPass, NAME, placeIn, yardWith } from "./base.ts";
+import { callPass, NAME, ours, placeIn, whens, type Yard, yardWith } from "./base.ts";
 import { move, plan } from "./move.ts";
-import { termsOf, treeOf } from "./tree.ts";
+import { handFor, termsOf, treeOf } from "./tree.ts";
 
 /** Имя ведущей — позывной её сессии. */
 const LATIN = /^[a-z0-9][a-z0-9_-]{0,62}$/;
@@ -45,6 +45,14 @@ function notesFor(def: YardDef): Note[] {
     ...(lost.length ? [{ sign: "место", text: `мест нет в places: ${[...new Set(lost)].join(", ")}. Цель будет в списке, а не на карте` }] : []),
   ];
 }
+/** Имя ведущей на её машине занято сессией другого проекта: машина чужой сессии работы не даст, и ведущей не будет. */
+async function taken(y: Yard): Promise<Note[]> {
+  const sessions = await y.sessions(), root = await y.root(sessions), at = root ? `@${machineOf(root.callsign)}` : "";
+  return [...y.tree.of.values()].filter((g) => g.up && g.own.lead).flatMap((g) => {
+    const mine = sessions.some((s) => ours(y, s) && sessionName(s.callsign) === g.tag), other = mine ? undefined : sessions.find((s) => s.callsign === `${g.tag}${handFor(g, "lead", { at, cwd: "" }).at}` && !ours(y, s));
+    return other ? [{ sign: "имя занято", text: `ведущую цели ${g.tag} открыть нельзя: ${other.callsign} — сессия ${other.spec.project ? `проекта ${other.spec.project}` : "без проекта"}. Назови тег иначе или освободи имя` }] : [];
+  });
+}
 /** Модели сессий словами — в точные имена по каталогу: слова негодны — определение не принято; каталог не ответил — принято, сессию откроет её первая задача. */
 async function models(ctx: Ctx, def: YardDef): Promise<void> {
   const all: [string, SessionDef | undefined][] = [["worker", def.worker], ["judge", def.judge], ...def.tags.flatMap((t): [string, SessionDef | undefined][] => [[`tags.${t.name}.worker`, t.worker], [`tags.${t.name}.judge`, t.judge], [`tags.${t.name}.lead`, t.lead]])], asked = new Map<string, Promise<Model[]>>();
@@ -58,15 +66,18 @@ export const defineHandlers: Bound[] = [
     const lost = Object.values(i.boards ?? {}).filter((tag) => !tree.of.has(tag));
     if (lost.length) throw new Refusal("bad_input", `boards: целей ${lost.join(", ")} нет в tags`);
     await models(ctx, def);
-    const persist = await persisted(ctx, def, home, "bad_yard"), notes = notesFor(def), out = { commit: home.commit, goals: tree.of.size, numbers: Object.keys(def.numbers).length, ...(notes.length ? { notes } : {}) };
+    const persist = await persisted(ctx, def, home, "bad_yard");
     // мастерская ещё ведёт проект, или переезд оборвался: определения у Верфи нет
     const own = (await active(ctx.env, ctx.fleet, project)) === NAME && !!(await p.d.first("SELECT 1 FROM def")), y = yardWith(p, def, { repo: place, sha: home.commit, at: Date.now(), json: JSON.stringify(def) });
+    const notes = [...notesFor(def), ...(await taken(y))], out = { commit: home.commit, goals: tree.of.size, numbers: Object.keys(def.numbers).length, ...(notes.length ? { notes } : {}) };
     if (!own && !i.move) return { ...out, plan: await plan(ctx, y, i.boards ?? {}) };
     // всё, что может отказать, — до смены модели: числа с подключениями тоже
     await applying(ctx, project, def, home, "bad_yard");
     const moved = own ? undefined : await move(ctx, y, i.boards ?? {});
     // последним: до него рук Верфь не раздаёт
     await p.d.run("INSERT INTO def (one, repo, sha, at, by, json, persist, calm) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (one) DO UPDATE SET repo = ?1, sha = ?2, at = ?3, by = ?4, json = ?5, persist = ?6", place, home.commit, Date.now(), ctx.who.addr, y.row.json, persist ?? null, Date.now() + termsOf(tree.top).quiet);
+    // переехавшие сроки ждут и своей команды: правила часов у нового номера ещё нет
+    await whens(p, (await p.d.all<{ n: number; cond: string }>("SELECT n, cond FROM tasks WHERE over IS NULL AND cond IS NOT NULL")).map((t) => ({ n: t.n, cond: JSON.parse(t.cond) as WsWhen })));
     await callPass(p);
     ctx.log.info("определение Верфи применено", { module: NAME, project, repo: place, commit: home.commit, by: ctx.who.addr, ...(moved ? { cases: moved.cases } : {}) });
     // сменились и дела, и словарь проекта: страницы перечитывают всё, что о нём знают

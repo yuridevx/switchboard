@@ -1,6 +1,6 @@
 // Верфь и сессии: кого открывают, будят и укладывают, что делать с потерянным ответом машины и с ходом без решения. Номера — дизайна page/d-workshop-lead.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HOUR, MIN, moored, session, serial, type Site, YURI } from "../../test/yard.ts";
+import { HOUR, MIN, moored, session, serial, type Site, site, YURI } from "../../test/yard.ts";
 
 const W = "site-y1@laptop";
 afterEach(() => vi.useRealTimers());
@@ -490,5 +490,15 @@ describe("сессии", () => {
     expect(x.sent("notice")).toMatchObject([{ to: "talk@laptop", kind: "task", ticket: id }]);
     expect(x.sent("role.wake").map((f) => f.name).filter((n) => n !== "root")).toEqual(["site-y2"]);
     expect(await x.act("talk@laptop", { do: "case", title: "Дай ведущей", to: "road@laptop" })).toMatchObject({ ok: false, error: "not_given", why: expect.stringContaining('tag: "road"') });
+  });
+  // чьё: стоп совета 1 янв. 2027 — побудка ведущей уходила сессии другого проекта
+  it("имя ведущей занято сессией другого проекта: применение об этом говорит, чужая ничего не слышит; освободили имя — своя открыта", async () => {
+    const x = await site({ tags: [{ name: "build", lead: {} }] }, [session("build@laptop", 2, { spec: { name: "build", cwd: "~", project: "other" } })]), notes = x.need<{ notes?: { sign: string; text: string }[] }>(await x.apply({ move: true })).notes;
+    expect(notes?.find((n) => n.sign === "имя занято")?.text).toMatch(/build.*build@laptop — сессия проекта other/);
+    await x.run();
+    expect(x.m.read.filter((r) => r.to === "build@laptop")).toEqual([]);
+    x.m.answer({ type: "session.remove", id: "r", to: "build@laptop", from: YURI });
+    await x.run(Date.now() + 20 * MIN);
+    expect(x.row("build@laptop")).toMatchObject({ by: ".yard", spec: { project: "site" } });
   });
 });

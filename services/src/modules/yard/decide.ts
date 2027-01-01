@@ -2,7 +2,7 @@
 // задача без часа отправки — везти, ответа нет — спросить, ведущей нет — открыть. Поэтому Worker, умерший посреди, ничего не теряет: следующий проход решит то же.
 import { awake, bySerial, caseId, isUp, numberLink, sessionName, type SessionRow, WORKSHOP, YARD } from "@sb/protocol";
 import type { Op } from "../../records.ts";
-import { addOps, deedOf, down, editOps, type Full, goalOf, held, isDue, met, nameOf, ours, overOp, type Say, seatName, seats, sendId, taskOp, unsent, withHuman } from "./base.ts";
+import { addOps, BARE, deedOf, down, editOps, type Full, goalOf, held, isDue, met, nameOf, newCase, ours, overOp, type Say, seatName, seats, sendId, taskOp, unsent, withHuman } from "./base.ts";
 import { digestText, due, type News } from "./digest.ts";
 import { isWork, next, opened, seen } from "./flow.ts";
 import type { Slot } from "./pick.ts";
@@ -114,9 +114,10 @@ function hands(w: World, p: Plan): void {
     const { number, part, tag, place } = s.red, x = w.def.numbers[number]!, snap = w.shot.get(number)!, v = part === undefined ? snap.value : snap.parts!.find((q) => q.key === part)!.value, title = part === undefined ? x.title : `${x.title} · ${part}`;
     const other = s.crowded === undefined ? undefined : titleOf(goalOf(tree, s.crowded));
     if (other !== undefined) p.news.push({ goal: seatOf(tree, place) ?? tree.top, key: `one:${number}${part ? `/${part}` : ""}`, text: `«${title}» — о том же месте, что чинят ради цели «${other}»: дело подождёт. Одна причина — слей: yard_do {do: "drop", ticket, into, line}; разные — начни сейчас: {do: "edit", ticket, in: "1m"}` });
-    p.ops.push(...addOps({
-      tag, title, gist: `Число ${shown(v!)} при цели ${x.goal}.`, by: YARD, ready: [{ text: `${title}: ${x.goal}`, ask: numberLink(part === undefined ? number : `${number}/${part}`) }], place: place ?? null, urgent: !!x.urgent, after: other === undefined ? null : now + termsOf(tree.of.get(tag)!).early,
-    }, { tasks: other === undefined ? [{ kind: "do", who: null, by: YARD, text: "сделай дело: верни число в цель" }] : [], lines: [{ text: other === undefined ? "до числа дошла рука" : `место уже чинят ради цели «${other}»: дело подождёт`, by: YARD, sys: true }] }, now));
+    // с чего начать, решает то же правило, что у любого дела: есть строка замысла — с него
+    const c = newCase({ tag, title, gist: `Число ${shown(v!)} при цели ${x.goal}.`, by: YARD, ready: [{ text: `${title}: ${x.goal}`, ask: numberLink(part === undefined ? number : `${number}/${part}`) }], place: place ?? null, urgent: !!x.urgent, after: other === undefined ? null : now + termsOf(tree.of.get(tag)!).early }, now);
+    const { move } = next(deedOf(tree, { c: { n: 0, ...c }, tasks: [], answers: new Map() }), now), lines = [{ text: other === undefined ? "до числа дошла рука" : `место уже чинят ради цели «${other}»: дело подождёт`, by: YARD, sys: true }];
+    p.ops.push(...addOps(c, { tasks: move.do === "give" ? [{ kind: move.kind, who: null, by: YARD, text: move.kind === "do" ? "сделай дело: верни число в цель" : BARE.plan }] : [], lines }, now));
   }
 }
 /** Отвезти то, что ещё не отвезено. Не вышло дольше предела — слышит ведущая: рука занята, а работать некому. */

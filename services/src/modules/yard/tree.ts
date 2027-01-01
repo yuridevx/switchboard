@@ -1,7 +1,7 @@
 // Дерево целей: кто над кем, кто отвечает, что наследуется. Поля родства у цели нет: выше стоит та, чьё место на карте ближайшее сверху, а цель без места —
 // прямо под проектом. Соседи — по порядку тегов определения. Чистые функции: те же ответы у прохода, у чтения и у страницы.
 import { askerOf, type SessionDef, isAbove, PACE, type Pace, type ReadyLine, SIZE, SIZE_ALL, type Spec, termMs, TOP, type YardDef, type YardNumber, type YardTag } from "@sb/protocol";
-import type { Line, Terms } from "./flow.ts";
+import { keyOf, type Line, type Terms } from "./flow.ts";
 
 /** Цель. own — что названо у неё самой; main — имя её главного числа; cells — имена прочих её чисел, по порядку определения. */
 export type Goal = { tag: string; own: Pick<YardTag, "title" | "about" | "place" | "lead" | "worker" | "judge" | "ready" | "pace" | "hook">; up?: Goal; kids: Goal[]; main?: string; cells: string[] };
@@ -58,12 +58,12 @@ export function handFor(g: Goal, who: "worker" | "judge" | "lead", root: Pick<Sp
 /** Темы памяти сессии: названные темы, теги цели и места; тем не назвал никто — вся память. */
 export const tagsFor = (hand: SessionDef, ...goals: (Goal | undefined)[]): string[] | undefined => (hand.tags ? [...new Set([...hand.tags, ...goals.flatMap((g) => (g && g.up ? g.tag : []))])] : undefined);
 
-/** Строки «готово» дела: проект, цели сверху вниз, цель места правки, свои. Одинаковый текст — одна строка. Строка о правке действует, когда правка названа.
+/** Строки «готово» дела: проект, цели сверху вниз, цель места правки, свои. Одна и та же пара «условие и ответчик» — одна строка. Строка о правке действует, когда правка названа.
  *  Строки замысла — первыми: их спрашивают раньше работы. */
 export function readyOf(tree: Tree, c: { tag: string; place?: string; ready: ReadyLine[]; links: string[] }): Line[] {
   const g = tree.of.get(c.tag) ?? tree.top, seat = seatOf(tree, c.place), changed = c.links.some(isEdit), seen = new Set<string>();
   const from = (x: Goal): Line[] => (x.own.ready ?? []).map((l) => ({ ...l, from: x.tag }));
-  const all = [...upward(g).reverse().flatMap(from), ...(seat && !upward(g).includes(seat) ? from(seat) : []), ...c.ready].filter((l) => (changed || !l.code) && !seen.has(l.text) && seen.add(l.text));
+  const all = [...upward(g).reverse().flatMap(from), ...(seat && !upward(g).includes(seat) ? from(seat) : []), ...c.ready].filter((l) => (changed || !l.code) && !seen.has(keyOf(l)) && seen.add(keyOf(l)));
   return [...all.filter((l) => l.plan), ...all.filter((l) => !l.plan)];
 }
 /** Есть ли у дела строки, которым нужна названная правка. */

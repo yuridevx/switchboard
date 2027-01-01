@@ -112,6 +112,18 @@ describe("числа и руки", () => {
     expect([again.state, again.lines.some((l) => l.text.includes("✕ Падения: = 0 — 5 при цели = 0"))]).toEqual(["next", true]);
     expect((await x.page()).cases.filter((c) => c.title === "Падения")).toHaveLength(1);
   });
+  // чьё: стопы совета 1 янв. 2027 — дело числа минует замысел, а имя с большой буквы кладёт весь проект
+  it("у дела от числа тот же ход, что у любого: есть строка замысла — с неё; имена чисел и проверок — любые, какие пускает определение", async () => {
+    const x = await moored({ ready: [{ text: "замысел принят", ask: "human", plan: true }], checks: { Lint: { title: "Чисто", at: "@laptop", run: "lint", for: "30s" } }, numbers: { CI: number({ tag: "project" }) } });
+    x.says.set("true", () => "1");
+    await x.run(Date.now() + HOUR + MIN);
+    expect(await x.get("y1")).toMatchObject({ state: "go", stage: "plan", ready: [{ plan: true }, { ask: "number:CI" }], tasks: [{ kind: "plan", text: "напиши замысел" }] });
+    await x.does(W, { do: "done", ticket: "y1", line: "поправлю сборку" });
+    await x.run();
+    expect((await x.page()).asks).toMatchObject([{ id: "site-y1", text: "замысел принят", accept: true }]);
+    const id = await x.does("root@laptop", { do: "case", title: "Прибрать", ready: [{ text: "чисто", ask: "check:Lint" }] });
+    expect((await x.page()).cases.map((c) => c.id)).toEqual(expect.arrayContaining(["site-y1", id]));
+  });
   it("эталон 17 · одно и то же у многих: рука берёт худшего, следующее дело — о следующем", async () => {
     const x = await moored({ pace: { size: 2 }, tags: [{ name: "bosses", pace: { size: 2 } }], numbers: { bosses: number({ title: "Побед", tag: "bosses", goal: "≥ 80 %", each: true, check: { at: "@laptop", run: "bosses", for: "30s" } }) } });
     x.says.set("bosses", () => "90 Гром\n12 Зарох\n40 Лич\n30 Старый кузнец");
@@ -257,8 +269,8 @@ describe("дело кончено, а работница ещё нужна", () 
 });
 
 // чьё: приёмка запроса, 31 дек. 2026 — на рабочем флоте три проекта с «y» в имени: их дела ждали бы друг друга вечно
-it("дело ждёт другое у проекта, в чьём имени есть «y»: полный номер и короткий; то кончено — и это готово", async () => {
-  const P = "pmy0yard", x = await moored({}, [], P), open = (title: string, o: object = {}) => x.does("root@laptop", { do: "case", title, ...o }), over = async (id: string) => x.does(`${id}@laptop`, { do: "done", ticket: id, line: "сделала" });
+it.each(["pmy0yard", "Shop-Y2"])("дело ждёт другое у проекта, в чьём имени есть «y» или большая буква, — %s: полный номер и короткий; то кончено — и это готово", async (P) => {
+  const x = await moored({}, [], P), open = (title: string, o: object = {}) => x.does("root@laptop", { do: "case", title, ...o }), over = async (id: string) => x.does(`${id}@laptop`, { do: "done", ticket: id, line: "сделала" });
   const [one, two] = [await open("Первое"), await open("Второе")], full = await open("Ждёт первого", { ready: [{ text: "кончено", ask: one }] }), short = await open("Ждёт второго", { ready: [{ text: "кончено", ask: "y2" }] });
   await x.run();
   for (const id of [full, short]) await over(id);

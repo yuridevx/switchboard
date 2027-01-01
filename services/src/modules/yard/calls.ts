@@ -8,9 +8,9 @@ import { on } from "../clock/contract.ts";
 import { prOutcome } from "../github/contract.ts";
 import { exact } from "../keys/contract.ts";
 import { former, summon } from "../work/contract.ts";
-import { answerOp, BUMP, CALL, type Case, callPass, carried, casesBy, cut, deedOf, type Full, given, goalOf, held, history, isDue, lineOps, met, NAME, nameOf, overOp, placeOf, type Say, seatName, sendId, type Task, UNREAD, unsent, type Yard, yardOf } from "./base.ts";
+import { answerOp, BUMP, CALL, type Case, callPass, casesBy, cut, deedOf, type Full, given, goalOf, held, history, isDue, lineOps, met, NAME, nameOf, overOp, placeOf, type Say, seatName, sendId, type Task, UNREAD, unsent, type Yard, yardOf } from "./base.ts";
 import { hearer, rest } from "./decide.ts";
-import { answered, opened } from "./flow.ts";
+import { answered, keyOf, opened } from "./flow.ts";
 import { type Goal, handFor, isCommit, seatOf, tagsFor, titleOf } from "./tree.ts";
 import { errandText, judgeText, leadText, type Past, sentBy, workText } from "./words.ts";
 import { sentAt, worldOf } from "./world.ts";
@@ -61,11 +61,9 @@ async function heard(y: Yard, who: string, text: string, r: Awaited<ReturnType<t
 async function wordsOf(y: Yard, f: Full, t: Task, sessions: SessionRow[]): Promise<string> {
   const { c } = f, id = caseId(y.project, c.n), { ready } = deedOf(y.tree, f), here = !!bySerial(sessions, t.who), knows = here && met(f, t, t.who), before = knows && t.kind === "judge" ? f.answers.get(t.row!) : undefined;
   if (isDue(t) && here) return `${id} «${c.title}» — ${t.text}`;
-  // вернули поручение дважды, а прежних слов машина не взяла: она слышит и те
-  if (c.tag === null && knows) return `${id} «${c.title}» — ${f.tasks.slice(f.tasks.findLastIndex((x) => x.k !== t.k && carried(x)) + 1).map((x) => x.text).join(". ")}`;
-  if (c.tag === null) return errandText(id, c, f.tasks.length > 1 ? await pastOf(y, c, t.at) : []);
-  if (t.kind === "judge") return judgeText(id, c, ready.find((l) => l.text === t.row) ?? { text: t.row!, ask: "session" }, sentBy(f, sessions), await y.d.all<Past>("SELECT by, text, sys FROM lines WHERE n = ? AND sys = 0 AND at > ? AND at <= ? ORDER BY rowid", c.n, sentAt(f), t.at), before?.word === "no" ? before.text : undefined);
-  return workText(id, c, titleOf(goalOf(y.tree, c.tag)), t.text, ready, knows ? [] : await pastOf(y, c, t.at), knows ? "" : await machineText(y, c));
+  if (c.tag === null) return knows ? `${id} «${c.title}» — ${t.text}` : errandText(id, c, f.tasks.length > 1 ? await pastOf(y, c, t.at) : []);
+  if (t.kind === "judge") return judgeText(id, c, ready.find((l) => keyOf(l) === t.row) ?? { text: t.text, ask: "session" }, sentBy(f, sessions), await y.d.all<Past>("SELECT by, text, sys FROM lines WHERE n = ? AND sys = 0 AND at > ? AND at <= ? ORDER BY rowid", c.n, sentAt(f), t.at), before?.word === "no" ? before.text : undefined);
+  return workText(id, c, titleOf(goalOf(y.tree, c.tag)), t, ready, knows ? [] : await pastOf(y, c, t.at), knows ? "" : await machineText(y, c));
 }
 /** Отвезти задачу дела: работнику, чужой сессии, названной сессии, человеку. */
 async function send(y: Yard, f: Full, t: Task, key: string): Promise<Done> {
@@ -74,8 +72,8 @@ async function send(y: Yard, f: Full, t: Task, key: string): Promise<Done> {
   // взяла: за задачей идут слова, которые её ждали
   const { c } = f, id = caseId(y.project, c.n), now = Date.now(), gone = (who = t.who, told = 0): Done => ({ pass: true, ops: [["UPDATE tasks SET who = ?, sent = ?, heard = ?, told = ?, line = NULL WHERE k = ?", who, now, now, told, t.k]] });
   if (t.kind === "ask") {
-    const text = [t.row ? c.title : c.gist, t.till ? `Ответа не будет — ${t.or}` : ""].filter(Boolean).join("\n");
-    await summon(y, y.def.call, { title: t.row ? t.text : c.tag === null ? c.title : t.text, text: text || id, kind: "ask", subject: id, path: casePath(id) }, t.by);
+    const text = [t.text === c.title ? "" : c.title, t.row ? "" : c.gist, t.till ? `Ответа не будет — ${t.or}` : ""].filter(Boolean).join("\n");
+    await summon(y, y.def.call, { title: t.text, text: text || id, kind: "ask", subject: id, path: casePath(id) }, t.by);
     return gone();
   }
   // названной сессии — от имени той, кто дала; прочее — от Верфи
@@ -90,7 +88,7 @@ async function send(y: Yard, f: Full, t: Task, key: string): Promise<Done> {
     // не взяла и держать её некому либо упала и не поднялась: та, кто дала, узнаёт сразу; дело — у ведущей
     return { pass: true, ops: [overOp(t.k, "lost", `не дошло: ${r.why}`, now), ...lineOps(c.n, [{ text: `не дошло до ${nameOf(t.who!, sessions)}: ${r.why}`, by: YARD, sys: true }], now), ...(c.tag === null ? [["UPDATE cases SET over = ?, end = 'dropped', answer = ? WHERE n = ?", now, `задача не дошла: ${r.why}`, c.n] as Op] : [])] };
   }
-  const name = seatName(y.project, f, t), line = judge ? deedOf(y.tree, f).ready.find((l) => l.text === t.row) : undefined, a = line && askerOf(line.ask);
+  const name = seatName(y.project, f, t), line = judge ? deedOf(y.tree, f).ready.find((l) => keyOf(l) === t.row) : undefined, a = line && askerOf(line.ask);
   const made = await specFor(y, sessions, { g, who: judge ? "judge" : "worker", name, title: `${judge ? "приёмка" : "работник"}: ${titleOf(g)}`, ...(a?.kind === "session" && a.key ? { first: { key: a.key, model: a.model! } } : {}), seat: seatOf(y.tree, c.place ?? undefined) });
   const got = "why" in made ? made : await open(y, made, name, text, key, id), serial = "why" in got ? undefined : got.serial ?? (await y.sessions()).find((s) => s.callsign === got.callsign)?.serial;
   if (serial) return gone(serial);
@@ -109,6 +107,8 @@ async function tell(y: Yard, s: Say, row: SessionRow, sessions: SessionRow[]): P
   const r = await hand(y, row, t ? voice(f!, t, sessions) : YARD, { kind: "task", ticket: caseId(y.project, s.n), text: s.text }, key);
   return r.ok && s.kind === "word" && unread(r) ? { hold: true } : done(r, gone);
 }
+/** Ответ, которого давшая ещё не получила, отдать сейчас: она возвращает поручение, и следующий лёг бы поверх него. */
+export async function report(y: Yard, { n, over, answer }: Case): Promise<void> { if (answer !== null) await call(y, { project: y.project, id: `report/${n}/${over}`, n, over }); }
 /** Узнать о задаче дела у машины: чего она не брала — отвезти сейчас, взяла — спросить, прочли ли. */
 export async function settle(y: Yard, f: Full): Promise<void> { const t = opened(f); if (t && (unsent(f) || t.told === UNREAD)) await call(y, { project: y.project, id: sendId(t), n: f.c.n, k: t.k, at: t.at }); }
 /** Прочла ли сессия me всё новое о деле: слова своей задачи и слова делу. Знает это машина; чего она ещё не брала, везут сейчас же и разом: прочтёт одним шагом, и второго отказа
@@ -123,7 +123,7 @@ export async function caughtUp(y: Yard, sessions: SessionRow[], f: Full, me: str
   for (const s of says) await call(y, { project: y.project, id: `say/${s.id}`, who: me });
   return u.told !== UNREAD && !(await y.d.first("SELECT 1 FROM says WHERE id IN (SELECT value FROM json_each(?))", JSON.stringify(says.map((s) => s.id))));
 }
-const machineText = async (y: Yard, c: Case): Promise<string> => (c.was ? (await former().past(y.env, y.fleet, y.project, c.was))?.machine ?? "" : "");
+export const machineText = async (y: Yard, c: Case): Promise<string> => (c.was ? (await former().past(y.env, y.fleet, y.project, c.was))?.machine ?? "" : "");
 
 type Says = { word: "yes" | "no" | "early"; text: string };
 async function checkSays(y: Yard, f: Full, name: string): Promise<Says> {
@@ -152,13 +152,13 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
     return { ...(await send(y, f, t, i.id)), unless: ["SELECT 1 FROM tasks WHERE k = ? AND (at <> ? OR sent IS NOT ? OR over IS NOT NULL)", t.k, t.at, t.sent] };
   },
   async ask(y, i) {
-    const row = i.row as string, [f] = await casesBy(y, "n = ?", i.n as number), line = f && deedOf(y.tree, f).ready.find((l) => l.text === row), a = line && askerOf(line.ask);
-    if (!f || f.c.over !== null || !a) return {};
+    const row = i.row as string, [f] = await casesBy(y, "n = ?", i.n as number), line = f && deedOf(y.tree, f).ready.find((l) => keyOf(l) === row), a = line && askerOf(line.ask);
+    if (!f || f.c.over !== null || !line || !a) return {};
     const was = f.answers.get(row), sent = sentAt(f), is = a.kind === "check" ? await checkSays(y, f, a.name) : await prSays(y, f.c.links), now = Date.now();
     return {
       // пока спрашивали, сдали новую правку или строке ответило событие: этот ответ — о прежнем
       unless: ["SELECT 1 WHERE (SELECT at FROM answers WHERE n = ?1 AND row = ?2) IS NOT ?3 OR coalesce((SELECT over FROM tasks WHERE n = ?1 AND kind IN ('plan', 'do') AND end = 'done' ORDER BY k DESC LIMIT 1), 0) <> ?4", f.c.n, row, was?.at ?? null, sent],
-      pass: true, ops: [answerOp(f.c.n, row, answered(was, is.word, is.text, now, sent)), ...lineOps(f.c.n, is.word === "early" ? [] : [{ text: `${is.word === "yes" ? "✓" : "✕"} ${row}${is.text ? ` — ${is.text}` : ""}`, by: YARD, sys: true }], now)],
+      pass: true, ops: [answerOp(f.c.n, row, answered(was, is.word, is.text, now, sent)), ...lineOps(f.c.n, is.word === "early" ? [] : [{ text: `${is.word === "yes" ? "✓" : "✕"} ${line.text}${is.text ? ` — ${is.text}` : ""}`, by: YARD, sys: true }], now)],
     };
   },
   /** ответ той, кто дала поручение или спросила человека; её уже нет — ответ остаётся в деле */

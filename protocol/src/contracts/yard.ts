@@ -2,6 +2,7 @@
 // Цели стоят деревом, как карта; у ветки целей одна ведущая; «готово» — строки до начала работы, на каждую отвечает названный: запрос на слияние,
 // проверка, число, другое дело, чужая сессия, человек. Определение — файл yard.json в папке проекта.
 import { MachineAddr, Name, request, z } from "../define.ts";
+import { NAME_IS } from "../frame.ts";
 import { Note } from "./note.ts";
 import { Effort } from "./session.ts";
 import { WordAt } from "./talk.ts";
@@ -36,7 +37,7 @@ export const workPath = (id: string): string => (caseOf(id) ? casePath(id) : tic
 export const SessionDef = z.strictObject({ at: MachineAddr, cwd: z.string().min(1), key: z.string().min(1), model: z.string().min(1), effort: Effort, tags: z.array(z.string()) }).partial();
 export type SessionDef = z.infer<typeof SessionDef>;
 
-const ASK = /^(?:pr|human|session(?::([a-z0-9][\w.-]*)\/(.+))?|check:([a-z0-9][a-z0-9_-]{0,62})|number:([a-z0-9][a-z0-9_-]{0,62})(?:\/(.+))?|((?:[a-z0-9_-]+-)?y[1-9]\d*))$/;
+const ASK = new RegExp(`^(?:pr|human|session(?::([a-z0-9][\\w.-]*)/(.+))?|check:(${NAME_IS})|number:(${NAME_IS})(?:/(.+))?|((?:${NAME_IS}-)?y[1-9]\\d*))$`);
 /** Кто отвечает на строку «готово»: pr — запросы и коммиты, названные в деле; check:имя — проверка проекта; number:имя — число книги, у числа со
  *  многими предметами — number:имя/предмет; номер дела — оно само; session — чужая сессия на модели приёмки, session:ключ/слова — на этой; human. */
 export type Asker = { kind: "pr" | "human" } | { kind: "session"; key?: string; model?: string } | { kind: "check"; name: string } | { kind: "number"; name: string; part?: string } | { kind: "case"; id: string };

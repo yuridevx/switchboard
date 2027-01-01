@@ -76,13 +76,13 @@ describe("слова GitHub и CI", () => {
     await x.run();
     for (const text of ["проверки team/site#7: failure", "ревью просит тест"]) await hook(x.s, url, { text, links: ["team/site#7"] });
     await x.does("site-y1-judge@laptop", { do: "done", ticket: id, no: true, line: "столб стоит" });
-    // и передумала раньше, чем задачу отвезли: новая несёт то же
+    // и добавила раньше, чем задачу отвезли: новая несёт и прежнее
     x.broken.set("notice", "Host обновляется");
     for (const title of ["обходи справа", "обходи слева"]) { await x.does("root@laptop", { do: "task", ticket: id, title }); await x.run(); }
     x.broken.clear();
     x.heard();
     await x.run(Date.now() + 7 * MIN);
-    expect(x.heard().filter((h) => h.to === W)).toEqual([{ to: W, text: expect.stringMatching(/обходи слева[^]*столб стоит[^]*failure[^]*ревью просит тест/) }]);
+    expect(x.heard().filter((h) => h.to === W)).toEqual([{ to: W, text: expect.stringMatching(/обходи справа[^]*столб стоит[^]*failure[^]*ревью просит тест[^]*обходи слева/) }]);
   });
   it("событие пришло, пока спрашивали GitHub: его «нет» не затёрто прежним «открыт»", async () => {
     const x = await moored({ ready: [PR], hook: "ci" }), url = await link(x, "ci"), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" }), red = { text: "проверки team/site#7: failure", links: ["team/site#7"] };

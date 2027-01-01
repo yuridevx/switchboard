@@ -7,6 +7,7 @@ import type { Op } from "../../records.ts";
 import { active, become, former, type Held, type Leaving, type Past } from "../work/contract.ts";
 import { addOps, BUMP, type Case, type Fresh, NAME, OPEN, type Yard } from "./base.ts";
 import { landed } from "./events.ts";
+import { keyOf } from "./flow.ts";
 import { isEdit, termsOf } from "./tree.ts";
 
 /** Числа из ссылок тикета, которые есть в новом определении. */
@@ -21,7 +22,7 @@ export function readyFrom(y: Yard, i: Past, moved: ReadonlyMap<string, string>):
   return [
     ...(i.links.some(isEdit) ? [{ text: "правка слита", ask: "pr" }] : []), ...(i.ready.trim() && !numbers.length ? [{ text: i.ready.trim(), ask: "session" }] : []), ...checks,
     ...numbers.map((n) => ({ text: `${y.def.numbers[n]!.title}: ${y.def.numbers[n]!.goal}`, ask: numberLink(n) })), ...i.links.flatMap((l) => { const to = moved.get(l); return to ? [{ text: `кончено ${to}`, ask: to }] : []; }),
-  ].filter((l, k, all) => all.findIndex((x) => x.text === l.text) === k);
+  ].filter((l, k, all) => all.findIndex((x) => keyOf(x) === keyOf(l)) === k);
 }
 
 /** Что переезд сделает: ничего не пишет. */

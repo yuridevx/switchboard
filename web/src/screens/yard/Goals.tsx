@@ -67,7 +67,7 @@ function More({ on, c, me }: { on: YardOn; c: YardCase; me: YardRow }) {
   return (
     <div className="gl-more">
       {c.gist && <p className="gl-gist"><Words text={c.gist} /></p>}
-      {c.ready.length > 0 && <section><h3>Готово, когда</h3><ul>{c.ready.map((r) => <li key={r.text}><Bullet word={r.word === "early" ? "go" : r.word ?? "next"} /><span><Words text={r.text} />{r.note && <small><Words text={r.note} /></small>}</span></li>)}</ul></section>}
+      {c.ready.length > 0 && <section><h3>Готово, когда</h3><ul>{c.ready.map((r) => <li key={`${r.ask} ${r.text}`}><Bullet word={r.word === "early" ? "go" : r.word ?? "next"} /><span><Words text={r.text} />{r.note && <small><Words text={r.note} /></small>}</span></li>)}</ul></section>}
       {c.tasks.length > 0 && <section><h3>Кто что делал</h3><ul>{c.tasks.map((t, i) => <li key={i}><Bullet word={!t.end ? "go" : t.end === "done" ? "yes" : "no"} /><span><Words text={t.line ?? (t.or && !t.end ? `ждёт: ${t.or}` : t.text)} /></span><em>{t.who === HUMAN ? "вы" : t.who ? nameOf(t.who) : ""} · {TASK[t.kind]}{t.over ? ` · ${ago(t.over, on.now)}` : ""}</em></li>)}</ul></section>}
       {said.length > 0 && <section className="gl-said"><h3>Сказали</h3><ul>{said.map((l, i) => <li key={i}><span><Words text={l.text} /></span><em>{nameOf(l.by)} · {ago(l.at, on.now)}</em></li>)}</ul></section>}
       {me.state !== "over" && <footer>

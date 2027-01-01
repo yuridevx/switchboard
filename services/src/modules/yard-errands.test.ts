@@ -51,7 +51,7 @@ describe("поручения, вопросы, сроки", () => {
     x.s.state.answer = answer;
     x.heard();
     await x.run(Date.now() + 7 * MIN);
-    expect(x.heard().filter((h) => h.to === "b@laptop")).toEqual([{ to: "b@laptop", text: expect.stringContaining("без пустых. и по машинам") }]);
+    expect(x.heard().filter((h) => h.to === "b@laptop")).toEqual([{ to: "b@laptop", text: expect.stringContaining("без пустых. Следом сказано: и по машинам") }]);
     // отдали другой: ей — поручение целиком и что не так, прежней — «не доделывай»
     await x.does("a@laptop", { do: "task", ticket: id, to: "c@laptop", title: "а по дням?" });
     x.heard();
