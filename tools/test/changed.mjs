@@ -14,6 +14,8 @@ import { PACKAGES, PARTS, usesOf } from "../gate/packages.mjs";
 
 /** Части, чей код зависит от системы: идут ещё и на Windows. Память — её Host зовёт там с настоящим git. */
 const WINDOWS = ["host", "proxy", "keeper", "memory"];
+/** Части, чей набор долгий: его доли идут своими работами, разом. */
+const SHARDS = { services: ["1/2", "2/2"] };
 /** Что входит в коробку: код этих частей и инструменты, которыми она собирается, ставится и проверяется. */
 const BOX = ["protocol", "platform", "services", "host", "proxy", "web", "memory", "keeper"], BOX_TOOLS = /^tools\/(box|fleet|build|deploy|dev\.mjs)(\/|$)/;
 /** Ни одна часть этого не читает, кроме tools. */
@@ -59,8 +61,8 @@ export function selected(files) {
 /** Проверка main: все части и коробка. */
 export const MAIN = { parts: PARTS, box: true, macos: false };
 
-/** Строки матрицы CI: каждая часть на Linux, зависящая от системы — ещё и на Windows. */
-export const matrix = (parts) => [...parts.map((part) => ({ part, os: "ubuntu-latest" })), ...parts.filter((p) => WINDOWS.includes(p)).map((part) => ({ part, os: "windows-latest" }))];
+/** Строки матрицы CI: каждая часть на Linux, долгая — долями (shard), зависящая от системы — ещё и на Windows. */
+export const matrix = (parts) => [...parts.flatMap((part) => SHARDS[part]?.map((shard) => ({ part, os: "ubuntu-latest", shard })) ?? [{ part, os: "ubuntu-latest" }]), ...parts.filter((p) => WINDOWS.includes(p)).map((part) => ({ part, os: "windows-latest" }))];
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const base = process.argv[2];
@@ -69,7 +71,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const rows = matrix(parts);
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `parts=${JSON.stringify(rows)}\nbox=${box}\nkeeper-macos=${macos}\n`);
   const idle = PARTS.filter((p) => !parts.includes(p));
-  const said = `Идут: ${rows.map((r) => r.part + (r.os.startsWith("windows") ? " · windows" : "")).join(", ")}${box ? ", коробка" : ""}${macos ? ", keeper · macos" : ""}.${idle.length || !box ? ` Не тронуто: ${[...idle, ...(box ? [] : ["коробка"])].join(", ")}.` : ""}`;
+  const said = `Идут: ${rows.map((r) => r.part + (r.shard ? " " + r.shard : "") + (r.os.startsWith("windows") ? " · windows" : "")).join(", ")}${box ? ", коробка" : ""}${macos ? ", keeper · macos" : ""}.${idle.length || !box ? ` Не тронуто: ${[...idle, ...(box ? [] : ["коробка"])].join(", ")}.` : ""}`;
   console.log(said);
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, said + "\n");
 }
