@@ -483,6 +483,28 @@ describe("сессии", () => {
       await x.run();
       expect([read(x).split("дверь не трогай").length, await x.db().all("SELECT n FROM says")]).toEqual([2, []]);
     });
+    // чьё: приёмка 1 янв. 2027 — ожидания себе не возят, и слово о нём лежало до самого срока
+    it("ожидание себе и вопрос человеку: слово о них слышит давшая, и сразу, хотя бы дело тут же кончилось", async () => {
+      const H = "helper@laptop", x = await moored({}, [session(H, 6), session("other@laptop", 7)]), man = async (f: object) => x.need(await x.s.ask("yard.do", { project: "site", ...f }));
+      const wait = await x.does(H, { do: "task", to: H, title: "Жду выкладку", in: "3h", or: "посмотрю сама" }), ask = await x.does(H, { do: "task", to: "human", title: "Стереть старое?", in: "3h", or: "не стираю" });
+      await x.run();
+      await x.does("root@laptop", { do: "say", ticket: wait, line: "выложено, смотри" });
+      await man({ do: "edit", ticket: wait, gist: "теперь на втором флоте" });
+      await x.does("other@laptop", { do: "say", ticket: ask, line: "на нём держится отчёт" });
+      await man({ do: "done", ticket: ask, line: "не стирай" });
+      await x.run();
+      for (const said of ["выложено, смотри", "переписала — суть", "на нём держится отчёт", "не стирай"]) expect(read(x, H).split(said), said).toHaveLength(2);
+    });
+    it("сказанное между сдачей и приёмкой приёмщица получает вместе с работой", async () => {
+      const x = await moored({ ready: [{ text: "правка слита", ask: "pr", code: true }, { text: "0 блокеров", ask: "session" }] }), at = Date.now(), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" });
+      await x.run();
+      await x.does(W, { do: "done", ticket: id, line: "готово", links: ["team/site#7"] });
+      await x.run();
+      await x.does("root@laptop", word(id));
+      x.prs.set(7, () => ({ state: "closed", merged: true, merged_at: new Date().toISOString() }));
+      await x.run(at + 40 * MIN);
+      expect(read(x, "site-y1-judge@laptop")).toMatch(/Прими работу[^]*После сдачи сказали:\n— root@laptop: дверь не трогай/);
+    });
     // чьё: случайная проба 1 янв. 2027
     it("дело вернулось к прежней работнице после другой: сказанное без неё приходит с задачей", async () => {
       const x = await moored({}, [session("helper@laptop", 6)]), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" }), H = "helper@laptop", at = Date.now();

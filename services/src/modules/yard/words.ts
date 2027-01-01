@@ -24,9 +24,9 @@ export type Past = { by: string; text: string; sys: number };
 /** Сколько последних строк службы несёт задача новому работнику; сказанное людьми и сессиями он получает всё: слово ведущей доходит до той, кто делает дело. */
 const PAST = 12, SAID = 1_000;
 
-function was(past: Past[]): string {
+function was(past: Past[], head = "Что было"): string {
   const last = new Set(past.filter((l) => l.sys).slice(-PAST)), rows = past.filter((l) => !l.sys || last.has(l)).map((l) => `— ${l.by === YARD ? "" : `${l.by}: `}${cut(l.text, l.sys ? undefined : SAID)}`);
-  return rows.length ? `Что было:\n${rows.join("\n")}` : "";
+  return rows.length ? `${head}:\n${rows.join("\n")}` : "";
 }
 
 /** Задача работнику: дело целиком, что сейчас сделать, по чему примут. past — хронология, когда он дела ещё не видел; old — часть для машин прежнего тикета. */
@@ -37,9 +37,10 @@ export const workText = (id: string, c: Case, goal: string, what: string, ready:
   was(past),
   WAYS(id),
 ].filter(Boolean).join("\n\n");
-/** Приёмка строки. before — что эта же сессия сказала в прошлый раз. */
-export const judgeText = (id: string, c: Case, line: Line, sent: string, before?: string): string => [
+/** Приёмка строки. said — что о деле сказали после сдачи, before — что эта же сессия сказала в прошлый раз. */
+export const judgeText = (id: string, c: Case, line: Line, sent: string, said: Past[], before?: string): string => [
   `Прими ${line.plan ? "замысел" : "работу"}: ${id} «${c.title}»`, c.gist, `Условие: ${line.text}`, `Сделано: ${sent || "сдано без слов"}`, c.links.length && `Правка: ${c.links.join(", ")}`,
+  was(said, "После сдачи сказали"),
   before && `В прошлый раз ты сказала «нет»: ${before}. Смотри только это: остальное ты уже приняла.`,
   `Ответь: yard_do {do: "done", ticket: "${id}", line} — «да», а no: true — «нет», и в line — что исправить. Сама не чини. Дело целиком — yard_get {ticket: "${id}"}.`,
 ].filter(Boolean).join("\n\n");

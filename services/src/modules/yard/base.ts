@@ -208,15 +208,18 @@ export async function add({ d }: Pick<Place, "d">, c: Parameters<typeof addOps>[
   return "stopped" in r ? { was: Number(r.stopped[0]!.n) } : { n: Number(r.rows[0]![0]!.n) };
 }
 
-/** Слова о деле. Той, кто его делает: word — ведущей, человека и GitHub, его читают раньше, чем действуют; note — соседа, к сведению. stop — той, чью задачу сняли; news — ведущей. */
+/** Слова о деле. Той, кто его делает: word — ведущей, человека и GitHub, его читают раньше, чем действуют; note — соседа, к сведению. stop — той, чью задачу сняли. news — вести
+ *  самой сессии: ведущей, спросившей, ждущей; они дойдут и после конца дела. */
 export type Say = { id: number; n: number; who: string; kind: "word" | "note" | "stop" | "news"; text: string; at: number };
 /** Везёт их проход; who — не сессия: говорить некому, и строку он снимет. */
 export const sayOp = (n: number, who: string, kind: Say["kind"], text: string, now: number): Op => ["INSERT INTO says (n, who, kind, text, at) VALUES (?, ?, ?, ?, ?)", n, who, kind, text, now];
 
-/** Слово делу: той, кто его делает, — сейчас или следующей, а идёт приёмка — и приёмщице. by — кто говорит: себе самой слова не шлют. */
+/** Слово делу: той, кто его делает, — сейчас или следующей, а идёт приёмка — и приёмщице. Ожидание себе и вопрос человеку держит давшая: слово о них — ей, и дойдёт оно, хотя бы дело тем
+ *  временем кончилось. by — кто говорит: себе самой слова не шлют. */
 export function wordOps(p: Pick<Place, "project">, f: Full, kind: "word" | "note", text: string, now: number, by?: string): Op[] {
-  const judge = f.tasks.find((t) => t.over === null && t.kind === "judge"), last = f.tasks.findLast(isWork)?.who;
-  return [...(by && by === last ? [] : [""]), ...(judge && judge.who !== by ? [judge.who ?? seatName(p.project, f, judge)] : [])].map((who) => sayOp(f.c.n, who, kind, text, now));
+  const { c: { n, tag, asker }, tasks } = f, judge = tasks.find((t) => t.over === null && t.kind === "judge"), last = tasks.findLast(isWork)?.who;
+  if (tag === null && (!last || last === asker)) return asker && asker !== by ? [sayOp(n, asker, "news", text, now)] : [];
+  return [...(by && by === last ? [] : [""]), ...(judge && judge.who !== by ? [judge.who ?? seatName(p.project, f, judge)] : [])].map((who) => sayOp(n, who, kind, text, now));
 }
 
 /* ===== Люди и сессии ===== */
