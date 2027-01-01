@@ -48,6 +48,8 @@ export type FeedEnv = {
   edit?(text: string): void;
   /** откатить разговор к этому сообщению человека */
   rewind?(uuid: string): void;
+  /** харнес режет память только по началу хода: к сообщению, взятому посреди хода, не откатить */
+  byTurn?: boolean;
   /** новая сессия с копией разговора до записи upto (без upto — весь); text — что поставить ей в поле ввода; from — нажатая кнопка: по ней запоминается место ленты; row — её строка */
   fork?(o: { upto?: number; text?: string; from: Element; row: string }): void;
   /** копия готовится: строка, у которой её попросили; просили из меню — пусто. До ответа второй просьбы нет */
@@ -340,7 +342,7 @@ const forkHere = ({ fork, forking }: FeedEnv, row: string, o: { upto?: number; t
 function fromHere(env: FeedEnv, r: Extract<Row, { k: "me" | "in" }>, icons?: boolean): ReactNode[] {
   if (!env.canAct) return [];
   return [
-    ...(env.rewind && r.uuid ? [<Here key="rewind" data-use="open:rewind" word="Откатить сюда" I={icons && IconRotate} onClick={() => env.rewind!(r.uuid!)} />] : []),
+    ...(env.rewind && r.uuid && !(env.byTurn && r.mid) ? [<Here key="rewind" data-use="open:rewind" word="Откатить сюда" I={icons && IconRotate} onClick={() => env.rewind!(r.uuid!)} />] : []),
     ...(r.seq !== undefined ? [forkHere(env, r.key, { upto: r.seq - 1, text: r.text }, icons)] : []),
   ];
 }

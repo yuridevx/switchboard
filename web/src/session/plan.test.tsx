@@ -1,6 +1,6 @@
 /// <reference types="node" />
 // Сценарии плана тестов страницы — разговор: шаг отката, очистка, машина без связи, отложенный ответ на вопрос.
-import { answer, CallError, sessionHistory, sessionRewind } from "@sb/protocol";
+import { answer, CallError, CHATGPT, CLAUDE, GEMINI, isRecord, KIMI, sessionHistory, sessionRewind, sessionWatch, visible } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act as flush, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
+import { done, type Ev, peer, reply, say, seated, text } from "../mock/convo.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { Steps } from "../lib/Page.tsx";
 import { AskCard } from "./Ask.tsx";
@@ -186,6 +187,29 @@ describe("шаг отката", () => {
     await screen.findByText(/Из разговора уйдёт ходов/);
     expect(screen.queryByText(wait)).toBeNull();
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Откатить" }).disabled).toBe(false);
+  });
+
+  // источник: факт — Gemini и Codex режут память по началу хода (host/src/core/engine: agy.ts, codex-turns.ts); отказ у человека 24 дек. 2026
+  it.each([[GEMINI, false], [CHATGPT, false], [CLAUDE, true], [KIMI, true]])("7д · аккаунт %s: у сообщений, начавших ход, «Откатить сюда» есть; у взятых посреди хода — %s", async (key, mid) => {
+    const c = "docs@laptop", T = Date.now() - 60_000, ends = (stop: "interrupted" | "error"): Ev => ({ kind: "end", stop, at: T });
+    const talk: Ev[] = [
+      say("начало 1", T), reply([text("берусь")], T), say("вставка 1", T), peer("site@laptop", "вставка 2", T), reply([text("учёл")], T), done(T, 1),
+      peer("site@laptop", "начало 2", T), say("вставка 3", T), ends("interrupted"),
+      say("начало 3", T), ends("error"),
+      // ход без сообщения: модель заговорила сама — кончилась фоновая работа
+      reply([text("сборка готова")], T), say("вставка 4", T), done(T, 1),
+      // процесс сменился посреди хода: конца у хода нет, а следующее сообщение начинает новый
+      say("начало 4", T), { kind: "mark", what: "open", harness: "agy", way: "history", at: T }, say("начало 5", T), reply([text("идёт")], T), say("вставка 5", T),
+    ];
+    const records = seated(talk, c).filter(isRecord), real = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o: any) => (def === sessionHistory ? Promise.resolve({ talk: `talk-${c}`, records: visible(records), cut: false }) : def === sessionWatch ? Promise.resolve({ seq: records.length }) : real(def, input, o))) as never);
+    mock.setRow(c, { spec: { ...mock.state.sessions[c].spec, key } });
+    talkAt(c);
+    await screen.findByText("вставка 5");
+    const at = (word: string) => [...document.querySelectorAll<HTMLElement>(".me, .pcard")].filter((x) => within(x).queryByRole("button", { name: word })).map((x) => /(начало|вставка) \d/.exec(x.textContent)![0]);
+    const all = records.flatMap((r) => (r.kind === "in" ? [r.text] : []));
+    expect(at("Откатить сюда")).toEqual(mid ? all : all.filter((w) => w.startsWith("начало")));
+    expect(at("Форк отсюда")).toEqual(all);
   });
 
   it("7г · откат нажат, сессия поднимается заново — в форме прежний показ, а не отказ: новой пробы у неё не спрашивают", async () => {
