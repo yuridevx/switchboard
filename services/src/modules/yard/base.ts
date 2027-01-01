@@ -153,11 +153,11 @@ export function learnt(was: Answer, { words, end }: { words?: string; end?: "yes
 /** Ответ строки pr — из записей самих правок: сказанное о правке одно, как бы ни менялись набор и слова строки. Забракована хоть одна — «нет» словами о каждой такой; о какой-то после сдачи ещё не
  *  спрошено — ответа нет; открыта — «рано»; слита хоть одна (коммит слит уже) — «да»; закрыты все — «нет». */
 function editsSay(names: string[], answers: Full["answers"], sent: number): Answer | undefined {
-  const all = names.map((x) => ({ x, a: isCommit(x) ? { word: "yes", text: "", at: sent, since: sent, noes: 0 } satisfies Answer : answers.get(x) })), fresh = all.flatMap(({ x, a }) => (a && a.at >= sent ? [{ x, a }] : []));
+  const fresh = names.flatMap((x) => { const a = answers.get(x), live = a && a.at >= sent ? a : undefined; return isCommit(x) && !spurned(live) ? [{ x, a: { word: "yes", text: "", at: sent, since: sent, noes: 0 } satisfies Answer }] : live ? [{ x, a: live }] : []; });
   const noes = Math.max(0, ...[...answers].flatMap(([k, a]) => (isEdit(k) ? a.noes : []))), prs = names.filter((x) => !isCommit(x)).join(", "), open = fresh.filter(({ a }) => a.word === "early"), mute = open.find(({ a }) => a.text), bad = fresh.filter(({ a }) => spurned(a));
   const say = (of: typeof fresh, word: YardWord, text: string): Answer => ({ word, text, at: Math.max(...of.map(({ a }) => a.at)), since: Math.min(...of.map(({ a }) => a.since)), noes });
   if (bad.length) return say(bad, "no", bad.flatMap(({ x, a }) => a.text.split("\n").map((t) => `${x}: ${t}`)).join("\n"));
-  if (fresh.length < all.length) return undefined;
+  if (fresh.length < names.length) return undefined;
   if (open.length) return say(open, "early", mute ? `${mute.x}: ${mute.a.text}` : `${open.map(({ x }) => x).join(", ")}: открыт`);
   return fresh.some(({ a }) => a.word === "yes") ? say(fresh, "yes", prs) : say(fresh, "no", `${prs}: закрыт без слияния. Назови новый запрос, а не нужна правка — сдай «не выходит»`);
 }
@@ -237,7 +237,7 @@ export type Edit = { set?: Partial<Omit<Case, "n" | "rev" | "moved">>; lines?: {
 const stored = (v: unknown) => (v === undefined || v === null ? null : typeof v === "boolean" ? Number(v) : typeof v === "object" ? JSON.stringify(v) : (v as string | number));
 export const lineOps = (n: number, lines: NonNullable<Edit["lines"]>, now: number): Op[] => lines.map((l) => ["INSERT INTO lines (n, at, by, text, sys) VALUES (?, ?, ?, ?, ?)", n, now, l.by, l.text, l.sys ? 1 : 0]);
 /** У каждой названной делу правки — своя запись, с этого мига: события о ней найдут дело и тогда, когда её на время сняли. n — дело; нет — только что заведённое. */
-export const namedOps = (links: string[], now: number, n?: number): Op[] => { const prs = editsOf(links).filter((x) => !isCommit(x)); return prs.length ? [[`INSERT OR IGNORE INTO answers (n, row, word, text, at, since, noes) SELECT ${n ?? "(SELECT max(n) FROM cases)"}, value, 'early', '', 0, ?, 0 FROM json_each(?)`, now, JSON.stringify(prs)]] : []; };
+export const namedOps = (links: string[], now: number, n?: number): Op[] => { const its = editsOf(links); return its.length ? [[`INSERT OR IGNORE INTO answers (n, row, word, text, at, since, noes) SELECT ${n ?? "(SELECT max(n) FROM cases)"}, value, 'early', '', 0, ?, 0 FROM json_each(?)`, now, JSON.stringify(its)]] : []; };
 /** Правка дела записями пачки. */
 export const editOps = (n: number, e: Edit, now: number): Op[] => {
   const set = { ...e.set, moved: now, rev: newId("y") };

@@ -253,15 +253,17 @@ describe("слова GitHub и CI", () => {
   // чьё: десятый круг совета — слова о правке лежали под строкой и набором: набор или строку на время сменили, событие пришло, вернули — оживало прежнее «да», а отказ пропадал
   const MERGE = { text: "правка слита", ask: "pr" }, CLEAN = { text: "0 блокеров", ask: "session" }, J = "site-y1-judge@laptop";
   const shut = (merged: boolean) => () => ({ state: "closed", merged, merged_at: new Date().toISOString(), closed_at: new Date().toISOString() });
-  const LINKS = ["team/site#7", "team/site#8"], AWAY: [string, object, object][] = [["добавили коммит", { links: [...LINKS, "team/site@abcdef0"] }, { links: LINKS }], ["убрали её саму", { links: ["team/site#7"] }, { links: LINKS }], ["переписали строку", { ready: [{ ...MERGE, text: "всё слито" }, CLEAN] }, { ready: [MERGE, CLEAN] }], ["сняли строку", { ready: [CLEAN] }, { ready: [MERGE, CLEAN] }]];
-  /** Дело с двумя правками сдано, #7 слит, #8 закрыт — «да»; смотрит приёмщица. Набор или строку сменили, о #8 пришло событие, вернули как было, и приёмщица сказала «да». */
-  const swapped = async (away: object, back: object, happens: (x: Site) => Promise<unknown>) => {
-    const x = await moored({ hook: "ci" }), id = await x.does(R, { do: "case", title: "Столб", ready: [MERGE, CLEAN] });
+  const LINKS = ["team/site#7", "team/site#8"];
+  /** что сделали на время; own — строки дела: о правке GitHub уже спросили — или до этой строки ещё не дошли */
+  const AWAY = [["уже спрошена", [MERGE, CLEAN]], ["ещё не спрошена", [CLEAN, MERGE]]].flatMap(([when, own]) => ([["добавили коммит", { links: [...LINKS, "team/site@abcdef0"] }, { links: LINKS }], ["убрали её саму", { links: ["team/site#7"] }, { links: LINKS }], ["переписали строку", { ready: [{ ...MERGE, text: "всё слито" }, CLEAN] }, { ready: own }], ["сняли строку", { ready: [CLEAN] }, { ready: own }]] as const).map(([what, away, back]) => [`${what} (${when})`, own as object[], away, back] as const));
+  /** Дело с двумя правками сдано, #7 слит, #8 закрыт; смотрит приёмщица. Набор или строку сменили, о #8 пришло событие, вернули как было, и приёмщица сказала «да». */
+  const swapped = async (own: object[], away: object, back: object, happens: (x: Site) => Promise<unknown>) => {
+    const x = await moored({ hook: "ci" }), id = await x.does(R, { do: "case", title: "Столб", ready: own });
     x.prs.set(7, shut(true)); x.prs.set(8, shut(false));
     await x.run();
     await x.does(W, { do: "done", ticket: id, line: "вот", links: LINKS });
     await x.run();
-    expect(await x.get(id)).toMatchObject({ who: J, ready: [{ word: "yes" }, {}] });
+    expect([(await x.get(id)).who, (await x.get(id)).ready.find((l) => l.ask === "pr")!.word]).toEqual([J, own[0] === MERGE ? "yes" : undefined]);
     await x.does(R, { do: "edit", ticket: id, ...away });
     await x.run();
     await happens(x);
@@ -274,16 +276,44 @@ describe("слова GitHub и CI", () => {
     return { x, id, told: x.m.read.filter((r) => r.to === W).map((r) => r.frame.text).join("\n") };
   };
   const says = (x: Site, outcome: string, o: object = {}) => pr(x.s.env, x.outside, x.s.fleet, "site", { pr: "team/site#8", outcome, by: "rev", ...o } as Parameters<typeof pr>[4], `t${Math.random()}`);
-  it.each(AWAY)("на время %s, а #8 тем временем открыли снова: вернули как было — прежнее «да» не ожило", async (_what, away, back) => {
-    const { x, id } = await swapped(away, back, async (x) => { x.prs.delete(8); await says(x, "reopened"); });
-    expect([(await x.get(id)).end, (await x.get(id)).ready[0]]).toEqual([undefined, expect.objectContaining({ word: "early", note: expect.stringContaining("team/site#8: открыт") })]);
+  it.each(AWAY)("на время %s, а #8 тем временем открыли снова: вернули как было — прежнее «да» не ожило", async (_what, own, away, back) => {
+    const { x, id } = await swapped(own, away, back, async (x) => { x.prs.delete(8); await says(x, "reopened"); });
+    expect([(await x.get(id)).end, (await x.get(id)).ready.find((l) => l.ask === "pr")]).toEqual([undefined, expect.objectContaining({ word: "early", note: expect.stringContaining("team/site#8: открыт") })]);
   });
-  it.each(AWAY)("на время %s, а на #8 упали проверки: вернули как было — отказ при ней, и работница его слышит", async (_what, away, back) => {
-    const { told } = await swapped(away, back, (x) => hooked(x.s.env, x.outside, x.s.fleet, { project: "site", name: "ci", links: ["team/site#8"], by: ".hook", text: "упала сборка", trace: "t" }));
+  it.each(AWAY)("на время %s, а на #8 упали проверки: вернули как было — отказ при ней, и работница его слышит", async (_what, own, away, back) => {
+    const { told } = await swapped(own, away, back, (x) => hooked(x.s.env, x.outside, x.s.fleet, { project: "site", name: "ci", links: ["team/site#8"], by: ".hook", text: "упала сборка", trace: "t" }));
     expect(told).toMatch(/Сейчас: строка «правка слита» — «нет»: team\/site#8: упала сборка/);
   });
-  it.each(AWAY)("на время %s, а забракованную #8 слили: вернули как было — отказ снят, и дело кончено", async (_what, away, back) => {
-    const { x, id } = await swapped(away, back, async (x) => { await says(x, "changes", { text: "криво" }); x.prs.set(8, shut(true)); await says(x, "merged"); });
+  it.each(AWAY)("на время %s, а забракованную #8 слили: вернули как было — отказ снят, и дело кончено", async (_what, own, away, back) => {
+    const { x, id } = await swapped(own, away, back, async (x) => { await says(x, "changes", { text: "криво" }); x.prs.set(8, shut(true)); await says(x, "merged"); });
+    expect((await x.get(id)).end).toBe("done");
+  });
+  // чьё: своя вычитка 1 янв. 2027
+  it("правка — коммит: слит он уже, но упали проверки — строка отвечает «нет» и об этом; сдали новый — дело кончено", async () => {
+    const x = await moored({ hook: "ci", ready: [CLEAN, MERGE] }), id = await x.does(R, { do: "case", title: "Столб" }), red = { project: "site", name: "ci", links: ["team/site@abcdef0"], by: ".hook", text: "упала сборка", trace: "t" };
+    await x.run();
+    await x.does(W, { do: "done", ticket: id, line: "вот", links: ["team/site@abcdef0"] });
+    await x.run();
+    expect(await hooked(x.s.env, x.outside, x.s.fleet, red)).toEqual({ id });
+    await x.does(J, { do: "done", ticket: id, line: "хорошо" });
+    await x.run();
+    expect(x.m.read.filter((r) => r.to === W).at(-1)!.frame.text).toMatch(/Сейчас: строка «правка слита» — «нет»: team\/site@abcdef0: упала сборка/);
+    await x.does(W, { do: "done", ticket: id, line: "починила", links: ["team/site@abcdef1"] });
+    await x.run();
+    await x.does(J, { do: "done", ticket: id, line: "хорошо" });
+    await x.run();
+    expect((await x.get(id)).end).toBe("done");
+  });
+  it("запрос закрыли без слияния, и дело встало, а потом его всё же открыли и слили: вставшее идёт дальше само", async () => {
+    const x = await moored({ pace: { rounds: 1 }, ready: [MERGE] }), id = await x.does(R, { do: "case", title: "Столб" });
+    x.prs.set(8, shut(false));
+    await x.run();
+    await x.does(W, { do: "done", ticket: id, line: "вот", links: ["team/site#8"] });
+    await x.run();
+    expect((await x.get(id)).state).toBe("stuck");
+    x.prs.set(8, shut(true));
+    await says(x, "merged");
+    await x.run();
     expect((await x.get(id)).end).toBe("done");
   });
   it("каждый круг — новый запрос, и каждый просят поправить: круг засчитан возвратом, сколько бы слов ни сказали; ведущая решила — счёт заново", async () => {
@@ -292,7 +322,7 @@ describe("слова GitHub и CI", () => {
     for (let i = 1; i <= 5; i++) {
       if (i === 4) { await x.does(R, { do: "task", ticket: id, title: "сделай иначе" }); await x.run(); }
       await x.does(W, { do: "done", ticket: id, line: `круг ${i}`, links: [`team/site#${i}`] });
-      for (const text of ["криво", "и ещё раз криво"]) await pr(x.s.env, x.outside, x.s.fleet, "site", { pr: `team/site#${i}`, outcome: "changes", by: "rev", text } as Parameters<typeof pr>[4], `t${i}${text}`);
+      for (const text of ["криво", "и ещё раз криво"]) await pr(x.s.env, x.outside, x.s.fleet, "site", { pr: `team/site#${i}`, outcome: "changes", by: "rev", text }, `t${i}${text}`);
       await x.run();
       states.push((await x.get(id)).state);
     }
