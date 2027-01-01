@@ -61,6 +61,24 @@ describe("имя и место", () => {
   });
 });
 
+// чьё: «нет» приёмки y61, 1 янв. 2027 — принявшая уходила, а её строка была впереди, и на неё открывали вторую
+it("приёмка → слияние → своя строка: всё принимает одна сессия, сколько бы ни ждали слияния; приняла последнюю — ушла, хотя дело ещё под присмотром", async () => {
+  const x = await moored({ ready: [{ ...CLEAN, code: true }, { text: "правка слита", ask: "pr", code: true }] }), id = await x.does(R, { do: "case", title: "Кнопка", ready: [{ text: "на телефоне видно", ask: "session" }] }), who = () => x.row(J)?.serial;
+  await x.run();
+  await x.does(W, { do: "done", ticket: id, line: "готово", links: ["team/site#7"] });
+  await x.run();
+  await x.does(J, { do: "done", ticket: id, line: "чисто" });
+  const first = who();
+  for (let i = 0; i < 3; i++) await x.run(Date.now() + 50 * MIN);
+  expect([who(), x.row(J)?.state]).toEqual([first, "stopped"]);
+  x.prs.set(7, () => ({ state: "closed", merged: true, merged_at: new Date().toISOString() }));
+  await x.run(Date.now() + 40 * MIN);
+  expect([(await x.get(id)).who, who(), read(x, J).includes("Условие: на телефоне видно"), x.sent("role.wake").filter((f) => f.name === J.split("@")[0]).length]).toEqual([J, first, true, 1]);
+  await x.does(J, { do: "done", ticket: id, line: "видно" });
+  await x.run(Date.now() + 20 * MIN);
+  expect([(await x.get(id)).end, x.row(J)]).toEqual(["done", undefined]);
+});
+
 describe("мелочи первого дня", () => {
   it("применили тот же файл — ответ говорит, что действует прежнее; сменился хоть один — молчит", async () => {
     const x = await moored(), notes = async () => x.need<Said>(await x.apply()).notes?.find((n) => n.sign === "то же")?.text;

@@ -4,9 +4,9 @@ import { awake, bySerial, caseId, caseOf, isUp, numberLink, sessionName, type Se
 import type { Op } from "../../records.ts";
 import { addOps, BARE, cut, deedOf, down, editOps, FLIGHT_MS, folderIn, type Full, goalOf, heardOps, held, isDue, met, nameOf, newCase, ours, overOp, roundOps, type Say, seatName, seats, sendId, sooner, taskOp, unsent, withHuman } from "./base.ts";
 import { digestText, due, type News } from "./digest.ts";
-import { isWork, next, opened, seen, unsettled } from "./flow.ts";
+import { askOf, isWork, keyOf, next, opened, seen, unsettled } from "./flow.ts";
 import type { Slot } from "./pick.ts";
-import { type Goal, leadOf, seatOf, termsOf, titleOf, underLead } from "./tree.ts";
+import { type Goal, leadOf, seatOf, termsOf, titleOf, type Tree, underLead } from "./tree.ts";
 import { dueOp, hushed, madeTask, walk, wordsFor } from "./walk.ts";
 import { caseSays, doerOf, queueOf, shown, type World } from "./world.ts";
 
@@ -139,6 +139,11 @@ function carry(w: World, f: Full, p: Plan): void {
   if (now - t.at > FLIGHT_MS && t.kind !== "ask") p.news.push({ goal: goalOf(w.tree, c.tag), key: `open:${c.n}`, stands: true, text: `${caseId(w.project, c.n)} «${c.title}»: ${t.who ? "задача не доходит" : "сессия не открывается"}${t.line ? `: ${t.line}` : ""}` });
 }
 
+/** Приёмщица своё приняла: последнее её слово — «да», и строк её ответчика, что ещё ждут, у дела нет. Новую правку прочтёт и новая; сказавшая «нет» ждёт исправленного. */
+function served(tree: Tree, f: Full, who: string): boolean {
+  const last = f.tasks.findLast((t) => t.who === who)!, { ready, answers } = deedOf(tree, f);
+  return last.kind === "judge" && last.end === "done" && !ready.some((l) => l.ask === askOf(last.row!) && answers.get(keyOf(l))?.word !== "yes");
+}
 /** Кого отпустить и с какого часа: молчащую — остановить, ненужную — убрать. Только открытых службами: ведущих — никогда, с кем говорит человек — пока он говорит, а кого он
  *  остановил — тех вовсе. Нужна сессия, пока открыто её дело, пока ей не ответили, пока под ней стоит другая и пока её не отпустил человек: пометку «с человеком» снимают, когда он
  *  отпустил. Ввод к ней в пути — не трогают вовсе. */
@@ -147,8 +152,7 @@ export function rest(w: World): (s: SessionRow) => { type: "session.stop" | "ses
   const hears = w.says.flatMap((s) => { const to = s.kind === "word" || s.kind === "news" ? hearer(w, open.find((f) => f.c.n === s.n), s) : undefined; return typeof to === "object" ? to.serial! : []; });
   const coming = new Set([...open.map((f) => unsent(f)?.who), ...w.unsaid.map((c) => c.asker).filter((who) => !down(bySerial(sessions, who))), ...hears]), asks = open.flatMap((f) => f.tasks.flatMap((t) => (t.kind === "ask" && t.over === null ? t.by : [])));
   const needed = new Map<string, Full["c"] | undefined>([...w.above, ...open.map((f) => f.c.asker), ...asks].flatMap((x) => (x ? [[x, undefined]] : [])));
-  // приняла — больше не нужна: новую правку прочтёт и новая; а сказавшая «нет» ждёт исправленного
-  for (const { c, tasks } of open) if (c.good === null) for (const { who } of tasks) { const last = who && tasks.findLast((t) => t.who === who)!; if (last && !(last.kind === "judge" && last.end === "done")) needed.set(who, c); }
+  for (const f of open) if (f.c.good === null) for (const { who } of f.tasks) if (who && !served(tree, f, who)) needed.set(who, f.c);
   return (s) => {
     if (!s.serial || s.serial === folder || s.spec.project !== w.project || coming.has(s.serial) || held(s) || leads.has(s.serial) || named.has(s.spec.name) || (s.by !== YARD && s.by !== WORKSHOP)) return undefined;
     const c = needed.get(s.serial), { quiet } = termsOf(goalOf(tree, c?.tag ?? null), c?.pace), up = isUp(s.state), type = !needed.has(s.serial) && s.by === YARD && !s.spec.human ? "session.remove" : up ? "session.stop" : undefined;
