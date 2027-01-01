@@ -76,7 +76,7 @@ export const readHandlers: Bound[] = [
         // и свои строки о коде, пока правка не названа: иначе ведущая, переписав «готово» по увиденному, стёрла бы их не глядя
         ready: [...d.ready, ...(c.over !== null || c.links.some(isEdit) ? [] : c.ready.filter((l) => l.code && !l.plan && !d.ready.some((x) => x.ask === l.ask && x.text === l.text && !x.plan)))].map((l: Line) => { const a = d.answers.get(keyOf(l)), { sense: _, edits: __, ...own } = l; return { ...own, ...(a?.at ? { word: a.word, at: a.at, ...(a.text ? { note: a.text } : {}) } : {}) }; }),
         // у открытого вопроса — и что человек уже сказал, не ответив
-        tasks: f.tasks.map((t) => ({ ...t, line: t.line ?? (t.kind === "ask" && t.over === null ? unsettled(f, t.row) : undefined) })).map((t) => ({ kind: t.kind, ...(t.kind === "ask" ? { question: t.k } : {}), ...(t.who ? { who: t.who === "human" ? HUMAN : nameOf(t.who, sessions) } : {}), text: t.text, at: t.at, ...(t.till ? { till: t.till, or: t.or ?? "" } : {}), ...(t.options ? { options: t.options } : {}), ...(t.end ? { end: t.end, over: t.over! } : {}), ...(t.line ? { line: t.line } : {}) })),
+        tasks: f.tasks.map((t) => ({ ...t, line: t.line ?? (t.kind === "ask" && t.over === null ? unsettled(d, t.row) : undefined) })).map((t) => ({ kind: t.kind, ...(t.kind === "ask" ? { question: t.k } : {}), ...(t.who ? { who: t.who === "human" ? HUMAN : nameOf(t.who, sessions) } : {}), text: t.text, at: t.at, ...(t.till ? { till: t.till, or: t.or ?? "" } : {}), ...(t.options ? { options: t.options } : {}), ...(t.end ? { end: t.end, over: t.over! } : {}), ...(t.line ? { line: t.line } : {}) })),
         lines: [...(was?.lines ?? []), ...lines.map((l) => ({ at: l.at, by: l.by, text: l.text, ...(l.sys ? { sys: true } : {}) }))],
       } };
     }
@@ -89,7 +89,7 @@ export const readHandlers: Bound[] = [
     }
     if (i.full) {
       const day = new Map((await y.d.all<{ who: string; c: number }>("SELECT who, count(*) AS c FROM told WHERE first > ? AND who <> '' GROUP BY who", now - DAY)).map((x) => [x.who, x.c])), waits = new Map((await y.d.all<{ who: string; f: number }>("SELECT who, min(first) AS f FROM told WHERE key NOT LIKE 'new:%' AND key NOT LIKE 'won:%' AND key NOT LIKE 'left:%' GROUP BY who")).map((x) => [x.who, x.f]));
-      const ended = await casesBy(y, "over > ? AND tag IS NOT NULL", now - 2 * DAY), asks = w.open.flatMap((f) => { const t = opened(f); const said = t && unsettled(f, t.row); return t?.kind === "ask" ? [{ ...row(f), question: t.k, text: askText(f, t), ...(said ? { said } : {}), ...(t.options ? { options: t.options } : {}), ...(t.or ? { or: t.or } : {}), ...(t.row ? { accept: true as const } : {}) }] : []; });
+      const ended = await casesBy(y, "over > ? AND tag IS NOT NULL", now - 2 * DAY), asks = w.open.flatMap((f) => { const t = opened(f); const said = t?.kind === "ask" ? unsettled(deedOf(y.tree, f), t.row) : undefined; return t?.kind === "ask" ? [{ ...row(f), question: t.k, text: askText(f, t), ...(said ? { said } : {}), ...(t.options ? { options: t.options } : {}), ...(t.or ? { or: t.or } : {}), ...(t.row ? { accept: true as const } : {}) }] : []; });
       return { page: {
         goals: goals.map((g) => goalView(w, g, at, (x) => ({ day: day.get(x.tag) ?? 0, ...(waits.has(x.tag) ? { waits: waits.get(x.tag)! } : {}) }))), cells: Object.entries(w.def.numbers).flatMap(([name, x]) => (x.tag && !x.main && w.tree.of.has(x.tag) ? [cellOf(w, name)] : [])),
         cases: [...deeds, ...ended].map(row), asks, at: y.row.at, commit: y.row.sha,

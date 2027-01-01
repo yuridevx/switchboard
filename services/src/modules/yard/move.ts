@@ -76,12 +76,19 @@ export async function move(ctx: Ctx, y: Yard, boards: Record<string, string>, de
   }
   throw new Refusal("changed", "на досках мастерской ещё дописывают начатое раньше: закрыть прочитанное не вышло. Перенесённое цело, новых правок доски уже не берут — повтори yard_apply {move: true}");
 }
-/** Конец переезда — одной пачкой: определение Верфи (def) и события, что пришли посреди него и легли своими делами, а тикет того же ключа переехал: дело одно — переехавшее, слова события в нём,
+/** Конец переезда — одной пачкой: определение Верфи (def) и события, что пришли посреди него и легли своими делами, а тикет того же ключа переехал: дело одно — переехавшее, слова и правки события в нём,
  *  и их слышит та, кто его держит. Записи с чтения сменились — читают снова: событие, пришедшее между, иначе пропало бы или осталось вторым делом. */
 async function joined(y: Yard, def: Op): Promise<void> {
   for (let i = 0; i < 9; i++) {
-    const [[rev], twice] = await y.d.batch([["SELECT n FROM rev"], [`SELECT f.n, m.n AS "to", f.machine AS text, m.machine FROM cases f JOIN cases m ON m.key = f.key AND m.was IS NOT NULL AND m.over IS NULL WHERE f.was IS NULL AND f.over IS NULL`]]) as unknown as [{ n: number }[], { n: number; to: number; text: string; machine: string }[]];
-    const r = await y.d.batchUnless(["SELECT 1 FROM rev WHERE n <> ?", rev!.n], [...twice.flatMap(({ n, to, text, machine }): Op[] => [["INSERT INTO lines (n, at, by, text, sys) SELECT ?, moved, by, 'снова — ' || title, 1 FROM cases WHERE n = ?", to, n], ["UPDATE cases SET machine = ? WHERE n = ?", onward(machine, text), to], sayOp(to, "", "word", `${caseId(y.project, to)}: снова — ${text}`, Date.now() + 1), ["UPDATE lines SET n = ? WHERE n = ?", to, n], ["DELETE FROM cases WHERE n = ?", n]]), def, BUMP]);
+    const [[rev], twice] = await y.d.batch([["SELECT n FROM rev"], [`SELECT f.n, m.n AS "to", f.machine AS text, m.machine, f.links AS named, m.links FROM cases f JOIN cases m ON m.key = f.key AND m.was IS NOT NULL AND m.over IS NULL WHERE f.was IS NULL AND f.over IS NULL`]]) as unknown as [{ n: number }[], { n: number; to: number; text: string; machine: string; named: string; links: string }[]];
+    const r = await y.d.batchUnless(["SELECT 1 FROM rev WHERE n <> ?", rev!.n], [...twice.flatMap(({ n, to, text, machine, named, links }): Op[] => {
+      const all = [...new Set([links, named].flatMap((x) => JSON.parse(x) as string[]))], now = Date.now();
+      return [
+        ["INSERT INTO lines (n, at, by, text, sys) SELECT ?, moved, by, 'снова — ' || title, 1 FROM cases WHERE n = ?", to, n], ["UPDATE lines SET n = ? WHERE n = ?", to, n],
+        ["UPDATE cases SET machine = ?, links = ? WHERE n = ?", onward(machine, text), JSON.stringify(all), to], ...namedOps(all, now, to), sayOp(to, "", "word", `${caseId(y.project, to)}: снова — ${text}`, now + 1),
+        ...["answers", "cases"].map((t): Op => [`DELETE FROM ${t} WHERE n = ?`, n]),
+      ];
+    }), def, BUMP]);
     if (!("stopped" in r)) return;
   }
   throw new Refusal("changed", "события идут одно за другим, и кончить переезд не вышло. Всё перенесённое цело — повтори yard_apply {move: true}");

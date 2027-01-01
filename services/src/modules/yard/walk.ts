@@ -1,8 +1,8 @@
 // Ходы одного дела: подряд, пока следующий не ждёт часа, ответа, ведущую или руку. Решено — запись и память меняются вместе: за делом в том же проходе решают, кому рука.
 import { askerOf, bySerial, caseId, YARD, type YardWord } from "@sb/protocol";
 import type { Plan } from "./decide.ts";
-import { answerOp, BARE, type Case, cut, deedOf, dueText, type Edit, type Fresh, type Full, goalOf, onto, overOp, roundOps, sayOp, seatName, type Task, taskOp, unsaidOf } from "./base.ts";
-import { answered, keyOf, type Line, next, opened, sentAt, stemOf, type Tell } from "./flow.ts";
+import { answerOp, BARE, type Case, cut, deedOf, dueText, type Edit, type Fresh, type Full, goalOf, heardOps, onto, overOp, roundOps, sayOp, seatName, type Task, taskOp, unsaidOf, wordOps } from "./base.ts";
+import { answered, isWork, keyOf, type Line, next, opened, sentAt, stemOf, type Tell } from "./flow.ts";
 import type { Tree } from "./tree.ts";
 import { caseSays, numberSays, type World } from "./world.ts";
 
@@ -28,6 +28,9 @@ export function walk(w: World, f: Full, plan: Plan): Edit {
     line(`${why}, прежний вопрос снят: ${old.text}`);
     Object.assign(old, { over: now, end: "lost", line: why });
   }
+  // отказ о правке ждал строки, а её сняли, или правку вернули, когда дело уже делают: слышит та, кто делает, а нет её — приёмщица и ведущая, и работнице скажет следующая задача
+  const busy = isWork(opened(f)), hushed = unsaidOf(f, busy ? [] : deedOf(tree, f).ready, true);
+  if (hushed.length) ops.push(...heardOps(f, now), ...wordOps(w, f, "word", `${id} «${c.title}»: правку не приняли — ${hushed.join("; ")}`, now, { lead: w.lead(goalOf(tree, c.tag))?.serial, later: !busy }));
 
   for (let i = 0; i < MOVES; i++) {
     const { ready, answers: live } = deedOf(tree, f), sent = sentAt(f);
@@ -50,11 +53,11 @@ export function walk(w: World, f: Full, plan: Plan): Edit {
       const l = move.line, a = askerOf(l.ask);
       if (a.kind === "number" || a.kind === "case") { const is = a.kind === "case" ? caseSays(w, a.id) : numberSays(w, a, floor(l)); put(l, is.word, is.text); if (is.word !== "early") continue; plan.soon(now + d.terms.beat); }
       else if (a.kind === "pr" && !l.edits) { put(l, "no", "правка не названа: links"); continue; }
-      else if (a.kind === "pr" || a.kind === "check") plan.call(`ask/${c.n}/${keyOf(l)}`, { n: c.n, row: keyOf(l) });
+      else if (a.kind === "pr" || a.kind === "check") plan.call(`ask/${c.n}/${keyOf(l)}`, { n: c.n, row: keyOf(l), at: now });
       else if (a.kind === "human") give({ kind: "ask", row: keyOf(l), who: "human", text: l.text });
       else give({ kind: "judge", row: keyOf(l), who: f.tasks.findLast((t) => t.kind === "judge" && stemOf(t.row!) === stemOf(keyOf(l)) && !!t.who && !!bySerial(w.sessions, t.who))?.who ?? null, text: l.text });
     } else if (move.do === "give") {
-      if (c.who) { if (move.line) ops.push(...roundOps(tree, f)); give({ kind: move.kind, who: c.who, text: wordsFor(tree, f, move.kind), by: c.asker ?? c.by }); if (c.bid !== null) change({ bid: null }); }
+      if (c.who) { ops.push(...heardOps(f, now), ...(move.line ? roundOps(tree, f) : [])); give({ kind: move.kind, who: c.who, text: wordsFor(tree, f, move.kind), by: c.asker ?? c.by }); if (c.bid !== null) change({ bid: null }); }
     } else if (move.do === "due" || move.do === "lapse") {
       const t = f.tasks.find((x) => x.over === null)!, l = d.ready.find((x) => keyOf(x) === t.row);
       if (t.kind !== "ask") { ops.push(dueOp(t, now)); break; }
