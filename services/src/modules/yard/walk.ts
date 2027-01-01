@@ -81,9 +81,9 @@ export function walk(w: World, f: Full, plan: Plan): Edit {
 /** Отказ о правке ждал строки, а её сняли или она стоит за вопросом человеку, или правку вернули, когда дело уже делают: слышит та, кто делает, а нет её — приёмщица и ведущая, и работнице скажет
  *  следующая задача. Сказать сейчас некому — ждёт дальше. */
 export function hushed(w: World, f: Full): Op[] {
-  const { c } = f, open = opened(f), busy = isWork(open), no = unsaidOf(f, busy || open?.kind === "ask" ? [] : deedOf(w.tree, f).ready, true);
+  const { c } = f, open = opened(f), busy = isWork(open), to = busy ? "work" : "lead", no = unsaidOf(f, busy || open?.kind === "ask" ? [] : deedOf(w.tree, f).ready, to);
   const words = no.length ? wordOps(w, f, "word", `${caseId(w.project, c.n)} «${c.title}»: правку не приняли — ${no.join("; ")}`, w.now, { lead: w.lead(goalOf(w.tree, c.tag))?.serial, later: !busy }) : [];
-  return words.length ? [...heardOps(f, w.now), ...words] : [];
+  return words.length ? [...heardOps(f, w.now, to), ...words] : [];
 }
 /** Новая задача в памяти: такая же, какой ляжет в записи. */
 export const madeTask = (n: number, t: Fresh, now: number): Task => ({ k: 0, n, row: null, at: now, sent: null, heard: now, till: null, or: null, options: null, cond: null, told: 0, over: null, end: null, line: null, ...t });
