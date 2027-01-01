@@ -242,10 +242,10 @@ export const taskOp = (n: number, t: Fresh, now: number): Op => ["INSERT INTO ta
 /** Задача кончена. */
 export const overOp = (k: number, end: NonNullable<Task["end"]>, line: string | null, now: number): Op => ["UPDATE tasks SET over = ?, end = ?, line = coalesce(?, line), told = 0 WHERE k = ? AND over IS NULL", now, end, line, k];
 export const answerOp = (n: number, row: string, a: Answer): Op => ["INSERT OR REPLACE INTO answers (n, row, word, text, at, since, noes) VALUES (?, ?, ?, ?, ?, ?, ?)", n, row, a.word, a.text, a.at, a.since, a.noes];
-/** Человека спросили, а он сказал words и вопроса не решил: срока у открытого больше нет, а слова помнит дело (unsettled). */
-export const saidOps = (n: number, words: string, now: number): Op[] => [["UPDATE tasks SET till = NULL, word = NULL, heard = ? WHERE n = ? AND kind = 'ask' AND over IS NULL", now, n], answerOp(n, SAID, { word: "early", text: words, at: now, since: now, noes: 0 })];
-/** Он ответил: сказанное раньше решено. */
-export const settledOp = (n: number): Op => ["DELETE FROM answers WHERE n = ? AND row = ?", n, SAID];
+/** Человека спросили о деле f — о чём, говорит key (SAID), — а он сказал words и вопроса не решил: срока у открытого больше нет, а слова, вслед за прежними, помнит дело (unsettled). */
+export const saidOps = ({ c: { n }, answers }: Pick<Full, "c" | "answers">, key: string, words: string, now: number): Op[] => [["UPDATE tasks SET till = NULL, word = NULL, heard = ? WHERE n = ? AND kind = 'ask' AND over IS NULL", now, n], answerOp(n, key, { word: "early", text: [answers.get(key)?.text, words].filter(Boolean).join(" · "), at: now, since: now, noes: 0 })];
+/** Он ответил: о готовом — решено всё, что он говорил; на вопрос о своём — только сказанное о своём: приёмку, где он возразил, такой ответ не решает. */
+export const settledOp = (n: number, row: string | null): Op => ["DELETE FROM answers WHERE n = ? AND row IN (?, ?)", n, SAID.own, row === null ? SAID.own : SAID.row];
 /** Дело, каким оно заводится; номер ему дадут записи. */
 export const newCase = (c: Partial<Case> & Pick<Case, "title" | "by">, now: number): Omit<Case, "n"> => ({
   tag: null, gist: "", machine: "", ready: [], pace: {}, place: null, links: [], who: null, asker: null, key: null, was: null, bid: null, answer: null, human: false, urgent: false, after: null, decided: 0, good: null, over: null, end: null,

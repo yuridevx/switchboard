@@ -11,10 +11,10 @@ export const keyOf = ({ ask, text, plan, sense, edits }: Pick<Line, "ask" | "tex
 export const stemOf = (key: string): string => key.replace(/ ⟨[^⟩]*⟩$/, "");
 /** Ответы на то же условие, последний — в конце. */
 export const kinOf = (answers: ReadonlyMap<string, Answer>, key: string): Answer[] => [...answers].flatMap(([k, a]) => (stemOf(k) === stemOf(key) ? [a] : [])).sort((a, b) => a.at - b.at);
-/** Под этим именем у дела лежит — ответом «рано» — то, что человек сказал, когда его спросили, и чем вопроса не решил. */
-export const SAID = "human";
+/** Под этими именами у дела лежит — ответом «рано» — то, что человек сказал, когда его спросили о готовом (row) и о своём (own), и чем вопроса не решил. */
+export const SAID = { row: "human", own: "human?" };
 /** Эти его слова; он молчал или уже ответил — их нет. Помнит их дело, а не вопрос: до ответа молчание — не согласие, сколько бы раз, о чём и при каких условиях ни спросили его здесь снова. */
-export const unsettled = ({ answers }: { answers: ReadonlyMap<string, Answer> }): string | undefined => answers.get(SAID)?.text;
+export const unsettled = ({ answers }: { answers: ReadonlyMap<string, Answer> }): string | undefined => [SAID.row, SAID.own].flatMap((k) => answers.get(k)?.text ?? []).join(" · ") || undefined;
 /** Задача: замысел, работа, приёмка строки row (keyOf) чужой сессией, вопрос человеку. who — номер сессии или адрес человека, null — сессия ещё открывается; heard — когда
  *  о задаче последний раз что-то сказали; till и or — её срок; over и end — когда и чем кончилась: сделано, «нет», без решения; line — слова о ней. */
 export type Task = { k: number; kind: "plan" | "do" | "judge" | "ask"; row: string | null; who: string | null; at: number; heard: number; till: number | null; or: string | null; over: number | null; end: "done" | "no" | "lost" | null; line: string | null };

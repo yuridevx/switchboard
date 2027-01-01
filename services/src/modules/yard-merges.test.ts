@@ -175,6 +175,25 @@ describe("сказано дважды, слито, ждут слитого", () 
     await x.run();
     expect((await x.get(main)).tasks.at(-1)).toMatchObject({ kind: "ask", line: "ещё смотрю" });
   });
+  // чьё: своя вычитка 1 янв. 2027
+  it("приёмщица влила в принимаемое своё находку: ответ говорит, что её приёмку сняли; отложенное ведущей слияние не начинает раньше часа", async () => {
+    const x = await moored(), main = await open(x, "Крыльцо", { ready: [{ text: "0 блокеров", ask: "session" }] }), J = `${main}-judge@laptop`;
+    await x.run();
+    await hands(x, main);
+    await x.run();
+    const mine = await x.does(J, { do: "case", title: "Ступень шатается", in: "9h" });
+    expect(x.need<{ notes?: { text: string }[] }>(await merges(x, mine, main, J)).notes).toEqual([expect.objectContaining({ text: expect.stringContaining("твою приёмку сняли") })]);
+    await x.run();
+    expect((await x.get(main)).who).toBe(W);
+    await hands(x, main);
+    await x.does(R, { do: "edit", ticket: main, in: "3h" });
+    await x.run();
+    x.need(await merges(x, await open(x, "Перила", { in: "9h" }), main));
+    await x.run();
+    expect((await x.get(main)).state).toBe("wait");
+    await later(x, 181);
+    expect([(await x.get(main)).state, read(x).match(/Сейчас: .*/g)!.at(-1)]).toEqual(["go", expect.stringContaining("«Перила»: сделай и это")]);
+  });
   // чьё: случайная проба 1 янв. 2027
   it("дубль в своё дело влила сама работница: сказанное в нём другими она слышит", async () => {
     const x = await moored(), main = await open(x, "Вход сломан"), dup = await x.does(R, { do: "case", title: "Дверь скрипит", in: "9h", machine: "строка журнала" });
