@@ -6,6 +6,24 @@ const W = "site-y1@laptop";
 afterEach(() => vi.useRealTimers());
 describe("сессии", () => {
   // чьё: восьмой круг совета, 1 янв. 2027, 43 — картина отстаёт: имя заняла другая между выбором и доставкой, и задачу прочла она
+  // чьё: девятый круг совета, 1 янв. 2027, 84 и 86 — номер тот же, а проект сменился, пока кадр шёл
+  it("адресат ушла в другой проект, пока кадр шёл: задачи она не получает, и работницу не убирают", async () => {
+    const x = await moored({}, [session("helper@laptop", 7)]), { deliver } = x.s.platform, W = "site-y2@laptop";
+    x.s.state.projects.push({ ...x.s.state.projects[0]!, id: "other" });
+    const gone = (type: string, who: string) => void (x.s.platform.deliver = async (fleet, f) => { if (f.type === type && f.to === who) x.s.platform.deliver = deliver, x.put(who, { spec: { ...x.row(who)!.spec, project: "other" } }); return deliver(fleet, f); });
+    const id = await x.does("root@laptop", { do: "task", to: "helper@laptop", title: "План работы" });
+    gone("notice", "helper@laptop");
+    await x.run();
+    expect(x.m.read.some((r) => r.to === "helper@laptop")).toBe(false);
+    await x.run(Date.now() + 10 * MIN);
+    expect((await x.get(id)).end).toBe("dropped");
+    const deed = await x.does("root@laptop", { do: "case", title: "Обойти столб" });
+    await x.run();
+    gone("session.remove", W);
+    await x.does(W, { do: "done", ticket: deed, line: "обходит", links: [] });
+    await x.run(Date.now() + 2 * HOUR);
+    expect(x.row(W)?.spec.project).toBe("other");
+  });
   it("имя адресата заняла другая, пока задача шла: ей задачи не дают, а давшей говорят", async () => {
     const x = await moored({}, [session("helper@laptop", 7)]), { deliver } = x.s.platform, id = await x.does("root@laptop", { do: "task", to: "helper@laptop", title: "План работы" });
     x.s.platform.deliver = async (fleet, f) => { if (f.type === "notice") x.s.platform.deliver = deliver, x.put("helper@laptop", session("helper@laptop", 8)); return deliver(fleet, f); };

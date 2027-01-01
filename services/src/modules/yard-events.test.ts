@@ -7,7 +7,7 @@ import { cut, MIN, moored, number, session, site, type Site } from "../../test/y
 import { fire } from "../../test/stand.ts";
 import { records } from "../records.ts";
 import { drop } from "./clock/contract.ts";
-import { pr } from "./yard/events.ts";
+import { landed, pr } from "./yard/events.ts";
 import { placeOf } from "./yard/base.ts";
 import { pass } from "./yard/pass.ts";
 import { raise } from "./work/contract.ts";
@@ -27,10 +27,20 @@ describe("слова GitHub и CI", () => {
     const who = { "ещё делают": [W], "сдано, идёт приёмка": ["site-y1-judge@laptop", "root@laptop"], "ждёт руки": [] }[when]!, heard = x.m.read.filter((r) => (r.frame as { text?: string }).text?.includes("убери тень")).map((r) => r.to);
     expect([(await x.get("y1")).machine?.split("убери тень").length, heard.sort()]).toEqual([2, who.sort()]);
   });
-  it("комментарий сайта автору, который ушёл в другой проект: не ему, а делом проекта", async () => {
+  // чьё: девятый круг совета, 1 янв. 2027, 74 и C1 — новые слова сверяли вхождением в прежние
+  it("новые слова стоят внутри прежних или вернулись через раз — их тоже слышат; те же подряд — нет", async () => {
+    const x = await moored(), all = ["убери тень, а рамку оставь", "убери тень", "убери тень", "верни тень", "убери тень"], n: number[] = [];
+    for (const text of all) {
+      await landed(placeOf(x.s.env, x.outside, x.s.fleet, "site"), "project", { key: "site/карта", title: "Комментарии", text, by: ".sites" });
+      await x.run();
+      n.push(x.m.read.filter((r) => r.to === W).length);
+    }
+    expect(n).toEqual([1, 2, 2, 3, 4]);
+  });
+  it.each([["ушёл в другой проект", "other"], ["работает вне проектов", undefined]])("комментарий сайта автору, который %s: не ему, а делом проекта", async (_how, project) => {
     const x = await moored({}, [session("author@laptop", 5)]);
     x.s.state.projects.push({ ...x.s.state.projects[0]!, id: "other" });
-    x.put("author@laptop", { spec: { ...x.row("author@laptop")!.spec, project: "other" } });
+    x.put("author@laptop", { spec: { ...x.row("author@laptop")!.spec, project } });
     const { id } = await raise(x.s.env, x.outside, x.s.fleet, { project: "site", to: "author@laptop", title: "Комментарии", text: "указание", subject: "site/now", by: ".sites", trace: "t1" });
     await x.run();
     expect([(await x.get(id)).title, x.m.read.some((r) => r.to === "author@laptop")]).toEqual(["Комментарии", false]);

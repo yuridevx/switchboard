@@ -35,11 +35,12 @@ async function specFor(y: Yard, sessions: SessionRow[], o: { g: Goal; who: "work
   return { to: hand.at, spec: { name: o.name, cwd: hand.cwd, project: y.project, key: hand.key, model: x.model, ...(x.effort ? { effort: x.effort } : {}), ...(tags ? { tags } : {}), title: cut(o.title, NAME_FITS - 1), ...(above ? { under: above } : {}) } };
 }
 /** Ввод сессии, которая есть, от имени from. Стоящей машина ввода не даёт: уложенную самой Верфью и упавшую её дело сперва поднимает, а кого остановил человек, тех не поднимают —
- *  отказ и придёт. Номер — чей ввод: картина отстаёт, и под этим именем уже может стоять другая. */
+ *  отказ и придёт. Номер и проект — чей ввод: картина отстаёт, под этим именем уже может стоять другая, а эта — работать в другом проекте. */
 async function reach(y: Yard, s: SessionRow, from: string, frame: Record<string, unknown> & { type: string; to: string }, key: string): ReturnType<typeof toMachine> {
-  const up = isUp(s.state) || held(s) ? { ok: true as const } : await toMachine(y.w, y.fleet, y.trace, YARD, { type: "session.start", to: s.callsign, serial: s.serial });
-  return up.ok ? toMachine(y.w, y.fleet, y.trace, from, { ...frame, serial: s.serial, uuid: await uuidOf(y, key) }) : up;
+  const up = isUp(s.state) || held(s) ? { ok: true as const } : await toMachine(y.w, y.fleet, y.trace, YARD, { type: "session.start", to: s.callsign, ...whom(y, s) });
+  return up.ok ? toMachine(y.w, y.fleet, y.trace, from, { ...frame, ...whom(y, s), uuid: await uuidOf(y, key) }) : up;
 }
+const whom = (y: Yard, s: SessionRow) => ({ serial: s.serial, project: y.project });
 /** Взяла, а ход ввода ещё не прочёл. На повтор номера машина отвечает о прежнем вводе: так узнают, прочла ли его сессия. */
 const unread = (r: { result?: unknown }): number => ((r.result as { queued?: boolean } | undefined)?.queued ? UNREAD : 0);
 /** Чьими словами говорят с той, у кого задача: поручение и дело названной — словами давшей, ей же машина отдаст и вопросы о нём; прочее — Верфи. */
@@ -105,7 +106,7 @@ export async function pastOf(y: Yard, c: Case, at: number): Promise<Past[]> {
 async function tell(y: Yard, s: Say, row: SessionRow, sessions: SessionRow[]): Promise<Done> {
   const key = `say/${s.id}`, [f] = await casesBy(y, "n = ?", s.n), t = f?.tasks.findLast((x) => x.who === row.serial), gone: Op[] = [["DELETE FROM says WHERE id = ?", s.id]];
   if (s.kind === "news") return done(await wake(y, row, s.text, key), gone);
-  if (s.kind === "note") return done(await toMachine(y.w, y.fleet, y.trace, YARD, { type: "message", to: row.callsign, text: s.text, priority: "quiet", uuid: await uuidOf(y, key) }), gone);
+  if (s.kind === "note") return done(await toMachine(y.w, y.fleet, y.trace, YARD, { type: "message", to: row.callsign, ...whom(y, row), text: s.text, priority: "quiet", uuid: await uuidOf(y, key) }), gone);
   const r = await hand(y, row, t ? voice(f!, t, sessions) : YARD, { kind: "task", ticket: caseId(y.project, s.n), text: s.text }, key);
   return r.ok && s.kind === "word" && unread(r) ? { hold: true } : done(r, gone);
 }
@@ -199,7 +200,7 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
     // решено по картине прохода; тем временем могло смениться всё — решают заново. А прочитан ли ввод, не знает и картина: просят машину, и только спокойную; занята — решит следующий проход
     const w = await worldOf(y, Date.now()), s = bySerial(w.sessions, i.who as string), d = s && rest(w)(s);
     if (!d || d.type !== i.type || d.at > w.now) return {};
-    const r = await toMachine(y.w, y.fleet, y.trace, YARD, { type: d.type, to: s.callsign, calm: true, serial: s.serial });
+    const r = await toMachine(y.w, y.fleet, y.trace, YARD, { type: d.type, to: s.callsign, calm: true, ...whom(y, s) });
     return !r.ok && r.why.startsWith("busy") ? {} : done(r);
   },
 };
