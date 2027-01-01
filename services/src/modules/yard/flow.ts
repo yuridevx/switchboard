@@ -31,13 +31,13 @@ export type Terms = { quiet: number; beat: number; early: number; watch: number;
 export type Deed = { ready: Line[]; tasks: Task[]; answers: ReadonlyMap<string, Answer>; after: number | null; decided: number; bid: boolean; good: number | null; terms: Terms };
 
 /** Слова, при которых молчание на вопрос row — не согласие; их нет — он молчал или уже ответил. Помнит их дело, а не вопрос: сколько бы раз и при каких условиях ни спросили снова. К какой строке
- *  возражение, неизвестно: держит каждую, пока человек сам — молчание не в счёт — не ответит после него на неё, какие бы правки под нею ни были. Последнее его слово о сданном — «нет», а новой сдачи
- *  с тех пор не было: строку переписали, но спрашивают о том же. */
+ *  возражение и «нет» после сдачи, неизвестно — строки переписывают: держат каждую, пока человек сам, а не молчанием, не ответит после них на неё, какие бы правки под нею ни были. */
 export function unsettled({ tasks, answers }: Pick<Deed, "tasks" | "answers">, row: string | null): string | undefined {
-  const no = answers.get(saidOf(row));
-  if (saidOf(row) === SAID.own) return no?.text;
-  const sent = sentAt({ tasks }), his = tasks.filter((t) => t.kind === "ask" && t.row !== null && saidOf(t.row) === SAID.row && (t.end === "done" || t.end === "no") && t.who !== "human"), last = his.at(-1);
-  return [no && !his.some((t) => stemOf(t.row!) === stemOf(row!) && t.over! >= no.at) ? no.text : "", last?.end === "no" && last.over! >= sent ? last.line : ""].filter(Boolean).join(" · ") || undefined;
+  const said = answers.get(saidOf(row));
+  if (saidOf(row) === SAID.own) return said?.text;
+  const sent = sentAt({ tasks }), his = tasks.filter((t) => t.kind === "ask" && t.row !== null && saidOf(t.row) === SAID.row && (t.end === "done" || t.end === "no") && t.who !== "human");
+  const words = [...(said ? [said] : []), ...his.flatMap((t) => (t.end === "no" && t.over! >= sent ? [{ text: t.line ?? "", at: t.over! + 1 }] : []))];
+  return words.flatMap(({ text, at }) => (his.some((t) => stemOf(t.row!) === stemOf(row!) && t.over! >= at) ? [] : text)).join(" · ") || undefined;
 }
 
 /** Ход: ждать часа; пришёл срок задачи; человек промолчал; дать работнику задачу — нужна рука; спросить строку; ждать ведущую; всё «да»; дело кончено. */
@@ -53,6 +53,8 @@ export const isWork = (t: Pick<Task, "kind"> | undefined): boolean => t?.kind ==
 export const opened = <T extends Task>(d: { tasks: T[] }): T | undefined => d.tasks.find((t) => t.over === null);
 /** Последняя задача работника. */
 export const lastWork = <T extends Task>(d: { tasks: T[] }): T | undefined => d.tasks.findLast(isWork);
+/** Строка, о которой после сдачи уже известно «нет»: дело вернётся в работу, что бы ни ответили прочие. */
+export const refused = ({ answers }: Pick<Deed, "answers">, of: Line[], sent: number): Line | undefined => of.find((l) => { const a = answers.get(keyOf(l)); return a?.word === "no" && a.at >= sent; });
 /** Час последней сдачи работника: ответы раньше неё не в счёт, а позже — держатся до следующей, сколько бы задач между ними ни сняли. */
 export const sentAt = (d: { tasks: Task[] }): number => d.tasks.findLast((t) => isWork(t) && t.end === "done")?.over ?? 0;
 const isNumber = (l: Line) => askerOf(l.ask).kind === "number", isCase = (l: Line) => askerOf(l.ask).kind === "case";
@@ -63,15 +65,16 @@ export function next(d: Deed, now: number): Step {
   const give = (kind: "plan" | "do", line?: Line): Step => ({ move: { do: "give", kind, ...(line ? { line } : {}) } });
   /** «Нет»: новая задача, а вышли круги — решает ведущая; сняли то, чего дело ждёт, — она же и сразу: работница этого не поправит. */
   const round = (kind: "plan" | "do", line: Line, a: Answer): Step => (isCase(line) ? stuck("gone", a.text, line) : turnsOf(d.answers, keyOf(line)) + 1 >= terms.rounds ? stuck("rounds", a.text, line) : give(kind, line));
-  /** Первая строка без «да» после сдачи — ход о ней; все «да» — хода нет. */
+  /** Известное «нет» — в работу сразу: прочих строк уже не спрашивают. Нет его — ход о первой строке без «да» после сдачи; все «да» — хода нет. */
   const asked = (of: Line[], sent: number, kind: "plan" | "do"): Step | undefined => {
+    const no = refused(d, of, sent);
+    if (no) return round(kind, no, d.answers.get(keyOf(no))!);
     for (const line of of) {
       const a = d.answers.get(keyOf(line)), left = d.tasks.findLast((t) => t.kind === "judge" && t.row === keyOf(line) && t.end === "lost" && t.over! >= sent && t.over! > d.decided);
       // приёмка вернулась без решения — ведущей, как и работа: звать ту же снова и снова некому
       if (left && (!a || a.at < sent)) return stuck("back", left.line ?? "", line);
       if (!a || a.at < sent) return { move: { do: "ask", line } };
       if (a.word === "yes") continue;
-      if (a.word === "no") return round(kind, line, a);
       const again = a.at + terms.beat;
       return { move: now >= again ? { do: "ask", line } : { do: "wait", till: again }, ...(now - a.since >= terms.early ? { tell: { why: "early", text: a.text, line } } : {}) };
     }

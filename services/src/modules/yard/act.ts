@@ -83,13 +83,13 @@ function answering({ i, me }: Call, f: Full): Task {
     'сказать его слово — do "say"; своя задача — без word; он принял дело целиком — all: true',
   ].filter(Boolean).join("; "));
 }
-/** Человек сказал о деле и ни на что не ответил — спрашивали его сейчас или нет: согласием его молчание уже не станет. Спросили о готовом или сделанное сдано — слова о готовом. Открыт вопрос —
- *  спросившая слышит его сейчас; вопрос только что сняли и ещё не задали снова — писал он всё равно о нём. still — слова о том, что вопрос ещё открыт; anew — его тут же переписали, и номер у
- *  него уже другой. */
+/** Человек сказал о деле и ни на что не ответил: согласием его молчание уже не станет. Его спрашивали, или делать дело некому — слова тем, кто решает, и держат их вопросы; дело делают — слышит и
+ *  исполнит работница. Спросили о готовом или сделанное сдано — слова о готовом. Открыт вопрос — спросившая слышит его сейчас; вопрос только что сняли и ещё не задали снова — писал он всё равно о
+ *  нём. still — слова о том, что вопрос ещё открыт; anew — его тут же переписали, и номер у него уже другой. */
 function overheard(c: Call, f: Full, text: string, anew = false): { ops: Op[]; still?: string } {
-  const { i, me, now } = c, last = f.tasks.at(-1), live = f.c.over === null, q = questionOf(f) ?? (last?.kind === "ask" && last.end === "lost" && (live || f.c.tag === null) ? last : undefined);
-  if (!(me.human || c.spoke) || !i.line || !(q || live)) return { ops: [] };
-  const ops = [SAID.own, ...((q && saidOf(q.row) === SAID.row) || (handed(f) && lastWork(f)!.kind === "do") ? [SAID.row] : [])].flatMap((key) => saidOps(f, key, i.line!, now));
+  const { i, me, now, y: { tree } } = c, last = f.tasks.at(-1), live = f.c.over === null || f.c.tag === null, q = questionOf(f) ?? (last?.kind === "ask" && last.end === "lost" && live ? last : undefined);
+  if (!(me.human || c.spoke) || !i.line || !live) return { ops: [] };
+  const ops = [...(q || idle(tree, f, now) ? [SAID.own] : []), ...((q && saidOf(q.row) === SAID.row) || (handed(f) && lastWork(f)!.kind === "do") ? [SAID.row] : [])].flatMap((key) => saidOps(tree, f, key, i.line!, now));
   if (!q) return { ops };
   const still = `Вопрос «${q.text}» человеку ${q.over === null ? "ещё открыт, но сам" : "сняли; зададут снова — сам"} собою уже не решится. ${RESOLVE(anew || q.over !== null ? undefined : q.k)}`;
   return { still, ops: [...ops, ...askers(c, f, q).map((who) => sayOp(f.c.n, who, "news", `${text}\n${still}`, now))] };
@@ -192,7 +192,7 @@ async function merged(c: Call, f: Full, into: Full, why: string): Promise<Op[]> 
     ...editOps(n, {
       set: { ready, links: [...new Set([...old.links, ...f.c.links])], machine: [old.machine, full && `${id} «${f.c.title}»: ${full}`].filter(Boolean).join("\n"), place: old.place ?? f.c.place, urgent: old.urgent || f.c.urgent, human: old.human || f.c.human, ...again?.set },
       // слова человека о дубле и записи о его правках переносят как есть: что из них в силе, решат строки и вопросы основного
-      lines: [{ by: me.addr, text: whole }, ...past.map((l) => ({ by: l.by, text: `(${id}) ${l.text}` }))], ops: [...(again?.ops ?? [["UPDATE answers SET noes = 0 WHERE n = ?", n]]), ...Object.values(SAID).flatMap((key) => { const no = f.answers.get(key); return no ? saidOps(into, key, no.text, now) : []; }), ...broughtOps(into, f, now), ...(hush?.who && hush.who !== me.who ? [sayOp(n, hush.who, "news", hush.text, now)] : [])],
+      lines: [{ by: me.addr, text: whole }, ...past.map((l) => ({ by: l.by, text: `(${id}) ${l.text}` }))], ops: [...(again?.ops ?? [["UPDATE answers SET noes = 0 WHERE n = ?", n]]), ...Object.values(SAID).flatMap((key) => { const no = f.answers.get(key); return no ? saidOps(y.tree, into, key, no.text, now) : []; }), ...broughtOps(into, f, now), ...(hush?.who && hush.who !== me.who ? [sayOp(n, hush.who, "news", hush.text, now)] : [])],
     }, now),
     // и той, кто слила сама: в дубле говорили и другие
     ...wordOps(y, into, "word", [head + whole, full, past.length && was(past, "О нём говорили")].filter(Boolean).join("\n"), now, {}),
@@ -310,9 +310,11 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     if (t.row) ops.push(answerOp(f.c.n, t.row, answered(f.answers, t.row, i.no ? "no" : "yes", line, now, sentAt(f))));
     // кончила сама давшая — своё ожидание или свой вопрос, на который человек ответил ей в разговоре, — слать ей её же слова незачем
     const said = [[i.no ? "не выходит" : "", line].filter(Boolean).join(": ") || "сделано", i.machine, i.links?.length && `Ссылки: ${i.links.join(", ")}`].filter(Boolean).join("\n"), over = errand ? { over: now, end: (i.no ? "dropped" : "done") as Case["end"], ...(f.c.asker === me.who ? {} : { answer: said }) } : {};
-    // ответ человека на вопрос дела — той, кто спросила, и той, кто дело делает; ответ по поручению отвезёт проход. Принял строку и добавил слова — слышат и их: «нет» скажет сама задача
-    if (ask && !t.row && !errand) ops.push(...askers(c, f, t).map((who) => sayOp(f.c.n, who, "news", `${id} «${f.c.title}»: человек ответил — ${said}`, now)), sayOp(f.c.n, "", "word", `${id} «${f.c.title}»: человек ответил — ${said}`, now));
-    if (ask && t.row && !i.no && i.line) ops.push(...wordOps(y, f, "word", `${id} «${f.c.title}»: человек принял «${t.text}» — ${said}`, now, { by: me.who, lead: leadOf(c, f) }));
+    // ответ человека — той, кто спросила, нынешней ведущей и той, кто дело делает; ответ по поручению отвезёт проход. Строку принял словами — слышат и их, а «нет» о ней скажет сама задача
+    if (ask && !errand && (!t.row || (!i.no && i.line))) {
+      const words = `${id} «${f.c.title}»: человек ${t.row ? `принял «${t.text}»` : "ответил"} — ${said}`;
+      ops.push(...askers(c, f, t).map((who) => sayOp(f.c.n, who, "news", words, now)), sayOp(f.c.n, "", "word", words, now));
+    }
     await write(c, f, { set: { ...over, ...(i.links?.length ? { links } : {}), ...details(c, f) }, ops, lines });
     log(c, f.c.n, i.no ? "no" : "done", line, { tag: f.c.tag, task: t.kind, ...(work && !errand && !links.some(isEdit) ? { bare: true } : {}) });
     return done(c, f.c.n);

@@ -118,12 +118,19 @@ describe("ход дела", () => {
       expect(of(key, row, at)).toEqual({ move: { do: "wait", till: 11 * DAY }, tell: { why: "asked", text: "слишком яркая", ...(row ? { line: H } : {}) } });
     expect([of(SAID.own, keyOf(H), 1).move.do, of(SAID.row, null, 1).move.do, of("k", null, 1).move.do]).toEqual(["lapse", "lapse", "lapse"]);
   });
-  // чьё: второй взгляд на таблицу, 1 янв. 2027 — «нет» лежало под прежними словами строки
-  it("он сказал «нет», а строку переписали без новой сдачи: молчание о ней — не согласие; сдали заново или он ответил «да» — снова согласие", () => {
+  // чьё: второй взгляд на таблицу и тринадцатый круг совета, 1 янв. 2027 — «нет» лежало под прежними словами строки, а «да» о другой его снимало
+  it("он сказал «нет», а строку переписали без новой сдачи: молчание о ней — не согласие, хотя бы о другой он и ответил «да»; сдали заново или ответил о ней самой — согласие", () => {
     const H = line("вид принят", "human"), NEW = line("вид принят владельцем", "human"), no = task({ k: 2, kind: "ask", row: keyOf(H), who: "~a@b.c", over: 20, end: "no", line: "слишком яркая" }), ask = task({ k: 4, kind: "ask", row: keyOf(NEW), who: "human", at: 30, heard: 30 });
-    const of = (...more: Task[]) => next(deed({ ready: [NEW], tasks: [done(5), no, ...more, ask] }), 10 * DAY);
-    expect(of()).toMatchObject({ move: { do: "wait" }, tell: { why: "asked", text: "слишком яркая" } });
-    expect([of(done(25)).move.do, of(task({ k: 3, kind: "ask", row: "human · вторая", who: "~a@b.c", over: 25, end: "done" })).move.do]).toEqual(["lapse", "lapse"]);
+    const of = (...more: Task[]) => next(deed({ ready: [NEW], tasks: [done(5), no, ...more, ask] }), 10 * DAY), yes = (row: string) => task({ k: 3, kind: "ask", row, who: "~a@b.c", over: 25, end: "done" });
+    for (const more of [[], [yes("human · вторая")]]) expect(of(...more)).toMatchObject({ move: { do: "wait" }, tell: { why: "asked", text: "слишком яркая" } });
+    expect([of(done(25)).move.do, of(yes(keyOf(NEW))).move.do]).toEqual(["lapse", "lapse"]);
+  });
+  // чьё: тринадцатый круг совета, 1 янв. 2027 — известное «нет» стояло за вопросом человеку, сколько бы он ни молчал
+  it("о строке ниже уже известно «нет»: работе ждать нечего — ни человека, ни приёмщицы о строке выше не спрашивают", () => {
+    const H = line("вид принят", "human"), no = { [keyOf(A)]: said("no", { text: "упал тест" }) };
+    for (const first of [H, B, N]) expect(next(deed({ ready: [first, A], tasks: [done(50)], answers: no }), 200).move).toEqual({ do: "give", kind: "do", line: A });
+    // «нет» до сдачи — о прежнем
+    expect(next(deed({ ready: [H, A], tasks: [done(150)], answers: no }), 200).move).toEqual({ do: "ask", line: H });
   });
   it("словами: кто сейчас занят делом и чего оно ждёт", () => {
     const of = (o: Parameters<typeof deed>[0], now = 200) => { const x = seen(deed(o), now); return [x.state, x.stage, x.line?.text]; };
