@@ -7,19 +7,18 @@ import { lasts } from "../../lib/time.ts";
 import { Safe } from "../shop/Safe.tsx";
 import { Say } from "../shop/Say.tsx";
 import { Hands } from "./Goals.tsx";
-import { type Goal, led } from "./model.ts";
+import { led, pathOf } from "./model.ts";
 import { goalPath, type YardOn } from "./useYard.ts";
 
 /** Столько решений в сутки ведущая ещё разбирает: полоса полна. Самая занятая на замере — 31, середина — 11 (31 дек. 2026). */
 const FULL = 40;
-const depth = (g: Goal): number => (g.over ? depth(g.over) + 1 : 0);
 /** Справляется ли ведущая, говорят решения за сутки и то, что её ждёт; число целей на это не влияет. */
 function Branches({ on }: { on: YardOn }) {
   const heads = on.y.goals.filter((g) => g.lead || !g.up), first = heads.filter((g) => !g.up), rest = heads.filter((g) => g.up);
   return (
     <div className="gl-list gl-leads"><table><thead><tr><th>ведущая</th><th>целей в ветке</th><th>рук</th><th>решений за сутки</th><th>ждёт её решения</th></tr></thead>
       <tbody>{[...first, ...rest].map((g) => { const mine = led(g), hands = mine.flatMap((x) => x.own).filter((c) => c.state === "go"); return (
-        <tr key={g.tag}><th style={{ "--deep": Math.min(depth(g), 4) } as CSSProperties}><Link to={goalPath(on, g.tag)}>{g.title}</Link></th><td data-name="целей">{mine.length}</td><td data-name="рук">{hands.length > 0 && <Hands of={hands} />}</td>
+        <tr key={g.tag}><th style={{ "--deep": Math.min(pathOf(g).length, 4) } as CSSProperties}><Link to={goalPath(on, g.tag)}>{g.title}</Link></th><td data-name="целей">{mine.length}</td><td data-name="рук">{hands.length > 0 && <Hands of={hands} />}</td>
           <td data-name="решений"><b>{g.day ?? 0}</b><span className="gl-way go"><i style={{ width: `${Math.min(100, ((g.day ?? 0) / FULL) * 100)}%` }} /></span></td><td data-name="ждёт" className={g.waits ? "late" : ""}>{g.waits ? lasts(g.waits, on.now) : ""}</td></tr>
       ); })}</tbody></table></div>
   );
