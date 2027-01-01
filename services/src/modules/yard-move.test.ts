@@ -1,45 +1,14 @@
-// Эталоны переезда с мастерской на Верфь, 19–21 (page/d-workshop-lead): всё открытое переезжает один раз и со своим; посреди переезда ничего не теряется, оборвался —
-// повтор его кончает; у проекта одна модель. Чьё: слово владельца — «отдельная модель рядом с мастерской, и проект можно было мигрировать».
+// Эталоны переезда с мастерской на Верфь, 19–21 (page/d-workshop-lead): всё открытое переезжает один раз и со своим; у проекта одна модель. Что случается посреди переезда и после обрыва —
+// yard-move-midway.test.ts. Чьё: слово владельца — «отдельная модель рядом с мастерской, и проект можно было мигрировать».
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MEMORY_WRITERS, type Reply, type YardMove } from "@sb/protocol";
-import { act, DEF } from "../../test/coders.ts";
-import { cut, HOUR, MIN, moored, number, read, session, shut, site, type Site } from "../../test/yard.ts";
+import { act } from "../../test/coders.ts";
+import { all, full, post, said, shop, YARD } from "../../test/yard-shop.ts";
+import { shopDb } from "../../test/workshop.ts";
+import { cut, HOUR, MIN, number, type Site } from "../../test/yard.ts";
 import { list } from "./clock/contract.ts";
-import { event, hooked, prEvent } from "./work/contract.ts";
 
 afterEach(() => { vi.useRealTimers(); cut.after = Infinity; });
-const DEATHS = { title: "Смертей в час", goal: "≤ 7.7 в час", every: "1h", check: { at: "@laptop", run: "deaths", for: "30s" } };
-const SHOP = { ...DEF, events: "problems", numbers: { deaths: { ...DEATHS, owner: "coder", board: "problems" } } };
-const YARD = { places: [{ path: "system", title: "Бот" }], tags: [{ name: "fight", place: "system/fight", lead: {} }, { name: "problems", title: "Беды", place: "system/problems" }], numbers: { deaths: number({ ...DEATHS, tag: "fight" }) } };
-
-/** Проект на мастерской: корневая сессия, кодер роли и ведущая боя; yard.json уже лежит. */
-async function shop(def: object = YARD): Promise<Site> {
-  const x = await site(def, [session("coder@laptop", 2, { by: ".workshop" }), session("coder-2@laptop", 3, { by: ".workshop" }), session("fight@laptop", 4)]);
-  x.repo.files["workshop.json"] = JSON.stringify(SHOP);
-  x.need(await x.s.ask("workshop.apply", { project: "site" }));
-  return x;
-}
-const post = async (x: Site, by: string, fields: object) => x.need<{ id: string }>(await act(x.s, by, { do: "post", board: "problems", ...fields })).id;
-const said = (x: Site, key: string) => event(x.s.env, x.outside, x.s.fleet, { project: "site", key, text: "секрет db-key не подошёл\nстрока журнала", by: ".secrets", trace: "t1" });
-/** Всё, что бывает открытым: свободный, взятый, поручение, вопрос, ожидание, тикет числа и событие службы — и один закрытый. */
-async function full(x: Site) {
-  x.says.set("deaths", () => "9");
-  const free = await post(x, "root@laptop", { title: "Герой стоит у двери", gist: "Бьёт воздух", ready: "дверь открыта", machine: "run 41" });
-  const held = await post(x, "root@laptop", { title: "Обойти столб" });
-  x.need(await act(x.s, "coder@laptop", { do: "take", ticket: held, links: ["team/site#7"] }));
-  const errand = await post(x, "root@laptop", { board: undefined, to: "coder@laptop", title: "Посчитай прогоны", ready: "число" });
-  const question = await post(x, "coder@laptop", { board: "human", title: "Покупать реликвии?", in: "1d", or: "не покупаю" });
-  const wait = await post(x, "coder@laptop", { board: undefined, to: "coder@laptop", title: "жду CI", in: "3h", or: "проверю CI" });
-  const news = (await said(x, "secret:db")).id;
-  const closed = await post(x, "root@laptop", { title: "Старое дело" });
-  x.need(await x.s.ask("board.do", { do: "close", ticket: closed, outcome: "dropped", line: "не нужно" }));
-  await x.run(Date.now() + HOUR + MIN);
-  const red = x.need<{ boards: { tickets: { id: string; title: string }[] }[] }>(await x.s.ask("board.get", { project: "site", board: "problems" })).boards[0]!.tickets.find((t) => t.title.startsWith("Смертей"))!.id;
-  x.heard();
-  return { free, held, errand, question, wait, news, red, closed };
-}
-/** Все дела Верфи, что стали из тикетов: прежний номер → номер дела, по одному. */
-const all = (x: Site) => x.db().all<{ was: string; n: number }>("SELECT was, n FROM cases WHERE was IS NOT NULL ORDER BY n");
 
 describe("переезд", () => {
   it("эталон 19 · без move — план, и ничего не записано; с move — у каждого открытого одно дело с его номером, и всё при нём", async () => {
@@ -184,6 +153,20 @@ describe("переезд", () => {
     x.need(await x.apply({ ...move, move: true }));
     expect([plan.goals, (await x.get(fight)).tag, (await x.get(plain)).tag, (await x.get(counted)).tag]).toEqual([{ fight: 2, project: 1 }, "fight", "project", "fight"]);
   });
+  // чьё: репетиция на досках большого проекта, 1 янв. 2027: с ведущими говорил человек, ящики их ролей не читал никто — 173 строки стали бы делами верхней цели и забрали первые руки
+  it("непрочитанное роли слышит та, что ведёт её цель, одним вводом; срок свободного не повторяют; роли, которую не ведёт никто, — делом верхней цели", async () => {
+    const x = await shop(), box = (role: string, k: number, text: string) => shopDb(x.s).run("INSERT INTO pending (role, key, text) VALUES (?, ?, ?)", role, `event:${k}`, text);
+    for (const [k, role, text] of [[1, "fight", "— стук: ДВЕРЬ"], [2, "fight", "— событие: ДИСК"], [3, "fight", "— у свободного site-w1 «Окно» срок пришёл: ОКНО"], [4, "root", "— стук: КОРЕНЬ"], [5, "coder", "— стук: КОДЕР"]] as const) await box(role, k, text);
+    expect(x.need<{ plan: YardMove }>(await x.apply()).plan.events).toBe(1);
+    cut.after = 8;
+    await x.apply({ move: true });
+    cut.after = Infinity;
+    expect(x.need<{ moved: YardMove }>(await x.apply({ move: true })).moved.events).toBe(1);
+    await x.run(Date.now() + 2 * MIN);
+    const words = x.heard().filter((h) => /ДВЕРЬ|ДИСК|ОКНО|КОРЕНЬ/.test(h.text)).map((h) => [h.to, h.text]);
+    expect(words).toEqual(expect.arrayContaining([["fight@laptop", "— стук: ДВЕРЬ\n— событие: ДИСК"], ["root@laptop", "— стук: КОРЕНЬ"]]));
+    expect([words.length, (await x.page()).cases.map((c) => c.title)]).toEqual([2, ["стук: КОДЕР"]]);
+  });
   it("переехавшее поручение отдали другой: часть для машин приходит с задачей", async () => {
     const x = await shop(), id = await post(x, "root@laptop", { ...MINE, to: "coder@laptop", title: "Проверить продажи", ready: "число", machine: "источник 456" });
     x.need(await x.apply({ move: true }));
@@ -221,97 +204,6 @@ describe("переезд", () => {
     await x.run(Date.now() + 3 * HOUR);
     expect([(await x.get(own)).state, (await x.get(asked)).end, (await x.get(left)).end]).toEqual(["you", "done", "done"]);
   });
-  // чьё: десятый круг совета, 1 янв. 2027, 103 и B1 — между чтением и записью конца переезда событие пропадало, а после них вставало вторым делом
-  it("событие того же ключа в любой миг переезда: дело одно, слова целы, и держательница их слышит", async () => {
-    let hit = true;
-    for (let at = 0; hit; at++) {
-      const x = await shop(), id = (await said(x, "secret:db")).id;
-      let n = 0;
-      hit = false;
-      x.need(await act(x.s, "coder@laptop", { do: "take", ticket: id }));
-      const arm = () => void (cut.before = async () => { if (n++ < at) return arm(); hit = true; await event(x.s.env, x.outside, x.s.fleet, { project: "site", key: "secret:db", text: "звонок в 8", by: ".secrets", trace: "t2" }); });
-      arm();
-      const r = await x.apply({ move: true });
-      cut.before = undefined;
-      x.need(r);
-      if (!hit) break;
-      await x.run();
-      const heard = x.m.read.filter((q) => q.to === "coder@laptop").map((q) => (q.frame as { text?: string }).text).join(), c = await x.get(id);
-      expect([(await x.page()).cases.length, JSON.stringify([c.machine, c.lines]).includes("звонок в 8"), heard.includes("звонок в 8")], `запись ${at}`).toEqual([1, true, true]);
-    }
-  }, 120_000);
-  // чьё: таблица «что хранится × что делают с делом», 1 янв. 2027 (w1760) — посреди переезда слова ревью пропадали молча, а CI получал отказ
-  it.each(["ревью", "CI", "Закрывает"])("%s говорит о правке в любой миг переезда: держательница слышит это, и новых дел нет", async (who) => {
-    let hit = true;
-    for (let at = 0; hit; at++) {
-      const x = await shop({ ...YARD, tags: [{ ...YARD.tags[0]!, hook: "ci" }, YARD.tags[1]!] }), id = await post(x, "root@laptop", { title: "Обойти столб" });
-      x.need(await act(x.s, "coder@laptop", { do: "take", ticket: id, ...(who === "Закрывает" ? {} : { links: ["team/site#7"] }) }));
-      let n = 0;
-      hit = false;
-      const arm = () => void (cut.before = async () => {
-        if (n++ < at) return arm();
-        hit = true;
-        if (who === "CI") await hooked(x.s.env, x.outside, x.s.fleet, { project: "site", name: "ci", links: ["team/site#7"], by: ".hook", text: "дыра в крыше", trace: "t9" });
-        else await prEvent(x.s.env, x.outside, x.s.fleet, ["site"], { pr: "team/site#7", by: "rev", ...(who === "ревью" ? { outcome: "changes", text: "дыра в крыше" } : { outcome: "merged", text: "", body: `${"а".repeat(12_000)}\nЗакрывает: ${id}` }) }, "t9");
-      });
-      arm();
-      const r = await x.apply({ move: true });
-      cut.before = undefined;
-      x.need(r);
-      if (!hit) break;
-      await x.run();
-      const c = await x.get(id), heard = x.m.read.filter((q) => q.to === "coder@laptop").map((q) => (q.frame as { text?: string }).text).join();
-      expect([(await x.page()).cases.length, c.links, who === "Закрывает" || heard.includes("дыра в крыше"), (await x.db().all("SELECT id FROM later")).length], `запись ${at}`).toEqual([1, ["team/site#7"], true, 0]);
-    }
-  }, 120_000);
-  // чьё: тринадцатый круг совета, 1 янв. 2027, 141–143 и B1
-  it("посреди переезда пришло четыре события: разобраны по порядку до решений о делах, целиком, а отказ словом остальных не держит", async () => {
-    const x = await moored({ hook: "ci", ready: [{ text: "правка слита", ask: "pr", code: true }] }), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" }), ci = (e: object) => hooked(x.s.env, x.outside, x.s.fleet, { project: "site", name: "ci", by: ".hook", text: "упало", trace: "t9", ...e });
-    const review = (e: object) => prEvent(x.s.env, x.outside, x.s.fleet, ["site"], { pr: "team/site#7", by: "rev", outcome: "changes", text: "", ...e }, "t9"), W = "site-y1@laptop";
-    await x.run();
-    await x.does(W, { do: "say", ticket: id, links: ["team/site#7", "team/site#8"] });
-    x.need(await x.act(W, { do: "done", ticket: id, line: "готово" }));
-    for (const n of [7, 8]) x.prs.set(n, shut(true));
-    const [def] = await x.db().all<{ json: string }>("SELECT * FROM def"), keys = Object.keys(def!);
-    await x.db().run("DELETE FROM def");
-    await ci({ name: "нет такого", links: ["team/site#7"] });
-    await review({ text: "дыра в крыше" });
-    await review({ outcome: "merged" });
-    await ci({ links: ["team/site#8"], text: "тест красный" });
-    await x.db().run(`INSERT INTO def (${keys.join()}) VALUES (${keys.map(() => "?").join()})`, ...Object.values(def!));
-    // определение уже есть, а прежние ещё не разобраны: новое встаёт за ними
-    await ci({ key: "bank", text: `итог\n${"а".repeat(12_000)}\nхвост` });
-    await x.run();
-    const c = await x.get(id), bank = (await x.page()).cases.find((i) => i.title === "итог");
-    // о слитой отказ снят, о второй — в силе: дело не кончено, работница слышит его
-    expect([c.end, (await x.db().all<{ row: string }>("SELECT row FROM answers WHERE row LIKE '✕ %'")).map((a) => a.row), read(x, W).includes("team/site#8: тест красный"), (await x.get(bank!.id)).machine!.endsWith("хвост"), (await x.db().all("SELECT id FROM later")).length]).toEqual([undefined, ["✕ team/site#8"], true, true, 0]);
-    expect(x.warns.join()).toContain("не легло");
-  });
-  // чьё: одиннадцатый круг совета, 1 янв. 2027, 121 — запись поверх снятого дела проходила молча, а слово ключа оставалось
-  it("повтор прочёл временное дело, а склейка его сняла: слова — в переехавшем, и держательница их слышит; правка временного тоже у него", async () => {
-    const x = await shop(), id = (await said(x, "secret:db")).id, get = x.s.env.RECORDS.get, more = (text: string) => event(x.s.env, x.outside, x.s.fleet, { project: "site", key: "secret:db", text, by: ".secrets", trace: "t2" });
-    x.need(await act(x.s, "coder@laptop", { do: "take", ticket: id }));
-    const gate = () => { let open = () => {}; return { wait: new Promise<void>((r) => (open = r)), open: () => open() }; }, read = gate(), go = gate();
-    let step = 0, late: Promise<unknown> | undefined;
-    x.s.env.RECORDS.get = (...a) => {
-      const o = get(...a);
-      return Object.assign(Object.create(o), { run: async (...b: Parameters<typeof o.run>) => {
-        const sql = b[1].map(([q]) => String(q)).join();
-        if (!step && sql.includes("UPDATE tasks SET sent = at")) { step = 1; await more("звонок в 4"); await x.db().run("UPDATE cases SET links = ? WHERE was IS NULL", JSON.stringify(["team/site#9"])); }
-        if (step === 1 && sql.includes("f.machine AS text")) { step = 2; late = more("звонок в 8"); await read.wait; }
-        if (step === 2 && sql.includes("SELECT text, at FROM events")) { step = 3; const r = await o.run(...b); read.open(); await go.wait; return r; }
-        return o.run(...b);
-      } }) as typeof o;
-    };
-    x.need(await x.apply({ move: true }));
-    go.open();
-    await late;
-    x.s.env.RECORDS.get = get;
-    await x.run();
-    const c = await x.get(id);
-    expect([step, (await x.page()).cases.length, c.links]).toEqual([3, 1, ["team/site#9"]]);
-    for (const word of ["звонок в 4", "звонок в 8"]) expect([c.machine!.includes(word), x.m.read.some((r) => r.to === "coder@laptop" && (r.frame as { text?: string }).text?.includes(word))], word).toEqual([true, true]);
-  });
   it("паузу со сроком поставил человек, а корневой нет: переезд говорит это ответом, и Верфь работает", async () => {
     const x = await shop(), id = await post(x, "root@laptop", { title: "Дверь" });
     x.need(await x.s.ask("workshop.pause", { project: "site", on: true, in: "5h", or: "включу обратно" }));
@@ -319,29 +211,6 @@ describe("переезд", () => {
     expect(x.need<{ moved: YardMove }>(await x.apply({ move: true })).moved.unsaid).toEqual([expect.stringContaining("включу обратно")]);
     await x.run(Date.now() + 2 * MIN);
     expect((await x.get(id)).state).toBe("wait");
-  });
-  it("переезд оборвался до закрытия досок, и пришло событие того же ключа: повтор его слов не теряет, и держательница их слышит", async () => {
-    const x = await shop(), id = (await said(x, "secret:db")).id, more = () => event(x.s.env, x.outside, x.s.fleet, { project: "site", key: "secret:db", text: "срочная правка\nзвонок в 8", by: ".secrets", trace: "t2" });
-    x.need(await act(x.s, "coder@laptop", { do: "take", ticket: id }));
-    cut.after = 7;
-    expect((await x.apply({ move: true })).ok).toBe(false);
-    cut.after = Infinity;
-    expect(await x.db().all("SELECT n FROM cases WHERE was IS NOT NULL")).not.toEqual([]);
-    await more();
-    x.need(await x.apply({ move: true }));
-    await x.run();
-    expect([(await x.get(id)).machine, x.m.read.filter((r) => r.to === "coder@laptop").map((r) => (r.frame as { text?: string }).text).join()]).toEqual([expect.stringContaining("звонок в 8"), expect.stringContaining("звонок в 8")]);
-    expect((await x.page()).cases).toHaveLength(1);
-  });
-  it("событие того же ключа посреди переезда: дело одно — переехавшее, слова обоих в нём", async () => {
-    const x = await shop(), id = (await said(x, "secret:db")).id, sessions = x.s.platform.sessions;
-    let calls = 0;
-    x.s.platform.sessions = async (f) => { if (++calls === 2) await event(x.s.env, x.outside, x.s.fleet, { project: "site", key: "secret:db", text: "секрет снова не подошёл", by: ".secrets", trace: "t2" }); return sessions(f); };
-    x.need(await x.apply({ move: true }));
-    x.s.platform.sessions = sessions;
-    const all = await x.db().all<{ n: number; was: string }>("SELECT n, was FROM cases WHERE key = 'secret:db' AND over IS NULL");
-    expect(all.map((c) => c.was)).toEqual([id]);
-    expect(JSON.stringify((await x.get(id)).lines)).toContain("секрет снова не подошёл");
   });
   // чьё: седьмой круг совета — «часть для машин» переехавшего осталась в тикете, и со слиянием терялась
   it("переехавший тикет слили с другим делом: часть для машин и сказанное в тикете — у основного", async () => {
@@ -395,69 +264,6 @@ describe("переезд", () => {
     await x.db().run("DELETE FROM def");
     expect(x.need<{ writers: string[] }>(await x.s.ask("work.dictionary", { project: "site" })).writers).toEqual(MEMORY_WRITERS);
   });
-  // чьё: стоп совета 1 янв. 2027 — доски принимали правки и после смены модели: закрытое там «сделано» становилось «снято», а дело оставалось открытым
-  it("эталон 20 · доски отказывают с первого мига переезда; начатое раньше доходит: заведённое и взятое переезжает как есть, закрытое «сделано» им и остаётся", async () => {
-    const x = await shop(), first = await post(x, "root@laptop", { title: "Обойти столб" }), done = await post(x, "root@laptop", { title: "Открыть дверь" }), sessions = x.s.platform.sessions, refused: Reply[] = [];
-    const gate = () => { let open = () => {}; return { wait: new Promise<void>((r) => (open = r)), open: () => open() }; };
-    // трое начали до переезда и стоят на чтении картины флота, пока переезд не прочёл доски
-    const all3 = gate(), go = gate(), ours: Promise<Reply>[] = [];
-    let calls = 0;
-    x.s.platform.sessions = async (f) => {
-      const n = ++calls;
-      if (n <= 3) { if (n === 3) all3.open(); await go.wait; }
-      // переезд читает картину дважды за круг: перед досками и, прочитав их, — перед делами
-      if (n === 5) { go.open(); await Promise.all(ours); refused.push(await act(x.s, "root@laptop", { do: "add", ticket: first, line: "после" }), await x.s.ask("board.get", { project: "site" })); }
-      return sessions(f);
-    };
-    ours.push(act(x.s, "coder@laptop", { do: "post", board: "problems", title: "Заведён посреди" }), act(x.s, "coder@laptop", { do: "take", ticket: first }), x.s.ask("board.do", { project: "site", do: "close", ticket: done, outcome: "done", line: "починено" }));
-    await all3.wait;
-    // первый круг читает картину четвёртым и пятым
-    const { moved } = x.need<{ moved: YardMove }>(await x.apply({ move: true }));
-    x.s.platform.sessions = sessions;
-    const [late, taken, closed] = (await Promise.all(ours)) as [Reply, Reply, Reply];
-    expect([late, taken, closed, ...refused]).toMatchObject([{ ok: true }, { ok: true }, { ok: true }, { ok: false, error: "other_model" }, { ok: false, error: "other_model" }]);
-    expect([moved.cases, (await all(x)).map((c) => c.was)]).toEqual([2, [first, (late.result as { id: string }).id]]);
-    expect(await x.get(first)).toMatchObject({ state: "go", who: "coder@laptop" });
-    expect(await x.get(done)).toMatchObject({ id: done, state: "over", step: "сделано" });
-  });
-
-  // чьё: стоп совета 1 янв. 2027 — после обрыва проект жил в двух моделях разом: книга падала, задачу дочери не принимали, доски работали
-  it.each([0, 1, 2, 3])("эталон 20 · обрыв на любой записи: до повтора проект у всех один — на мастерской, переезжает или на Верфи; повтор кончает переезд, и всё при своём (четверть %i)", async (part) => {
-    const met = new Set<string>();
-    let n = part;
-    for (; n < 60; n += 4) {
-      const x = await shop(), one = await post(x, "root@laptop", { title: "Обойти столб", ready: "обходит" }), two = await post(x, "root@laptop", { title: "Открыть дверь", links: [one] }), three = await post(x, "root@laptop", { board: undefined, to: "coder@laptop", title: "Посчитай прогоны", ready: "число" }), at = `обрыв на записи ${n}`;
-      x.need(await act(x.s, "coder@laptop", { do: "take", ticket: two }));
-      cut.after = n;
-      const r = await x.apply({ move: true });
-      cut.after = Infinity;
-      if (!r.ok) {
-        const [board, own, book, give, back] = [await x.s.ask("board.do", { project: "site", do: "add", ticket: one, line: "слово" }), await x.s.ask("yard.get", { project: "site" }), await x.s.ask("book.get", { project: "site" }),
-          await x.s.ask("work.give", { project: "site", to: "coder-2@laptop", asker: "root@laptop", title: "Задача дочери", text: "" }, "klaptop"), await x.s.ask("work.dictionary", { project: "site" })];
-        const on = own.ok ? "Верфь" : own.why!.includes("переезжает") ? "переезжает" : "мастерская";
-        met.add(on);
-        expect([own.error ?? "", board.error ?? "", book.error ?? "", give.error ?? "", back.ok], at).toEqual([...{ Верфь: ["", "other_model", "", ""], переезжает: ["no_yard", "other_model", "no_yard", "no_yard"], мастерская: ["no_yard", "", "", ""] }[on], true]);
-        if (on === "мастерская") x.need(await x.s.ask("board.do", { project: "site", do: "close", ticket: (give.result as { id: string }).id, outcome: "dropped", line: "проба" }));
-        // что перевёз оборванный, повтор называет вместе со своим; переезд дошёл до определения — повтор уже обычное применение
-        const again = x.need<{ moved?: YardMove }>(await x.apply({ move: true })).moved;
-        if (on === "Верфь") expect(again, at).toBeUndefined(); else expect(again, at).toMatchObject({ cases: 2, errands: 1, goals: { problems: 2 } });
-      }
-      expect((await all(x)).map((c) => c.was), at).toEqual([one, two, three]);
-      const [a, b, c] = [await x.get(one), await x.get(two), await x.get(three)];
-      expect(a, at).toMatchObject({ state: "wait", ready: [{ text: "обходит", ask: "session" }] });
-      expect(b, at).toMatchObject({ state: "go", who: "coder@laptop", ready: [{ ask: a.id }] });
-      expect(c, at).toMatchObject({ state: "go", who: "coder@laptop", asker: "root@laptop" });
-      expect(await act(x.s, "coder@laptop", { do: "give", ticket: two, line: "сдала" }), at).toMatchObject({ error: "other_model", why: expect.stringContaining(b.id) });
-      // держащую переезд не будит
-      x.heard();
-      await x.run();
-      expect(x.heard().filter((h) => h.to === "coder@laptop"), at).toEqual([]);
-      if (r.ok) break;
-    }
-    expect(n).toBeLessThan(60);
-    expect(met).toContain("переезжает");
-  }, 180_000);
-
   it("вернулись на мастерскую и переезжают снова: прежнее определение Верфи посреди переезда не действует", async () => {
     const x = await shop();
     x.need(await x.apply({ move: true }));

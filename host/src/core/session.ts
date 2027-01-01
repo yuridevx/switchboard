@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 // Харнеса сессия не знает: процесс ведёт движок (engine/engine.ts), сюда приходят его шаги — записи, куски ленты и что они значат для сессии.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { awake, CALL_REPLY, CLAUDE, fleetTool, GIST, type Halt, haltFields, isBusy, isReady, isUp, modelName, RAM, READ_MS, Refusal, ROOM, say, TEXT_MAX, transcript, unsecret, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
+import { awake, CALL_MS, CALL_REPLY, CLAUDE, fleetTool, GIST, type Halt, haltFields, isBusy, isReady, isUp, modelName, RAM, READ_MS, Refusal, ROOM, say, TEXT_MAX, transcript, unsecret, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
 import { type Broken, cutOf, HIDDEN, KILLED, loneAfter, missed, passed, twice, worth, wrote } from "./broken.ts";
 import { Boundary } from "./boundary.ts";
 import { waitOr } from "./clock.ts";
@@ -1346,9 +1346,12 @@ export class Session {
     await Promise.race([up, this.k.onProxy(() => up, READ_MS)]);
   }
 
-  /** Просят только спокойную: занята — отказ. Знает это одна машина: взятый ввод в картине ещё не виден. */
-  quiet(): void {
-    if (this.occupied) throw new Refusal("busy", `${this.callsign}: ${this.occupied}`);
+  /** Просят только спокойную: занята — отказ. Знает это одна машина: взятый ввод в картине ещё не виден. Решали по картине до просьбы, а живёт
+   *  просьба не дольше CALL_MS: слово человека моложе этого решавший мог не видеть. Убрать — ещё и не ту, с которой говорит человек. */
+  quiet(what: "остановить" | "убрать"): void {
+    const fresh = (this.row().humanAt ?? 0) > this.k.clock.now() - CALL_MS;
+    const why = this.occupied ?? (fresh || (what === "убрать" && this.own.spec.human) ? "с ней говорит человек" : null);
+    if (why) throw new Refusal("busy", `${this.callsign}: ${why}`);
   }
 
   /** Остановка: желаемое — «остановлена»; идущий запуск отменяется, ход прерывается, процесс снимается ступенями. */

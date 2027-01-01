@@ -456,7 +456,7 @@ export function coreModule(k: Kernel): CoreModule {
 
     async "session.stop"({ to, calm, ...whom }: { to: string; calm?: true } & Meant, ctx) {
       const s = await plain(to, whom, "остановить");
-      if (calm) s.quiet();
+      if (calm) s.quiet("остановить");
       await s.stop({ why: "stop", by: ctx.from });
       return {};
     },
@@ -468,7 +468,7 @@ export function coreModule(k: Kernel): CoreModule {
 
     async "session.remove"({ to, after_turn: afterTurn, calm, ...whom }: { to: string; after_turn?: boolean; calm?: true } & Meant, ctx) {
       const s = await plain(to, whom, "убрать");
-      if (calm) s.quiet();
+      if (calm) s.quiet("убрать");
       // starting: после подмены Host ход идёт у держателя, вызов инструмента приходит до готовности
       if (afterTurn && inTurn(s.state)) {
         s.later({ remove: { by: ctx.from, serial: s.rec.serial, project: s.rec.spec.project } });

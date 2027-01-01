@@ -323,6 +323,30 @@ describe("слова GitHub, ревью и CI", () => {
     await x.run();
     expect(x.heard().filter((h) => h.to === W).map((h) => h.text).join()).toContain("team/site#8: упала сборка");
   });
+  // чьё: случайная проба 1 янв. 2027 — ревью слышали приёмщица и ведущая, работница о нём не знала, а её сдача его гасила
+  it.each([["вернули, пока она делает", false], ["вернули, когда она уже сдала", true]])("отказ о правке слышали приёмщица и ведущая, а ссылку на время сняли: %s — работница его слышит, и до того он в силе", async (_when, handed) => {
+    const x = await moored({ ready: [CLEAN] }), id = await x.does(R, { do: "case", title: "Дверь" }), WHY = "петля скрипит", links = (l: string[]) => x.does(R, { do: "edit", ticket: id, links: l }), times = (who: string) => read(x, who).split(WHY).length - 1;
+    await x.run();
+    await x.does(W, { do: "done", ticket: id, line: "готово", links: ["team/site#7"] });
+    await x.run();
+    await review(x, 7, "changes", WHY);
+    await x.run();
+    expect([times(J), times(R), times(W)]).toEqual([1, 1, 0]);
+    await links([]);
+    await x.does(R, { do: "task", ticket: id, line: "покрась" });
+    await x.run();
+    if (handed) { await x.does(W, { do: "done", ticket: id, line: "покрасила", links: [] }); await x.run(); }
+    expect(times(W)).toBe(0);
+    await links(["team/site#7"]);
+    if (handed) await x.does(R, { do: "task", ticket: id, line: "смажь" });
+    await x.run();
+    expect([times(W), times(R)]).toEqual([1, 1]);
+    // услышала и сдала — он погашен: следующая задача о нём молчит
+    await x.does(W, { do: "done", ticket: id, line: "смазала" });
+    await x.does(R, { do: "task", ticket: id, line: "ещё слой" });
+    await x.run();
+    expect([times(W), read(x, W).includes("ещё слой")]).toEqual([1, true]);
+  });
   // чьё: двенадцатый круг совета, «потом» Opus — услышанным он гаснет со следующей сдачей
   it("правку просят исправить, а сказать некому — ни работницы, ни приёмщицы, ни ведущей: отказ лежит неуслышанным", async () => {
     const x = await moored({ hook: "ci" }), id = await x.does(R, { do: "case", title: "Обойти столб", ready: [{ text: "вид понравился", ask: "human" }] });

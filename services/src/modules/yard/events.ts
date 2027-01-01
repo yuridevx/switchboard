@@ -94,7 +94,7 @@ async function stir(y: Yard, edits: string[], text: string, by: string, { no, en
       const row = !busy && deedOf(y.tree, f).ready.some((l) => l.ask === "pr"), waits = mine.length && f.c.tag === null && open?.who === f.c.asker && (end || !!no) ? [soonOp(open, text, now)] : [];
       const tells = mine.length && (words || (end && busy && open!.till !== null)) && !row && !waits.length ? wordOps(y, f, "word", `${caseId(y.project, n)}: ${words ? `${mine.join(", ")}: ${words}` : text}`, now, { lead: lead?.(goalOf(y.tree, f.c.tag))?.serial, later: !busy }) : waits;
       // отказ скажет строка о правках, а сказать сейчас некому или правку на время сняли — проход: до тех пор он неуслышан
-      const ops = fresh.flatMap((x) => learntOps(f, x, { ...(words ? { words: [words] } : {}), end, row: !tells.length || !mine.includes(x) }, now));
+      const ops = fresh.flatMap((x) => learntOps(f, x, { ...(words ? { words: [words] } : {}), end, ...(tells.length && mine.includes(x) ? { to: busy ? "work" : "lead" } : {}) }, now));
       if (mine.length) return { lines: [{ text, by, sys: true }], ops: [...ops, ...tells] };
       return ops.length ? { ops } : undefined;
     });

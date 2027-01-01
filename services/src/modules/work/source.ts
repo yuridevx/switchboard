@@ -99,8 +99,8 @@ export function common(def: Measured & Pick<WorkshopDef, "checks" | "call" | "ma
 }
 
 /** Слово соседа перед применением определения: файл проверен, запись ещё не сделана. Сосед заводит своё по новому определению; его отказ — определение не
- *  принято, действует прежнее. */
-export type Applying = (ctx: Ctx, project: string, def: Measured, from: Home, bad: Bad) => Promise<void>;
+ *  принято, действует прежнее. Ответ — сменилось ли то, что он читает из файлов рядом: в самом определении этого не видно. */
+export type Applying = (ctx: Ctx, project: string, def: Measured, from: Home, bad: Bad) => Promise<boolean>;
 const APPLYING: Applying[] = [];
 export const onApply = (run: Applying): void => void APPLYING.push(run);
-export async function applying(ctx: Ctx, project: string, def: Measured, home: Home, bad: Bad): Promise<void> { for (const run of APPLYING) await run(ctx, project, def, home, bad); }
+export async function applying(ctx: Ctx, project: string, def: Measured, home: Home, bad: Bad): Promise<boolean> { let news = false; for (const run of APPLYING) news = (await run(ctx, project, def, home, bad)) || news; return news; }

@@ -4,7 +4,7 @@
 import { bySerial, caseId, caseOf, isUp, numberLink, type ReadyLine, Refusal, type SessionRow, sessionName, TOP, utcWord, WORKSHOP, YARD, type YardMove } from "@sb/protocol";
 import type { Ctx } from "../../env.ts";
 import type { Op } from "../../records.ts";
-import { active, become, former, type Leaving, type Past } from "../work/contract.ts";
+import { active, become, former, type Held, type Leaving, type Past } from "../work/contract.ts";
 import { addOps, BUMP, type Case, type Fresh, NAME, namedOps, OPEN, sayOp, type Yard } from "./base.ts";
 import { landed, onward } from "./events.ts";
 import { keyOf } from "./flow.ts";
@@ -15,6 +15,8 @@ const numbersOf = (y: Yard, i: Past): string[] => i.links.flatMap((l) => { const
 /** Чья цель: та, чьё число у тикета в ссылках; нет его — та, которую держательница ведёт: иначе её цель выглядела бы брошенной; ещё нет — названная для доски, иначе тег с её именем, иначе весь проект. */
 const goalFor = (y: Yard, i: Past, boards: Record<string, string>, sessions: SessionRow[]): string => numbersOf(y, i).flatMap((n) => y.def.numbers[n]!.tag ?? [])[0] ?? ledBy(y, bySerial(sessions, i.holder)) ?? boards[i.board] ?? (y.tree.of.has(i.board) ? i.board : TOP);
 const ledBy = (y: Yard, s: SessionRow | undefined): string | undefined => { const g = s && y.tree.of.get(sessionName(s.callsign)); return g?.own.lead ? g.tag : undefined; };
+/** Кому ждавшее в ящике: самой сессии, а роли — той, что под её именем ведёт цель или весь проект. Ответ — номер; нет такой — пусто. */
+const heir = (y: Yard, h: Held, sessions: SessionRow[], root?: string): string | undefined => (bySerial(sessions, h.to) ?? sessions.find((s) => sessionName(s.callsign) === h.role && (ledBy(y, s) || s.serial === root)))?.serial;
 /** Вопрос человеку: лежит на его доске или он взял сам. */
 const isAsk = (i: Past): boolean => !!i.human || !!i.holder?.startsWith("~");
 /** Срок человек назвал себе: он взял сам, или сессия его об этом не спрашивала. Это напоминание, а не согласие молчанием — такое бывает только у заданного ему вопроса. */
@@ -44,8 +46,8 @@ async function left(ctx: Ctx, y: Yard): Promise<Leaving> {
 }
 /** Что переезд сделает: ничего не пишет. */
 export async function plan(ctx: Ctx, y: Yard, boards: Record<string, string>): Promise<YardMove> {
-  const from = await left(ctx, y), sessions = await y.sessions();
-  return summed(y, from.open.map((i) => (isErrand(i) ? { asker: i.asker, who: i.holder, ask: isAsk(i), back: isBack(i) } : { tag: goalFor(y, i, boards, sessions) })), from.held.filter((h) => h.to === undefined).length, from.paused);
+  const from = await left(ctx, y), sessions = await y.sessions(), root = (await y.root(sessions))?.serial;
+  return summed(y, from.open.map((i) => (isErrand(i) ? { asker: i.asker, who: i.holder, ask: isAsk(i), back: isBack(i) } : { tag: goalFor(y, i, boards, sessions) })), from.held.filter((h) => h.role && !heir(y, h, sessions, root)).length, from.paused);
 }
 /** Открытое: чья цель; без цели — поручение, вопрос человеку (ask), вернувшееся поручение (back) или ожидание себе. */
 type Gone = { tag?: string | null; asker?: string | null; who?: string | null; ask?: unknown; back?: unknown };
@@ -63,12 +65,16 @@ export async function move(ctx: Ctx, y: Yard, boards: Record<string, string>, de
   const held = new Set<string>(), unsaid = new Set<string>();
   for (let i = 0; i < 9; i++) {
     const from = await left(ctx, y), moved = await take(y, from, boards), sessions = await y.sessions(), root = (await y.root(sessions))?.serial;
-    // ящик сессии — слово ей, а не работа; повтор после обрыва его не удваивает. Ушла сама — её вестей не ждёт никто, а о паузе скажут корневой; нет и её — ответом переезда
-    for (const h of from.held) if (h.to !== undefined) {
-      const who = bySerial(sessions, h.to)?.serial ?? (h.key === PAUSE ? root : undefined);
-      if (!who) { if (h.key === PAUSE) unsaid.add(h.text); continue; }
-      await y.d.run("INSERT INTO says (n, who, kind, text, at) SELECT 0, ?1, 'news', ?2, ?3 WHERE NOT EXISTS (SELECT 1 FROM says WHERE n = 0 AND who = ?1 AND text = ?2)", who, h.text, Date.now());
-    } else if (!held.has(h.key)) { held.add(h.key); await landed(y, TOP, { key: h.key, title: h.text.replace(/^— /, "").split("\n")[0]!, text: h.text, by: YARD }); }
+    // ящик — слово той, что его читала бы, а не работа: одним вводом, и повтор кладёт его заново. Ушла сама — её вестей не ждёт никто, а о паузе скажут корневой; нет и её — ответом
+    // переезда. Событие роли, которой здесь не ведёт никто, — дело верхней цели
+    const box = new Map<string, string[]>();
+    for (const h of from.held) {
+      const who = heir(y, h, sessions, root) ?? (h.key === PAUSE ? root : undefined);
+      if (who) box.set(who, [...(box.get(who) ?? []), h.text]);
+      else if (h.key === PAUSE) unsaid.add(h.text);
+      else if (h.role && !held.has(h.key)) { held.add(h.key); await landed(y, TOP, { key: h.key, title: h.text.replace(/^— /, "").split("\n")[0]!, text: h.text, by: YARD }); }
+    }
+    for (const [who, texts] of box) await y.d.batch([["DELETE FROM says WHERE n = 0 AND who = ?", who], sayOp(0, who, "news", texts.join("\n"), Date.now())]);
     if (!(await former().close(ctx, y.project, from.seal, moved))) continue;
     // считают положенное, а не прочитанное сейчас: оборванный переезд своё уже перевёз, и повтору читать нечего
     await joined(y, def);

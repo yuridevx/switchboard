@@ -4,7 +4,7 @@ import { type Bound, handle } from "../../env.ts";
 import { ran, told } from "../../machine.ts";
 import type { Op } from "../../records.ts";
 import { drop, on, set, sync } from "../clock/contract.ts";
-import { applied, asking, cut, full, holderName, idOf, LINE, NAME, OPEN, parse, paused, type Place, placeIn, placeOf, quietly, running, type Shop, shopOf, shopOfTicket, STAND, type Stored, watched, WHEN } from "./base.ts";
+import { applied, asking, cut, FREE_DUE, full, holderName, idOf, LINE, NAME, OPEN, parse, paused, type Place, placeIn, placeOf, quietly, running, type Shop, shopOf, shopOfTicket, STAND, type Stored, watched, WHEN } from "./base.ts";
 import { own } from "./errands.ts";
 import { crew, errandsOf } from "./hands.ts";
 import { about, lacks } from "./links.ts";
@@ -83,7 +83,7 @@ on(STAND, async (env, fleet, input, w) => {
     // строка в тикет и побудка держателю; у свободного — роли-хозяину доски
     const text = `срок пришёл: ${or}`, owner = def.boards[t.board]?.owner;
     if (!(await came(sh, t, text, self(t.n)))) continue;
-    if (t.state === "free" && owner && owner !== HUMAN) await rouse(sh, owner, "term", `— у свободного ${idOf(project, t.n)} «${t.title}» ${text}`);
+    if (t.state === "free" && owner && owner !== HUMAN) await rouse(sh, owner, "term", `${FREE_DUE}${idOf(project, t.n)} «${t.title}» ${text}`);
   }
   if (rest) return;
   const { open, waits, stand } = await standings(p, def, sessions, errands, w.now);

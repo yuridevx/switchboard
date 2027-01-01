@@ -27,8 +27,8 @@ export type Past = {
   from: string; title: string; gist: string; ready: string; machine: string; links: string[]; board: string; by: string; since: number; moved: number; end?: WsOutcome; holder?: string; asker?: string; passes?: number; human?: boolean; question?: boolean; news?: string; urgent?: boolean; key?: string;
   term?: { at: number; or: string; when?: WsWhen }; lines: { at: number; by: string; text: string; sys?: boolean }[];
 };
-/** Строка ящика: событие, ждавшее побудки роли, — тикета у него нет; to — ждала она саму сессию, её номер; пусто — корневую. */
-export type Held = { key: string; text: string; to?: string };
+/** Строка ящика: role — событие, ждавшее побудки этой роли, — тикета у него нет; to — ждала она саму сессию, её номер; пусто — корневую. */
+export type Held = { key: string; text: string; role?: string; to?: string };
 /** Открытое прежней модели разом; gone — номера, которые переезд уже закрыл; seal — метка прочитанного: закрыть можно только его. */
 export type Leaving = { open: Past[]; held: Held[]; gone: string[]; paused: boolean; seal: string };
 

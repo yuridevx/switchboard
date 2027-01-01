@@ -5,7 +5,7 @@ import { type Bound, changed, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { exact } from "../keys/contract.ts";
 import { active, applying, common, parsed, persisted, type Reach, reachOf, source, unreached } from "../work/contract.ts";
-import { callPass, NAME, ours, placeIn, whens, type Yard, yardWith } from "./base.ts";
+import { callPass, FOLDER, NAME, ours, placeIn, whens, type Yard, yardWith } from "./base.ts";
 import { move, plan } from "./move.ts";
 import { badPlan, handFor, termsOf, treeOf } from "./tree.ts";
 
@@ -26,6 +26,7 @@ export function check(text: string, project: string, fleet: Reach): YardDef {
   def.tags.forEach((t, i) => {
     const at = `tags.${i}`;
     if (t.name === TOP) errors.push(`${at}.name: ${TOP} — имя верхней цели, самого проекта: её поля стоят в корне файла`);
+    if (t.lead && t.name === FOLDER(project)) errors.push(`${at}.name: ${t.name} — так зовётся папка работниц, и ведущей цели встать было бы негде. Назови тег иначе`);
     if (t.lead && !LATIN.test(t.name)) errors.push(`${at}.name: у тега «${t.name}» своя ведущая, а имя тега — её позывной: латиница, цифры, дефис. Имя для людей — title`);
     session(`${at}.worker`, t.worker); session(`${at}.judge`, t.judge); session(`${at}.lead`, t.lead); ready(`${at}.ready`, t.ready);
   });
@@ -71,16 +72,18 @@ export const defineHandlers: Bound[] = [
     await models(ctx, def);
     const persist = await persisted(ctx, def, home, "bad_yard");
     // мастерская ещё ведёт проект, или переезд оборвался: определения у Верфи нет
-    const own = (await active(ctx.env, ctx.fleet, project)) === NAME && !!(await p.d.first("SELECT 1 FROM def")), y = yardWith(p, def, { repo: place, sha: home.commit, at: Date.now(), json: JSON.stringify(def) });
+    const was = (await active(ctx.env, ctx.fleet, project)) === NAME ? await p.d.first<{ json: string; persist: string | null }>("SELECT json, persist FROM def") : null, own = !!was, y = yardWith(p, def, { repo: place, sha: home.commit, at: Date.now(), json: JSON.stringify(def) });
     const notes = [...notesFor(def), ...(await taken(y))], out = { commit: home.commit, goals: tree.of.size, numbers: Object.keys(def.numbers).length, ...(notes.length ? { notes } : {}) };
     if (!own && !i.move) return { ...out, plan: await plan(ctx, y, i.boards ?? {}) };
     // всё, что может отказать, — до смены модели: числа с подключениями тоже
-    await applying(ctx, project, def, home, "bad_yard");
+    const asks = await applying(ctx, project, def, home, "bad_yard"), same = !asks && was?.json === y.row.json && was.persist === (persist ?? null);
     const put: Op = ["INSERT INTO def (one, repo, sha, at, by, json, persist, calm) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (one) DO UPDATE SET repo = ?1, sha = ?2, at = ?3, by = ?4, json = ?5, persist = ?6", place, home.commit, Date.now(), ctx.who.addr, y.row.json, persist ?? null, Date.now() + termsOf(tree.top).quiet], moved = own ? undefined : await move(ctx, y, i.boards ?? {}, put);
-    if (own) await p.d.run(...put);
-    // переехавшие сроки ждут и своей команды: правила часов у нового номера ещё нет
+    if (own && !same) await p.d.run(...put);
+    // переехавшие сроки ждут и своей команды: правила часов у нового номера ещё нет. И прежнее применение могло оборваться, едва записав определение: правила ставит повтор
     await whens(p, (await p.d.all<{ n: number; cond: string }>("SELECT n, cond FROM tasks WHERE over IS NULL AND cond IS NOT NULL")).map((t) => ({ n: t.n, cond: JSON.parse(t.cond) as WsWhen })));
     await callPass(p);
+    // файл отправляет машина, и правка могла ещё не дойти: действует прежнее, и ответ так и говорит. Определение не писали: сдвинулся бы его час, и строки о числах ждали бы нового снимка
+    if (same) return { ...out, notes: [{ sign: "то же", text: `${YARD_FILE} тот же, что уже действует. Правила его только что — машина правку ещё не отправила: повтори через полминуты` }, ...notes] };
     ctx.log.info("определение Верфи применено", { module: NAME, project, repo: place, commit: home.commit, by: ctx.who.addr, ...(moved ? { cases: moved.cases } : {}) });
     // сменились и дела, и словарь проекта: страницы перечитывают всё, что о нём знают
     ctx.after(changed(ctx, NAME));
