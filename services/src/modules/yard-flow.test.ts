@@ -1,7 +1,7 @@
 // Ход дела: эталоны 1–6 и 14 дизайна «Верфь» (page/d-workshop-lead), что решаются без записей, и перебор всех состояний — тупика быть не должно.
 // чьё: 1, 2, 14 — слово владельца; 6 — факт, 28 дел об одном числе; остальное — дизайн, принятый словом «делай».
 import { describe, expect, it } from "vitest";
-import { type Answer, answered, type Deed, keyOf, type Line, next, rests, seen, type Step, type Task } from "./yard/flow.ts";
+import { type Answer, answered, type Deed, keyOf, type Line, next, rests, SAID, seen, type Step, type Task } from "./yard/flow.ts";
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const terms = { quiet: HOUR, beat: 30 * MIN, early: DAY, watch: 3 * DAY, rounds: 3 };
@@ -112,6 +112,15 @@ describe("ход дела", () => {
     const P = line("замысел", "human", { plan: true }), H = line("посмотрел", "human");
     expect(next(deed({ ready: [H], tasks: [done(5), task({ kind: "ask", row: keyOf(H), who: "~a@b.c" })] }), DAY).move.do).toBe("lapse");
     expect(next(deed({ ready: [P], tasks: [done(5, { kind: "plan" }), task({ kind: "ask", row: keyOf(P), who: "~a@b.c" })] }), DAY)).toMatchObject({ move: { do: "wait" }, tell: { why: "asked", line: P } });
+  });
+  // чьё: девятый круг совета, 1 янв. 2027
+  it("человек говорил здесь и не ответил — о готовом или о своём: молчание не решает ни строки, ни вопроса без строки, а ведущая слышит его слова", () => {
+    const H = line("посмотрел", "human"), ask = (row: string | null) => task({ kind: "ask", row, who: "human" });
+    for (const key of Object.values(SAID)) for (const row of [keyOf(H), null]) for (const at of [1, 9 * DAY]) {
+      const d = deed({ ready: [H], tasks: [done(5), ask(row)], answers: { [key]: said("early", { at, text: "слишком яркая" }) } });
+      expect(next(d, 10 * DAY)).toEqual({ move: { do: "wait", till: 11 * DAY }, tell: { why: "asked", text: "слишком яркая", ...(row ? { line: H } : {}) } });
+      expect(next({ ...d, answers: new Map() }, 10 * DAY).move.do).toBe("lapse");
+    }
   });
   it("словами: кто сейчас занят делом и чего оно ждёт", () => {
     const of = (o: Parameters<typeof deed>[0], now = 200) => { const x = seen(deed(o), now); return [x.state, x.stage, x.line?.text]; };
