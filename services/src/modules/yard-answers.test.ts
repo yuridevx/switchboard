@@ -57,6 +57,14 @@ describe("ответ человека — на вопрос, который он
     // прерванное ради вопроса продолжает та же работница — уже с ответом
     expect([(await x.get(id)).state, read(x, W).split("человек ответил — не выходит: не стирать: там отчёты").length]).toEqual(["go", 2]);
   });
+  it("человек ответил в разговоре той, что спросила: она донесла ответ до своего вопроса, и обратно он ей не приходит", async () => {
+    const x = await moored(), id = await x.does(R, { do: "task", to: "human", title: "Какой заказ первым?", options: ["17", "18"], in: "5h", or: "17" });
+    await x.run();
+    x.m.read.length = 0;
+    await x.does(R, { do: "done", ticket: id, line: "первым 18", question: await question(x, id), word: wrote(x, "первым отгружай 18") });
+    await later(x, 6 * HOUR);
+    expect([(await x.get(id)).end, (await x.get(id)).tasks.at(-1), read(x, R)]).toEqual(["done", expect.objectContaining({ who: YURI, line: "первым 18" }), ""]);
+  });
   it("дело целиком принимает человек, и явно: сам или словом, что принесла сессия; строк больше не спросят", async () => {
     const { x, id } = await asked({ ready: [CLEAN] }), two = await x.does(R, { do: "case", title: "Второе", ready: [CLEAN] });
     expect(await x.act(R, { do: "done", ticket: id, all: true })).toMatchObject({ ok: false, error: "not_yours" });

@@ -279,8 +279,8 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
       throw bad('назови правку: links — "владелец/репозиторий#номер" или "владелец/репозиторий@коммит"; правки не было — links: []. Без неё строки о коде не спросят');
     const line = i.line ?? (ask ? "да" : ""), lines: NonNullable<Edit["lines"]> = [{ by, text: `${i.no ? (work ? "не выходит" : "нет") : work ? "сдала" : "да"}${line ? ` — ${line}` : ""}` }], ops = [overOp(t.k, i.no ? "no" : "done", line || null, now), ...(ask ? [["UPDATE tasks SET who = ? WHERE k = ?", c.spoke?.by ?? me.who, t.k] as Op] : [])];
     if (t.row) ops.push(answerOp(f.c.n, t.row, answered(f.answers.get(t.row), i.no ? "no" : "yes", line, now, sentAt(f))));
-    // о своём ожидании ей говорить нечего: она его и кончила
-    const said = [[i.no ? "не выходит" : "", line].filter(Boolean).join(": ") || "сделано", i.machine, i.links?.length && `Ссылки: ${i.links.join(", ")}`].filter(Boolean).join("\n"), over = errand ? { over: now, end: (i.no ? "dropped" : "done") as Case["end"], ...(f.c.asker === me.who && !ask ? {} : { answer: said }) } : {};
+    // кончила сама давшая — своё ожидание или свой вопрос, на который человек ответил ей в разговоре, — слать ей её же слова незачем
+    const said = [[i.no ? "не выходит" : "", line].filter(Boolean).join(": ") || "сделано", i.machine, i.links?.length && `Ссылки: ${i.links.join(", ")}`].filter(Boolean).join("\n"), over = errand ? { over: now, end: (i.no ? "dropped" : "done") as Case["end"], ...(f.c.asker === me.who ? {} : { answer: said }) } : {};
     // ответ человека на вопрос дела — той, кто спросила, и той, кто дело делает; ответ по поручению отвезёт проход
     if (ask && !t.row && !errand) for (const [who, kind] of [[t.by, "news"], ["", "word"]] as const) if (who !== me.who) ops.push(sayOp(f.c.n, who, kind, `${id} «${f.c.title}»: человек ответил — ${said}`, now));
     await write(c, f, { set: { ...over, ...(i.links?.length ? { links } : {}), ...details(c, f) }, ops, lines });
