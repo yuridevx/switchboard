@@ -4,8 +4,8 @@ import { caseId, caseOf, type GoalState, hasWords, HUMAN, kindOf, type OutputOf,
 import { type Bound, handle } from "../../env.ts";
 import { former } from "../work/contract.ts";
 import { casesBy, cut, deedOf, type Full, goalOf, nameOf, type Yard, yardIn } from "./base.ts";
-import { isWork, keyOf, opened, seen } from "./flow.ts";
-import { branchOf, type Goal, numbersIn, placeOf, seatOf, titleOf } from "./tree.ts";
+import { isWork, keyOf, type Line, opened, seen } from "./flow.ts";
+import { branchOf, type Goal, isEdit, numbersIn, placeOf, seatOf, titleOf } from "./tree.ts";
 import { awaited, queueOf, shown, taken, type World, worldOf } from "./world.ts";
 
 type Answer = OutputOf<typeof yardGet>;
@@ -72,7 +72,8 @@ export const readHandlers: Bound[] = [
       const { c } = f, d = deedOf(y.tree, f), lines = await y.d.all<{ at: number; by: string; text: string; sys: number }>("SELECT at, by, text, sys FROM lines WHERE n = ? ORDER BY rowid", c.n), machine = [was?.machine, c.machine].filter(Boolean).join("\n");
       return { case: {
         ...rowOf(y, f, sessions, now), gist: c.gist, by: c.by, ...(c.was ? { was: c.was } : {}), links: c.links, ...(machine ? { machine } : {}), ...(Object.keys(c.pace).length ? { pace: c.pace } : {}),
-        ready: d.ready.map((l) => { const a = d.answers.get(keyOf(l)), { sense: _, ...own } = l; return { ...own, ...(a?.at ? { word: a.word, at: a.at, ...(a.text ? { note: a.text } : {}) } : {}) }; }),
+        // и свои строки о коде, пока правка не названа: иначе ведущая, переписав «готово» по увиденному, стёрла бы их не глядя
+        ready: [...d.ready, ...(c.over !== null || c.links.some(isEdit) ? [] : c.ready.filter((l) => l.code))].map((l: Line) => { const a = d.answers.get(keyOf(l)), { sense: _, ...own } = l; return { ...own, ...(a?.at ? { word: a.word, at: a.at, ...(a.text ? { note: a.text } : {}) } : {}) }; }),
         tasks: f.tasks.map((t) => ({ kind: t.kind, ...(t.kind === "ask" ? { question: t.k } : {}), ...(t.who ? { who: t.who === "human" ? HUMAN : nameOf(t.who, sessions) } : {}), text: t.text, at: t.at, ...(t.till ? { till: t.till, or: t.or ?? "" } : {}), ...(t.options ? { options: t.options } : {}), ...(t.end ? { end: t.end, over: t.over! } : {}), ...(t.line ? { line: t.line } : {}) })),
         lines: [...(was?.lines ?? []), ...lines.map((l) => ({ at: l.at, by: l.by, text: l.text, ...(l.sys ? { sys: true } : {}) }))],
       } };

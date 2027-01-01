@@ -154,8 +154,8 @@ function unheard(c: Call, f: Full): NonNullable<Answer["notes"]> {
  *  работу: беда та же — значит, её ещё чинить, и круги считают заново. Слить своё вправе и та, кто основного не ведёт, — его ведущая узнаёт об этом. */
 async function merged(c: Call, f: Full, into: Full, why: string): Promise<Op[]> {
   const { i, y, me, now } = c, { c: old } = into, { n } = old, id = caseId(y.project, f.c.n), head = `${caseId(y.project, n)} «${old.title}»: ${me.addr} — `, lead = leadOf(c, into), rows = (x: Case) => rowsOf(y.tree, { ...x, tag: x.tag! }), same = (l: ReadyLine) => [l.ask, l.text, l.plan, l.code].join();
-  // строки цели и места дубля — тоже условия, по которым его приняли бы
-  const had = new Set(rows(old).map(same)), ready = await ringless(c, [...old.ready, ...rows(f.c).flatMap(({ from: _, ...l }) => (had.has(same(l)) ? [] : [l]))], n, f.c.n), more = ready.filter((l) => !old.ready.includes(l)), again = idle(y.tree, into, now);
+  // своё дубль отдаёт целиком; строки его цели и места — тоже условия, по которым его приняли бы: их — когда у основного таких нет и от его цели
+  const [own, all] = [old.ready, rows(old)].map((x) => new Set(x.map(same))), ready = await ringless(c, [...old.ready, ...rows(f.c).flatMap(({ from, ...l }) => ((from ? all : own)!.has(same(l)) ? [] : [l]))], n, f.c.n), more = ready.filter((l) => !old.ready.includes(l)), again = idle(y.tree, into, now);
   const past = kept(await pastOf(y, f.c, now)), machine = [await machineText(y, f.c), f.c.machine, i.machine].filter(Boolean).join("\n");
   const whole = [`слито ${id} «${f.c.title}» — ${why}`, more.length && `к «готово» прибавилось: ${more.map((l) => l.text).join("; ")}`].filter(Boolean).join(". "), full = [f.c.gist, machine].filter(Boolean).join("\n");
   return [

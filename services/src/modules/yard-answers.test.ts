@@ -198,6 +198,17 @@ describe("«да» и готовность — о нынешних услови�
     if (how === "словом") { await x.does(W, { do: "done", ticket: id, line: "вот", links: ["team/site#2"] }); await x.run(); }
     expect((await x.get(id)).end).toBe("done");
   });
+  // чьё: случайная проба 1 янв. 2027 — ведущая переписала «готово» по увиденному, и строка о коде, которой ей не показали, исчезла
+  it("строка о коде видна и раньше, чем названа правка, — переписывая «готово», её не потеряют; кончено без правки — её и нет", async () => {
+    const CODE = { text: "правка слита", ask: "pr", code: true }, x = await moored({ ready: [{ ...CLEAN, code: true }] }), id = await x.does(R, { do: "case", title: "Столб", ready: [PAGE, CODE] });
+    await x.run();
+    const { ready } = await x.get(id);
+    expect(ready).toEqual([PAGE, CODE]);
+    await x.does(R, { do: "edit", ticket: id, ready: ready.filter((l) => l.ask !== "human") });
+    expect((await x.get(id)).ready).toEqual([CODE]);
+    await sends(x, id);
+    expect(await x.get(id)).toMatchObject({ end: "done", ready: [] });
+  });
   it("в словах ревью об одной правке названа другая, и ту слили: сказанное о первой цело", async () => {
     const x = await moored({ ready: [CLEAN, { text: "правка слита", ask: "pr" }] }), id = await x.does(R, { do: "case", title: "Правки" }), event = (n: number, outcome: string, text = "") => pr(x.s.env, x.outside, x.s.fleet, "site", { repo: "team/site", pr: `team/site#${n}`, outcome, text, by: "rev" } as Parameters<typeof pr>[4], `t${n}${outcome}`);
     await x.run();
