@@ -1,8 +1,8 @@
 // Ходы одного дела: подряд, пока следующий не ждёт часа, ответа, ведущую или руку. Решено — запись и память меняются вместе: за делом в том же проходе решают, кому рука.
 import { askerOf, bySerial, caseId, YARD, type YardWord } from "@sb/protocol";
 import type { Plan } from "./decide.ts";
-import { answerOp, type Case, cut, deedOf, dueText, type Edit, type Fresh, type Full, goalOf, overOp, sayOp, type Task, taskOp } from "./base.ts";
-import { answered, type Line, next, type Tell } from "./flow.ts";
+import { answerOp, carried, type Case, cut, deedOf, dueText, type Edit, type Fresh, type Full, goalOf, overOp, sayOp, type Task, taskOp } from "./base.ts";
+import { answered, lastWork, type Line, next, type Tell } from "./flow.ts";
 import type { Tree } from "./tree.ts";
 import { caseSays, numberSays, sentAt, type World } from "./world.ts";
 
@@ -69,10 +69,12 @@ export function dueOp(t: Task, now: number): NonNullable<Edit["ops"]>[number] {
   return ["UPDATE tasks SET till = NULL, word = NULL, cond = NULL, heard = ?1, at = ?1, sent = NULL, told = 0, text = ?2 WHERE k = ?3", now, t.text, t.k];
 }
 
-/** Что сказать работнику: слова ведущей и каждое «нет» после сдачи — о правке его говорят и раньше, чем дошло до её строки, и второго круга ради него не нужно. Нет ни того, ни другого —
- *  сделать дело или написать замысел. */
+/** Что сказать работнику: слова ведущей и каждое «нет» после сдачи — о правке его говорят и раньше, чем дошло до её строки, и второго круга ради него не нужно. Прежнюю задачу машина не
+ *  взяла, а новых слов ведущая не дала — слова те же. Нет ничего — сделать дело или написать замысел. */
 export function wordsFor(tree: Tree, f: Full, kind: "plan" | "do"): string {
   const { c } = f, sent = sentAt(f), noes = deedOf(tree, f).ready.flatMap((l) => { const a = f.answers.get(l.text); return !!l.plan === (kind === "plan") && a?.word === "no" && a.at >= sent ? [`строка «${l.text}» — «нет»${a.text ? `: ${a.text}` : ""}`] : []; });
+  const last = lastWork(f), same = c.bid === null && last && !carried(last) ? last.text : undefined;
+  if (same !== undefined) return [same, ...noes.filter((no) => !same.includes(no))].join(". ");
   if (c.bid !== null || noes.length) return [c.bid ?? "", ...noes, c.bid === null ? "Исправь и сдай снова" : ""].filter(Boolean).join(". ");
   return kind === "plan" ? "напиши замысел: что сделаешь и как. Самого дела не начинай: замысел сначала примут" : "сделай дело";
 }

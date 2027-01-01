@@ -1,7 +1,7 @@
 // Ход дела: эталоны 1–6 и 14 дизайна «Верфь» (page/d-workshop-lead), что решаются без записей, и перебор всех состояний — тупика быть не должно.
 // чьё: 1, 2, 14 — слово владельца; 6 — факт, 28 дел об одном числе; остальное — дизайн, принятый словом «делай».
 import { describe, expect, it } from "vitest";
-import { type Answer, answered, type Deed, type Line, next, seen, type Step, type Task } from "./yard/flow.ts";
+import { type Answer, answered, type Deed, type Line, next, rests, seen, type Step, type Task } from "./yard/flow.ts";
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const terms = { quiet: HOUR, beat: 30 * MIN, early: DAY, watch: 3 * DAY, rounds: 3 };
@@ -10,7 +10,7 @@ const task = (o: Partial<Task> = {}): Task => ({ k: ++k, kind: "do", row: null, 
 const done = (over: number, o: Partial<Task> = {}): Task => task({ over, end: "done", ...o });
 const line = (text: string, ask = "pr", o: Partial<Line> = {}): Line => ({ text, ask, ...o });
 const said = (word: Answer["word"], o: Partial<Answer> = {}): Answer => ({ word, text: "", at: 100, since: 100, noes: word === "no" ? 1 : 0, ...o });
-const deed = (o: Partial<Omit<Deed, "answers">> & { answers?: Record<string, Answer> } = {}): Deed => ({ ready: [], tasks: [], after: null, decided: 0, good: null, terms, ...o, answers: new Map(Object.entries(o.answers ?? {})) });
+const deed = (o: Partial<Omit<Deed, "answers">> & { answers?: Record<string, Answer> } = {}): Deed => ({ ready: [], tasks: [], after: null, decided: 0, bid: false, good: null, terms, ...o, answers: new Map(Object.entries(o.answers ?? {})) });
 const A = line("в стволе"), B = line("приёмка", "session"), N = line("число в цели", "number:crash");
 
 describe("ход дела", () => {
@@ -63,6 +63,18 @@ describe("ход дела", () => {
     expect(of(200, "yes", { terms: { ...terms, watch: 0 } })).toEqual({ do: "over" });
     expect(next(deed({ ready: [A], tasks: [done(50)], good: 150, answers: { [A.text]: said("yes") } }), 200).move).toEqual({ do: "over" });
   });
+  // чьё: своя вычитка 1 янв. 2027 — слова ведущей ждали «нет», а ответили все «да» — пропадали, и дело кончалось сделанным
+  it("ведущая велела делать дальше — работнику, что бы ни отвечали строки; отложила — в свой час; замысел не принят — замысел", () => {
+    const of = (o: Parameters<typeof deed>[0], now = 200) => next(deed({ bid: true, decided: 190, ready: [A], tasks: [done(50)], ...o }), now).move;
+    for (const word of ["yes", "no", "early"] as const) expect(of({ answers: { [A.text]: said(word) } }), word).toEqual({ do: "give", kind: "do" });
+    expect([of({}), of({ after: 300 }), of({ tasks: [done(50), task({ over: 100, end: "lost" })] })]).toEqual([{ do: "give", kind: "do" }, { do: "wait", till: 300 }, { do: "give", kind: "do" }]);
+    const P = line("замысел", "session", { plan: true }), plan = (a: Record<string, Answer>) => of({ ready: [P, A], tasks: [done(50, { kind: "plan" })], answers: a });
+    expect([plan({}), plan({ [P.text]: said("yes") })]).toEqual([{ do: "give", kind: "plan" }, { do: "give", kind: "do" }]);
+    // без её слов сданное ждёт ответов; из этого покоя слово о деле работой само не станет
+    const quiet = (o: Parameters<typeof deed>[0]) => rests(deed({ ready: [A], tasks: [done(50)], ...o }), 200);
+    expect([quiet({ answers: { [A.text]: said("early") } }), quiet({ good: 150, ready: [N], answers: { [N.text]: said("yes") } }), quiet({ tasks: [done(50), task({ kind: "judge", row: A.text })] })]).toEqual([true, true, true]);
+    expect([quiet({ bid: true }), quiet({ answers: { [A.text]: said("no") } }), quiet({ tasks: [] }), quiet({ tasks: [task()] })]).toEqual([false, false, false, false]);
+  });
   it("вернулась без решения — ведущей; решила — работнику снова", () => {
     const tasks = [task({ over: 50, end: "no", line: "нет доступа" })];
     expect(next(deed({ tasks }), 60)).toEqual({ move: { do: "stuck" }, tell: { why: "back", text: "нет доступа" } });
@@ -107,8 +119,8 @@ describe("эталон 1 · перебор состояний: тупика не
   function* all(): Generator<Deed> {
     for (const ready of LINES) {
       const pasts: Task[][] = [[], ...works("do").map((t) => [t]), ...(ready[0]?.plan ? works("plan").flatMap((p) => [[p], ...(p.end === "done" ? works("do").map((t) => [p, t]) : [])]) : [])];
-      for (const past of pasts) for (const open of [undefined, ...live(ready.at(-1)?.text ?? null)]) for (const a of [undefined, ...answers]) for (const first of [undefined, answers[0]]) for (const decided of [0, NOW]) for (const good of open ? [null] : [null, ...HOURS]) for (const after of past.length ? [null] : [null, NOW + 1, NOW - 1])
-        yield { ready, tasks: [...past, ...(open ? [open] : [])], answers: new Map(ready.flatMap((l, i) => { const x = i ? a : first ?? a; return x ? [[l.text, x]] : []; })), after, decided, good, terms };
+      for (const past of pasts) for (const open of [undefined, ...live(ready.at(-1)?.text ?? null)]) for (const a of [undefined, ...answers]) for (const first of [undefined, answers[0]]) for (const [decided, bid] of [[0, false], [NOW, false], [NOW, true]] as const) for (const good of open ? [null] : [null, ...HOURS]) for (const after of past.length ? [null] : [null, NOW + 1, NOW - 1])
+        yield { ready, tasks: [...past, ...(open ? [open] : [])], answers: new Map(ready.flatMap((l, i) => { const x = i ? a : first ?? a; return x ? [[l.text, x]] : []; })), after, decided, bid, good, terms };
     }
   }
   /** Ход есть: ждать — только названного часа впереди, ждать ведущую — только со словом ей. */

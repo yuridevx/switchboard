@@ -11,8 +11,9 @@ export type Task = { k: number; kind: "plan" | "do" | "judge" | "ask"; row: stri
 export type Answer = { word: YardWord; text: string; at: number; since: number; noes: number };
 /** Сроки дела в миллисекундах; rounds — счёт. */
 export type Terms = { quiet: number; beat: number; early: number; watch: number; rounds: number };
-/** Дело глазами правила. ready — действующие строки по порядку; after — отложено до часа; decided — когда решала ведущая; good — с какого часа всё «да». */
-export type Deed = { ready: Line[]; tasks: Task[]; answers: ReadonlyMap<string, Answer>; after: number | null; decided: number; good: number | null; terms: Terms };
+/** Дело глазами правила. ready — действующие строки по порядку; after — отложено до часа; decided — когда решала ведущая; bid — она сказала, что делать дальше, а задачи ещё не дали;
+ *  good — с какого часа всё «да». */
+export type Deed = { ready: Line[]; tasks: Task[]; answers: ReadonlyMap<string, Answer>; after: number | null; decided: number; bid: boolean; good: number | null; terms: Terms };
 
 /** Ход: ждать часа; пришёл срок задачи; человек промолчал; дать работнику задачу — нужна рука; спросить строку; ждать ведущую; всё «да»; дело кончено. */
 export type Move =
@@ -65,11 +66,15 @@ export function next(d: Deed, now: number): Step {
   if (d.after !== null && now < d.after) return { move: { do: "wait", till: d.after } };
   const last = lastWork(d);
   if (!last) return give(plans.length ? "plan" : "do");
-  if (last.end !== "done") return last.over! > d.decided ? stuck("back", last.line ?? "") : give(last.kind as "plan" | "do");
+  // ведущая велела делать дальше — строки подождут новой сдачи: ответили бы все «да», и слова её пропали бы
+  if (d.bid || last.end !== "done") return !d.bid && last.over! > d.decided ? stuck("back", last.line ?? "") : give(last.kind === "plan" && (last.end !== "done" || asked(plans, last.over!, "plan")) ? "plan" : "do");
   // замысел спрашивают один раз — после первой задачи; дело сдано — о нём больше не говорят
   if (last.kind === "plan") return asked(plans, last.over!, "plan") ?? give("do");
   return asked(lines, last.over!, "do") ?? { move: { do: "good" } };
 }
+
+/** Сделанное сдано, и само дело в работу не вернётся: ждёт ответов или стоит под присмотром. Слово о нём работой уже не станет — нужна ли она, решает ведущая. */
+export const rests = (d: Deed, now: number): boolean => { const last = lastWork(d); return last?.kind === "do" && last.end === "done" && !isWork(opened(d)) && next(d, now).move.do !== "give"; };
 
 /** Новый ответ на строку поверх прежнего: «рано» помнит, с какого часа оно, а «нет» — сколько их было: одно на круг, сколько бы событий о том ни пришло. sent — последняя сдача. */
 export function answered(was: Answer | undefined, word: YardWord, text: string, now: number, sent: number): Answer {
