@@ -275,17 +275,19 @@ export const sessionNow = request("session.now", {
 
 /** Только спокойную: идёт ход, не прочитан ввод или жива фоновая работа — отказ busy. Так просит служба: о принятом вводе картина узнаёт, лишь когда начнётся ход. */
 const Calm = z.literal(true).optional();
+/** Кому шлют — постоянным номером: картина службы отстаёт, и под этим именем уже может стоять другая. Другая — отказ not_found, ничего не сделано. Нет поля — по имени. */
+export const ForSerial = Serial.optional();
 export const sessionStop = request("session.stop", {
-  owner: "host", target: "session", hidden: ["calm"], tool: "Остановить процесс сессии; разговор сохраняется. Запустить снова — session_start.", example: {"to":"site@laptop"},
-  input: toSession.extend({ calm: Calm }), output: Done,
+  owner: "host", target: "session", hidden: ["calm", "serial"], tool: "Остановить процесс сессии; разговор сохраняется. Запустить снова — session_start.", example: {"to":"site@laptop"},
+  input: toSession.extend({ calm: Calm, serial: ForSerial }), output: Done,
 });
 export const sessionStart = request("session.start", {
-  owner: "host", target: "session", tool: "Запустить остановленную сессию: разговор продолжается с того же места. Бери после отказа stopped у message.", example: {"to":"site@laptop"},
-  input: toSession, output: Done,
+  owner: "host", target: "session", hidden: ["serial"], tool: "Запустить остановленную сессию: разговор продолжается с того же места. Бери после отказа stopped у message.", example: {"to":"site@laptop"},
+  input: toSession.extend({ serial: ForSerial }), output: Done,
 });
 export const sessionRemove = request("session.remove", {
-  owner: "host", target: "session", hidden: ["calm"], tool: "Убрать сессию с машины; точки в архиве остаются. Себя убирай так: to — свой позывной, after_turn: true — сессия уйдёт после конца хода. Себе — отказ, пока с тобой работает человек (отметка human), и отказ со списком, пока за тобой тикет в работе, а у сессии вне ролей мастерской — взятые дела досок или дочерние сессии: сдай названное и вызови снова.", example: {"to":"site@laptop","after_turn":true},
-  input: z.object({ to: Callsign, after_turn: z.boolean().optional(), calm: Calm }), output: z.object({ after_turn: z.boolean().optional() }).loose(),
+  owner: "host", target: "session", hidden: ["calm", "serial"], tool: "Убрать сессию с машины; точки в архиве остаются. Себя убирай так: to — свой позывной, after_turn: true — сессия уйдёт после конца хода. Себе — отказ, пока с тобой работает человек (отметка human), и отказ со списком, пока за тобой тикет в работе, а у сессии вне ролей мастерской — взятые дела досок или дочерние сессии: сдай названное и вызови снова.", example: {"to":"site@laptop","after_turn":true},
+  input: z.object({ to: Callsign, after_turn: z.boolean().optional(), calm: Calm, serial: ForSerial }), output: z.object({ after_turn: z.boolean().optional() }).loose(),
 });
 
 /** Действия над живой сессией: один список методов и форма ответа каждого — здесь. Ответ к форме приводит и сверяет движок харнеса на машине;
@@ -386,7 +388,7 @@ export const turnEnd = request("turn.end", {
  *  message: повтор того же сессия второй раз не получает. */
 export const notice = request("notice", {
   owner: "host-chat", target: "session", machineOnly: true, wakes: true,
-  input: z.object({ to: Callsign, kind: z.enum(["task", "result", "news"]), text: z.string(), ticket: z.string().optional(), uuid: z.uuid().optional() })
+  input: z.object({ to: Callsign, kind: z.enum(["task", "result", "news"]), text: z.string(), ticket: z.string().optional(), uuid: z.uuid().optional(), serial: ForSerial })
     .refine((x) => x.kind !== "task" || !!x.ticket, "задачу даёт поручение: нужен номер тикета"),
   output: z.object({ queued: z.boolean().optional(), uuid: z.string().optional() }).loose(),
 });
