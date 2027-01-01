@@ -5,7 +5,7 @@ import type { Ctx, Env } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { drop } from "../clock/contract.ts";
 import type { Held, Leaving, Past } from "../work/contract.ts";
-import { db, idOf, LINE, lineOp, MOVED, NAME, OPEN, parse, paused, placeIn, redefined, saved, type Stored, tookLine } from "./base.ts";
+import { db, FREE_DUE, idOf, LINE, lineOp, MOVED, NAME, OPEN, parse, paused, placeIn, redefined, saved, type Stored, tookLine } from "./base.ts";
 import { crew } from "./hands.ts";
 import { HOME } from "./wake.ts";
 
@@ -32,7 +32,7 @@ export async function leaving(ctx: Ctx, project: string): Promise<Leaving> {
     const x = pastOf(project, t, [], forHuman({ owner: boards[t.board]?.owner ?? (own ? "" : HUMAN) }, t)), me = bySerial(sessions, t.holder)?.callsign, unheard = news.filter((l) => l.n === t.n && l.by !== me).map((l) => `${l.by}: ${l.text}`).join("\n");
     return { ...x, ...(x.asker && !alive(x.asker) ? { asker: undefined } : {}), ...(unheard ? { news: unheard } : {}) };
   });
-  const boxes = held.flatMap(({ box, key, text }): Held[] => (serial(box) ? [{ key, text, to: box }] : key.startsWith("event:") ? [{ key, text }] : []));
+  const boxes = held.flatMap(({ box, key, text }): Held[] => (serial(box) ? [{ key, text, to: box }] : key.startsWith("event:") && !text.startsWith(FREE_DUE) ? [{ key, text, role: box }] : []));
   if (pause) boxes.push({ key: "pause:term", text: `— мастерская стояла на паузе до ${utcWord(pause.at)}: ${pause.text}. Проект переехал на Верфь, паузы больше нет`, to: serial(pause.who) ? pause.who : "" });
   return { open, held: boxes, gone: gone.map((x) => idOf(project, x.n)), paused: !!(await paused(p.d)), seal: seal!.seal };
 }

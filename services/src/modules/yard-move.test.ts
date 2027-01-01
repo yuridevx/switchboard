@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MEMORY_WRITERS, type Reply, type YardMove } from "@sb/protocol";
 import { act } from "../../test/coders.ts";
 import { all, full, post, said, shop, YARD } from "../../test/yard-shop.ts";
+import { shopDb } from "../../test/workshop.ts";
 import { cut, HOUR, MIN, number, type Site } from "../../test/yard.ts";
 import { list } from "./clock/contract.ts";
 
@@ -151,6 +152,20 @@ describe("переезд", () => {
     const move = { boards: { problems: "project" } }, plan = x.need<{ plan: YardMove }>(await x.apply(move)).plan;
     x.need(await x.apply({ ...move, move: true }));
     expect([plan.goals, (await x.get(fight)).tag, (await x.get(plain)).tag, (await x.get(counted)).tag]).toEqual([{ fight: 2, project: 1 }, "fight", "project", "fight"]);
+  });
+  // чьё: репетиция на досках большого проекта, 1 янв. 2027: с ведущими говорил человек, ящики их ролей не читал никто — 173 строки стали бы делами верхней цели и забрали первые руки
+  it("непрочитанное роли слышит та, что ведёт её цель, одним вводом; срок свободного не повторяют; роли, которую не ведёт никто, — делом верхней цели", async () => {
+    const x = await shop(), box = (role: string, k: number, text: string) => shopDb(x.s).run("INSERT INTO pending (role, key, text) VALUES (?, ?, ?)", role, `event:${k}`, text);
+    for (const [k, role, text] of [[1, "fight", "— стук: ДВЕРЬ"], [2, "fight", "— событие: ДИСК"], [3, "fight", "— у свободного site-w1 «Окно» срок пришёл: ОКНО"], [4, "root", "— стук: КОРЕНЬ"], [5, "coder", "— стук: КОДЕР"]] as const) await box(role, k, text);
+    expect(x.need<{ plan: YardMove }>(await x.apply()).plan.events).toBe(1);
+    cut.after = 8;
+    await x.apply({ move: true });
+    cut.after = Infinity;
+    expect(x.need<{ moved: YardMove }>(await x.apply({ move: true })).moved.events).toBe(1);
+    await x.run(Date.now() + 2 * MIN);
+    const words = x.heard().filter((h) => /ДВЕРЬ|ДИСК|ОКНО|КОРЕНЬ/.test(h.text)).map((h) => [h.to, h.text]);
+    expect(words).toEqual(expect.arrayContaining([["fight@laptop", "— стук: ДВЕРЬ\n— событие: ДИСК"], ["root@laptop", "— стук: КОРЕНЬ"]]));
+    expect([words.length, (await x.page()).cases.map((c) => c.title)]).toEqual([2, ["стук: КОДЕР"]]);
   });
   it("переехавшее поручение отдали другой: часть для машин приходит с задачей", async () => {
     const x = await shop(), id = await post(x, "root@laptop", { ...MINE, to: "coder@laptop", title: "Проверить продажи", ready: "число", machine: "источник 456" });

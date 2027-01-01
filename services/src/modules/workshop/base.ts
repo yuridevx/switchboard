@@ -128,6 +128,8 @@ export const checksOf = (links: string[]): string[] => links.map(linkOf).flatMap
 
 /** Сохранённое определение проекта — единственное место, где его читают; нет — null. */
 export const saved = (env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row: Applied } | null> => savedIn(db(env, fleet, project), WorkshopDef, project, "old_workshop", "workshop_apply");
+/** Начало слова хозяйке доски о сроке свободного тикета: то же самое стоит строкой в тикете. */
+export const FREE_DUE = "— у свободного ";
 /** Последняя строка тикета, который переехал на Верфь: за нею — номер дела. */
 export const MOVED = "закрыл: снято — переехало: ";
 /** Своё определение проекта, который живёт на мастерской; нет его — null. Проект на Верфи — отказ с именем её инструментов, а назван тикет — и с номером дела, которым он стал.
