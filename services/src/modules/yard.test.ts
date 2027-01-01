@@ -312,6 +312,21 @@ describe("сессии", () => {
     await x.run(at + 4 * MIN);
     expect([(await x.get(slow)).end, x.row(W)]).toEqual(["done", undefined]);
   });
+  // чьё: случайная проба 1 янв. 2027 — кто она, дело узнавало через шесть минут: сдать она не могла, а остановленную было не поднять
+  it("машина открыла работника, а ответ её потерялся: сдаёт он сразу; уложен раньше повтора — в срок его поднимают", async () => {
+    const x = await moored({ pace: { quiet: "2m" } }), at = Date.now(), { answer } = x.s.state, lose = (on: boolean) => void (x.s.state.answer = on ? (f) => { const r = answer(f); return f.type === "role.wake" ? { id: f.id!, type: "reply", ok: false, error: "timeout" } : r; } : answer);
+    lose(true);
+    const one = await x.does("root@laptop", { do: "case", title: "Обойти столб" }), two = await x.does("root@laptop", { do: "case", title: "Открыть дверь" });
+    await x.run();
+    lose(false);
+    await x.does(W, { do: "done", ticket: one, line: "обошла", links: [] });
+    await x.does("site-y2@laptop", { do: "say", ticket: two, line: "жду сборку", in: "1h", or: "посмотрю сборку" });
+    await x.run(at + 5 * MIN);
+    expect([(await x.get(one)).end, x.row("site-y2@laptop")!.state]).toEqual(["done", "stopped"]);
+    x.heard();
+    await x.run(at + HOUR + 2 * MIN);
+    expect([x.row("site-y2@laptop")!.state, x.heard()]).toEqual(["idle", [{ to: "site-y2@laptop", text: expect.stringContaining("Срок пришёл: посмотрю сборку") }]]);
+  });
   it("не открылась — дело на месте, ведущая слышит, проход пробует снова через предел, а не сразу", async () => {
     const x = await moored(), at = Date.now();
     x.broken.set("role.wake", "машина не на связи");

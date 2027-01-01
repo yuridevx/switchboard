@@ -8,7 +8,7 @@ import { on } from "../clock/contract.ts";
 import { prOutcome } from "../github/contract.ts";
 import { exact } from "../keys/contract.ts";
 import { former, summon } from "../work/contract.ts";
-import { answerOp, BUMP, CALL, type Case, callPass, casesBy, cut, deedOf, type Full, goalOf, history, laid, lineOps, NAME, nameOf, overOp, type Place, placeOf, type Task, type Yard, yardOf } from "./base.ts";
+import { answerOp, BUMP, CALL, type Case, callPass, casesBy, cut, deedOf, type Full, goalOf, history, laid, lineOps, NAME, nameOf, overOp, type Place, placeOf, seatName, type Task, type Yard, yardOf } from "./base.ts";
 import { answered, opened } from "./flow.ts";
 import { type Goal, handFor, isCommit, seatOf, tagsFor, titleOf } from "./tree.ts";
 import { errandText, judgeText, leadText, sentBy, workText } from "./words.ts";
@@ -54,8 +54,8 @@ async function heard(y: Yard, who: string, text: string, r: Awaited<ReturnType<t
 
 /** Отвезти задачу дела: работнику, чужой сессии, названной сессии, человеку. */
 async function send(y: Yard, f: Full, t: Task): Promise<Done> {
-  // не дошло: почему — у задачи, а отметка «в пути» стоит, и проход обратится снова
-  const late = (why: string): Done => ({ why, ops: [["UPDATE tasks SET line = ? WHERE k = ?", why, t.k]] });
+  // не дошло: почему — у задачи; отметка «в пути» стоит, и обратятся снова. Проход — сейчас: сессию могли открыть, а потерялся один ответ
+  const late = (why: string): Done => ({ why, pass: true, ops: [["UPDATE tasks SET line = ? WHERE k = ?", why, t.k]] });
   const { c } = f, id = caseId(y.project, c.n), now = Date.now(), gone: Op = ["UPDATE tasks SET sent = ?, heard = ? WHERE k = ? AND sent IS NULL", now, now, t.k], key = `${t.k}/${t.at}`;
   if (t.kind === "ask") {
     const text = [t.row ? c.title : c.gist, t.till ? `Ответа не будет — ${t.or}` : ""].filter(Boolean).join("\n");
@@ -74,14 +74,12 @@ async function send(y: Yard, f: Full, t: Task): Promise<Done> {
     // не взяла и держать её некому: та, кто дала, узнаёт сразу; дело — у ведущей
     return { pass: true, ops: [overOp(t.k, "lost", `не дошло: ${r.why}`, now), ...lineOps(c.n, [{ text: `не дошло до ${nameOf(t.who!, sessions)}: ${r.why}`, by: YARD, sys: true }], now), ...(c.tag === null ? [["UPDATE cases SET over = ?, end = 'dropped', answer = ? WHERE n = ?", now, `задача не дошла: ${r.why}`, c.n] as Op] : [])] };
   }
-  const name = `${id}${judge ? `-judge${judges(f, t.row!)}` : ""}`, a = line ? askerOf(line.ask) : undefined;
+  const name = seatName(y.project, f, t), a = line ? askerOf(line.ask) : undefined;
   const made = await specFor(y, sessions, { g, who: judge ? "judge" : "worker", name, title: `${judge ? "приёмка" : "работник"}: ${titleOf(g)}`, ...(a?.kind === "session" && a.key ? { first: { key: a.key, model: a.model! } } : {}), seat: seatOf(y.tree, c.place ?? undefined) });
   const got = "why" in made ? made : await open(y, made, name, text, key, id), serial = "why" in got ? undefined : got.serial ?? (await y.sessions()).find((s) => s.callsign === got.callsign)?.serial;
   if (serial) return { ops: [["UPDATE tasks SET who = ?, sent = ?, heard = ?, line = NULL WHERE k = ?", serial, now, now, t.k]] };
   return late("why" in got ? got.why : "машина не назвала номера сессии");
 }
-/** Которая по счёту приёмка у дела: вторая строка чужой сессии — вторая сессия. */
-const judges = (f: Full, row: string): string => { const rows = [...new Set(f.tasks.flatMap((t) => (t.kind === "judge" ? t.row! : [])))], i = rows.indexOf(row); return i > 0 ? `-${i + 1}` : ""; };
 /** Что было с делом — новому работнику: у переехавшего и то, что писали в тикете. */
 async function pastOf(y: Yard, c: Case): Promise<{ by: string; text: string }[]> {
   const own = await y.d.all<{ by: string; text: string }>("SELECT by, text FROM lines WHERE n = ? ORDER BY rowid", c.n), old = c.was ? await former().past(y.env, y.fleet, y.project, c.was) : undefined, all = [...(old?.lines ?? []), ...own];
@@ -106,7 +104,7 @@ async function prSays(y: Yard, links: string[]): Promise<Says> {
   const mute = said.find((x) => x.why), open = said.filter((x) => !x.end).map((x) => x.pr), merged = said.filter((x) => x.end?.word === "merged").map((x) => x.pr);
   if (mute) return { word: "early", text: `${mute.pr}: ${mute.why}` };
   if (open.length) return { word: "early", text: `открыт ${open.join(", ")}` };
-  return merged.length || links.some(isCommit) ? { word: "yes", text: merged.join(", ") } : { word: "no", text: prs.length ? `закрыт без слияния: ${prs.join(", ")}` : "правка не названа" };
+  return merged.length || links.some(isCommit) ? { word: "yes", text: merged.join(", ") } : { word: "no", text: prs.length ? `закрыт без слияния: ${prs.join(", ")}. Назови новый запрос, а не нужна правка — сдай «не выходит»` : "правка не названа" };
 }
 
 const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {

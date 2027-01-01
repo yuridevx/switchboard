@@ -1,8 +1,8 @@
 // Решение прохода — чистое: мир на входе, на выходе записи одной пачкой, обращения наружу и ближайший час. Чем проход занят, выводится из записей, а не помнится:
 // задача без часа отправки — везти, ответа нет — спросить, ведущей нет — открыть. Поэтому Worker, умерший посреди, ничего не теряет: следующий проход решит то же.
-import { awake, bySerial, caseId, isUp, numberLink, WORKSHOP, YARD } from "@sb/protocol";
+import { awake, bySerial, caseId, isUp, numberLink, sessionName, WORKSHOP, YARD } from "@sb/protocol";
 import type { Op } from "../../records.ts";
-import { addOps, deedOf, editOps, type Full, goalOf, laid, nameOf, overOp, taskOp, withHuman } from "./base.ts";
+import { addOps, deedOf, editOps, type Full, goalOf, laid, nameOf, overOp, seatName, taskOp, withHuman } from "./base.ts";
 import { digestText, due, type News } from "./digest.ts";
 import { next, opened, seen } from "./flow.ts";
 import type { Slot } from "./pick.ts";
@@ -99,7 +99,9 @@ function carry(w: World, f: Full, p: Plan): void {
   if (!t || t.sent !== null || (c.tag === null && c.asker === t.who)) return;
   // только что решённая ещё без номера: её отвезёт следующий проход, он уже позван
   if (!t.k) return p.soon(now);
-  const row = t.who ? bySerial(w.sessions, t.who) : undefined;
+  // сессию открыли, а ответ машины не дошёл: её выдаёт имя. Не узнать — сдать задачу она не сможет
+  const row = t.who ? bySerial(w.sessions, t.who) : w.sessions.find((s) => s.by === YARD && s.spec.project === w.project && sessionName(s.callsign) === seatName(w.project, f, t));
+  if (!t.who && row?.serial) { t.who = row.serial; p.ops.push(["UPDATE tasks SET who = ? WHERE k = ?", row.serial, t.k]); }
   // остановил её человек — ведущая это уже слышит
   if (row?.state === "stopped" && !laid(row)) return;
   p.call(`send/${t.k}`, { n: c.n, k: t.k });
