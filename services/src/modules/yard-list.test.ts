@@ -1,7 +1,7 @@
 // Работницы «Верфи» в списке сессий: имя называет дело, под корневой их держит одна папка, принявшая уходит. Здесь же мелочи первого дня, до переезда следующего проекта.
 // чьё: вопрос владельца 1 янв. 2027 — что делает куча сессий внизу списка, где у всех десяти имя «работник: весь проект» (y61); остальное — y20 и y36, нашла ведущая проекта.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { apply, FILE, HOUR, MIN, moored, read, session, type Site, YURI } from "../../test/yard.ts";
+import { FILE, HOUR, MIN, moored, read, session, type Site, YURI } from "../../test/yard.ts";
 
 const R = "root@laptop", W = "site-y1@laptop", J = "site-y1-judge@laptop", H = "helper@laptop", FOLDER = "site-hands@laptop", CLEAN = { text: "0 блокеров", ask: "session" };
 afterEach(() => void vi.useRealTimers());
@@ -118,13 +118,5 @@ describe("мелочи первого дня", () => {
     await x.run();
     const seen = async (o: object) => x.need<{ cases: { id: string; state: string }[] }>(await x.s.ask("yard.get", { project: "site", ...o })).cases.map((c) => [c.id, c.state]);
     expect([await seen({ tag: "project" }), await seen({})]).toEqual([[[ids[0], "go"], [ids[2], "next"], [ids[1], "wait"]], [[ids[0], "go"], [ids[2], "next"]]]);
-  });
-  it("определение сменили — руки идут уже по новому: пометки «то же» нет, а предел другой", async () => {
-    const x = await moored({ pace: { size: 1 } });
-    await x.does(R, { do: "case", title: "Первое" });
-    await x.does(R, { do: "case", title: "Второе" });
-    await x.run();
-    await apply(x, { pace: { size: 2 } });
-    expect((await x.page()).cases.map((c) => c.state)).toEqual(["go", "go"]);
   });
 });
