@@ -73,6 +73,29 @@ describe("форма", () => {
     expect(task.value).toBe("Собери");
   });
 
+  // источник: факт — рабочий флот 1 янв.: session.open дважды за 20 секунд вернулась с «spec.name: Invalid string: must match pattern»
+  it("имя кириллицей, с пробелом или длиннее предела — у поля подсказка, просьба не уходит ни кнопкой, ни Enter; годное имя открывает сессию", async () => {
+    const real = apiModule.api.call.bind(apiModule.api), asked: string[] = [];
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: never, input: { spec: { name: string } }) => ((def as unknown) === sessionOpen ? (asked.push(input.spec.name), { callsign: `${input.spec.name}@laptop` }) : real(def, input as never))) as never);
+    page(<Routes><Route path="/new" element={<NewForm />} /><Route path="/work/:c" element={<p>открыта</p>} /></Routes>, "/new?project=site");
+    const go = await screen.findByRole<HTMLButtonElement>("button", { name: /открыть/i }), name = screen.getByLabelText<HTMLInputElement>("Имя");
+    await waitFor(() => expect(go.disabled).toBe(false));
+    expect(screen.queryByText(/^Латинские буквы/)).toBeNull();
+    for (const bad of ["мелодрама", "my site", "a".repeat(64)]) {
+      fireEvent.change(name, { target: { value: bad } });
+      expect(document.getElementById(name.getAttribute("aria-describedby")!.split(" ")[0])?.textContent).toMatch(/^Латинские буквы, цифры, «-» и «_», без пробелов/);
+      expect(go.disabled).toBe(true);
+      fireEvent.click(go);
+      fireEvent.keyDown(name, { key: "Enter" });
+    }
+    expect(asked).toEqual([]);
+    fireEvent.change(name, { target: { value: "melodrama" } });
+    expect(screen.queryByText(/^Латинские буквы/)).toBeNull();
+    fireEvent.keyDown(name, { key: "Enter" });
+    expect(await screen.findByText("открыта")).toBeTruthy();
+    expect(asked).toEqual(["melodrama"]);
+  });
+
   it("с формы ушли раньше ответа — отказ говорит строка наверху", async () => {
     const real = apiModule.api.call.bind(apiModule.api);
     let no!: (e: Error) => void;

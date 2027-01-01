@@ -48,8 +48,12 @@ export type FeedEnv = {
   edit?(text: string): void;
   /** откатить разговор к этому сообщению человека */
   rewind?(uuid: string): void;
-  /** новая сессия с копией разговора до записи upto (без upto — весь); text — что поставить ей в поле ввода; from — нажатая кнопка: по ней запоминается место ленты */
-  fork?(o: { upto?: number; text?: string; from: Element }): void;
+  /** харнес режет память только по началу хода: к сообщению, взятому посреди хода, не откатить */
+  byTurn?: boolean;
+  /** новая сессия с копией разговора до записи upto (без upto — весь); text — что поставить ей в поле ввода; from — нажатая кнопка: по ней запоминается место ленты; row — её строка */
+  fork?(o: { upto?: number; text?: string; from: Element; row: string }): void;
+  /** копия готовится: строка, у которой её попросили; просили из меню — пусто. До ответа второй просьбы нет */
+  forking?: string;
   /** номер вызова инструмента, который ждёт решения человека */
   waiting?: string;
   /** номер вопроса, которого не дождался умерший процесс: на него ещё отвечают — сообщением */
@@ -317,7 +321,7 @@ function Reply({ parts, row, end }: { parts: Part[]; /** ключ строки �
       {done && (
         <div className="reply-acts">
           <Copy text={said} />
-          {end && env.fork && env.canAct && <button type="button" className="linkbtn copy-reply byhover" onClick={(e) => env.fork!({ ...end, from: e.currentTarget })}>Форк отсюда</button>}
+          {end && env.canAct && forkHere(env, row, end)}
         </div>
       )}
     </div>
@@ -328,13 +332,18 @@ function Reply({ parts, row, end }: { parts: Part[]; /** ключ строки �
 const QUEUE_NOTE = { queued: "в очереди", cancelled: "снято с очереди" };
 const ME_NOTE: Partial<Record<MeState, string>> = { sending: "уходит…", waking: "компьютер просыпается", lost: "не ушло", ...QUEUE_NOTE };
 
+/** «Форк отсюда» у строки ленты: пока копия готовится, нажатая говорит об этом, остальные неактивны. */
+const forkHere = ({ fork, forking }: FeedEnv, row: string, o: { upto?: number; text?: string }, icons?: boolean) => fork && (
+  <Here key="fork" word={forking === row ? "Копия готовится…" : "Форк отсюда"} I={icons && forking !== row && IconGitFork} disabled={forking !== undefined} aria-busy={forking === row} onClick={(e) => fork({ ...o, from: e.currentTarget, row })} />
+);
+
 /** Действия с места сообщения, которое сессия получила: откатить разговор к нему и взять копию разговора до него с его текстом в поле ввода.
  *  Нечего — пусто. icons — значками в шапке карточки, иначе словами. */
-function fromHere({ canAct, rewind, fork }: FeedEnv, r: Extract<Row, { k: "me" | "in" }>, icons?: boolean): ReactNode[] {
-  if (!canAct) return [];
+function fromHere(env: FeedEnv, r: Extract<Row, { k: "me" | "in" }>, icons?: boolean): ReactNode[] {
+  if (!env.canAct) return [];
   return [
-    ...(rewind && r.uuid ? [<Here key="rewind" data-use="open:rewind" word="Откатить сюда" I={icons && IconRotate} onClick={() => rewind(r.uuid!)} />] : []),
-    ...(fork && r.seq !== undefined ? [<Here key="fork" word="Форк отсюда" I={icons && IconGitFork} onClick={(e) => fork({ upto: r.seq! - 1, text: r.text, from: e.currentTarget })} />] : []),
+    ...(env.rewind && r.uuid && !(env.byTurn && r.mid) ? [<Here key="rewind" data-use="open:rewind" word="Откатить сюда" I={icons && IconRotate} onClick={() => env.rewind!(r.uuid!)} />] : []),
+    ...(r.seq !== undefined ? [forkHere(env, r.key, { upto: r.seq - 1, text: r.text }, icons)] : []),
   ];
 }
 

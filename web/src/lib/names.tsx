@@ -3,6 +3,8 @@ import { type Halt, haltWord, NAME, personOf } from "@sb/protocol";
 import { TextInput, type TextInputProps } from "@mantine/core";
 
 export const okName = (name: string): boolean => NAME.test(name);
+/** Негодное имя — словами у поля. */
+export const badName = (name: string): string | undefined => okName(name) ? undefined : "Латинские буквы, цифры, «-» и «_», без пробелов; первой — буква или цифра, до 63 знаков";
 /** Имя из адреса: @машина или устройство~почта. */
 export const nameIn = (addr: string): string => (addr.startsWith("@") ? addr.slice(1) : addr.split("~")[0]);
 /** Человек коротко: имя из почты. */

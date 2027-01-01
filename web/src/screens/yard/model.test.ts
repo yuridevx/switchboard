@@ -2,7 +2,8 @@
 import { describe, expect, it } from "vitest";
 import { yardHandlers } from "../../mock/yard.ts";
 import { type Mark, marksBy, marksOf, onMap, seatOf } from "./marks.ts";
-import { briefOf, heldWord, leadOf, led, nthOf, numberWord, pathOf, share, wordsOf, yardOf } from "./model.ts";
+import { valueWord } from "../shop/Spark.tsx";
+import { briefOf, heldWord, leadOf, led, nearWord, nthOf, numberWord, pathOf, share, wordsOf, yardOf } from "./model.ts";
 
 const answer = (f: object = { full: true }) => yardHandlers(1_800_000_000_000, {})["yard.get"]({ project: "lavka", ...f }) as any, y = yardOf(answer().page, "Лавка"), g = (tag: string) => y.of.get(tag)!;
 const words = (m: Record<string, Mark>) => Object.fromEntries(Object.entries(m).map(([at, { bits }]) => [at, bits.map((b) => b.text).join(" ")]));
@@ -10,6 +11,9 @@ const words = (m: Record<string, Mark>) => Object.fromEntries(Object.entries(m).
 describe("цель словами", () => {
   it("число — с целью, у одинаковых — сколько из них; дорога — часть пройденного, у «ноль» её нет", () => {
     expect([numberWord(g("search")), numberWord(g("cities")), numberWord(g("return")), numberWord(g("speed"))]).toEqual([{ now: "61 %", to: "→ 80 %" }, { now: "8", to: "из 14" }, { now: "6", to: "→ 3 дн" }, undefined]);
+    // взятая цель на карте стоит без «→ 1 дн», поэтому единица — у самого значения; сотые доли — словом, но не когда и цель в сотых
+    expect(([[6, "≤ 7 дн"], [0, "≤ 1 дн"], [0.01, "≤ 1 дн"], [0.03, "≤ 1 %"], [0.03, "≤ 0.05 %"], [0.05, "= 0"], [3, "= 0"]] as const).map(([value, goal]) => valueWord({ value, goal }))).toEqual(["6 дн", "0 дн", "почти 0 дн", "почти 0 %", "0,03 %", "0,05", "3"]);
+    expect([nearWord(6, "≤ 3 дн"), nearWord(0.01, "≤ 1 дн"), nearWord(3, "= 0"), nearWord(61, "≥ 80 %")]).toEqual(["6", "почти 0", "3", "61 %"]);
     expect([share(40, "≥ 80 %"), share(10, "≤ 5"), share(90, "≥ 80 %"), share(3, "= 0"), share(0, "= 0"), share(0, "≥ 60")]).toEqual([0.5, 0.5, 1, undefined, 1, 0]);
   });
   it("ведёт своя ведущая, нет её — ближайшая сверху; ветка — до следующей ведущей; путь — от проекта", () => {
@@ -36,7 +40,7 @@ describe("слова на карте", () => {
   });
   it("общий лист: своё число или скольких держит; рук столько, сколько дел в ветке; без числа и рук — ничего; чужого листа слов нет", () => {
     const all = words(marksOf(y, "lavka", ""));
-    expect(all).toMatchObject({ "at/lavka/search": "61 % → 80 % ●", "at/lavka/delivery": "14 % → 5 % ● ●", "at/lavka/speed": "держит 4 цели", "at/lavka/stock": "✓ 0", "page/couriers": "9 % → 4 % ●" });
+    expect(all).toMatchObject({ "at/lavka/search": "61 % → 80 % ●", "at/lavka/delivery": "14 % → 5 % ● ●", "at/lavka/speed": "держит 4 цели", "at/lavka/stock": "✓ почти 0 дн", "page/couriers": "9 % → 4 % ●" });
     expect([all["page/points"], all["#night"], words(marksOf(y, "lavka", "lavka/delivery.couriers"))["#night"]]).toEqual([undefined, undefined, "✓ 96 %"]);
   });
   it("выбрана цель — видно, что держит её со всем, что под ней; выбрано место — кого держит оно; в порядке — не гаснет, но и не горит", () => {

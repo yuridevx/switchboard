@@ -3,7 +3,8 @@
 // Выбрали цель — остальная карта гаснет, а у зажжённых мест видно, что её держит; выбрали место, которым пользуются все, — кого держит оно.
 import type { YardCell } from "@sb/protocol";
 import { areaOf, stepsOf } from "../../lib/map.ts";
-import { branch, type Goal, goalWord, handsIn, heldWord, holding, numberWord, valueWord, type Yard } from "./model.ts";
+import { valueWord } from "../shop/Spark.tsx";
+import { branch, type Goal, goalWord, HANDS, handsIn, heldWord, holding, nearWord, numberWord, type Yard } from "./model.ts";
 
 type Tint = "blue" | "amber" | "go" | "muted";
 type Bit = { text: string; tint?: Tint; bold?: true; /** рука: рисуется кружком */ dot?: true };
@@ -23,12 +24,12 @@ export function seatOf(place: string, top: string): { leaf: string; addr: string
 }
 function goalBits(g: Goal): Bit[] {
   const n = numberWord(g), held = holding(g);
-  if (n) return g.state === "won" ? [bold(`✓ ${n.now}`, "go")] : [bold(n.now, TINT[g.state]), soft(n.to)];
+  if (n) return g.state === "won" ? [bold(`✓ ${g.parts ? `${n.now} ${n.to}` : valueWord({ value: g.value, goal: g.goal! })}`, "go")] : [bold(n.now, TINT[g.state]), soft(n.to)];
   return held ? [bold(heldWord(held), TINT[g.state])] : [];
 }
-const dots = (n: number): Bit[] => (n > 4 ? [{ text: "●", tint: "blue", dot: true }, { text: String(n), tint: "blue" }] : Array.from({ length: n }, (): Bit => ({ text: "●", tint: "blue", dot: true })));
+const dots = (n: number): Bit[] => (n > HANDS ? [{ text: "●", tint: "blue", dot: true }, { text: String(n), tint: "blue" }] : Array.from({ length: n }, (): Bit => ({ text: "●", tint: "blue", dot: true })));
 const say = (g: Goal): string => { const n = numberWord(g); return `${g.title}: ${n ? `${n.now} ${n.to}` : heldWord(holding(g))}`; };
-const cellWord = (c: YardCell): string => (c.value === undefined ? "?" : valueWord(c.value, c.goal));
+const cellWord = (c: YardCell): string => (c.value === undefined ? "?" : valueWord(c));
 
 /** Слова открытого листа; chain — его путь, пусто — вся карта. Адрес места один на все листы, а у листа записи («#лист») — только на ней самой: чужой не назван. */
 export function marksOf({ goals }: Yard, top: string, chain: string): Record<string, Mark> {
@@ -48,7 +49,7 @@ export function marksBy({ of, goals }: Yard, top: string, by: Goal): Record<stri
   const whose = (c: YardCell): Bit[] => (c.tag === by.tag ? [] : [{ text: of.get(c.tag)?.title ?? c.tag }]);
   for (const [at, here] of groups) {
     const red = here.filter((c) => c.out), [first] = red, tags = new Set(red.map((c) => c.tag)).size;
-    const bits = !first ? [bold("✓", "go")] : red.length === 1 ? [...whose(first), bold(cellWord(first), "amber"), soft(`→ ${goalWord(first.goal)}`)] : tags > 1 && !out_ ? [bold(heldWord(tags), "amber")] : [bold(cellWord(first), "amber"), soft(`и ещё ${red.length - 1}`)];
+    const bits = !first ? [bold("✓", "go")] : red.length === 1 ? [...whose(first), bold(nearWord(first.value!, first.goal), "amber"), soft(`→ ${goalWord(first.goal)}`)] : tags > 1 && !out_ ? [bold(heldWord(tags), "amber")] : [bold(cellWord(first), "amber"), soft(`и ещё ${red.length - 1}`)];
     // нажали — о том, кто здесь стоит: цель этого места, а держат её — та, чьё число
     const seat = out_ ? of.get((first ?? here[0]).tag) : goals.find((g) => g.place === (first ?? here[0]).place);
     out[`at/${at}`] = { bits, say: (red.length ? red : here).map((c) => `${of.get(c.tag)?.title ?? c.tag}: ${c.title} ${cellWord(c)}, нужно ${c.goal}`).join("; "), tag: seat?.tag ?? (first ?? here[0]).tag, ...(red.length ? { glow: "amber" as const } : { lit: true as const }) };

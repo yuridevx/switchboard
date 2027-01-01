@@ -1,6 +1,6 @@
 // Переезд с мастерской: прочесть открытое, закрыть прочитанное вместе с определением и часами, показать прежний тикет по номеру. Куда работа ложится, мастерская не
 // знает: ей называют новые номера.
-import { actingDef, bySerial, forHuman, HUMAN, newId, OUTCOME_WORD, Serial, utcWord, WORKSHOP, type WsWhen } from "@sb/protocol";
+import { actingDef, bySerial, forHuman, HUMAN, newId, Serial, utcWord, WORKSHOP, type WsWhen } from "@sb/protocol";
 import type { Ctx, Env } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { drop } from "../clock/contract.ts";
@@ -15,7 +15,7 @@ const READ = `SELECT t.*, x.at AS due, x.text AS word, c.json AS cond, e.asker A
 const SEAL = `SELECT coalesce(group_concat(rev), '') || '|' || (SELECT count(*) FROM pending WHERE key LIKE '%:%') AS seal FROM (SELECT rev FROM tickets WHERE ${OPEN} ORDER BY n)`;
 type Told = { n: number; at: number; by: string; text: string; sys: number };
 const pastOf = (project: string, t: Row, lines: Told[], human: boolean): Past => ({
-  from: idOf(project, t.n), title: t.title, gist: t.gist, ready: t.ready, machine: t.machine, links: JSON.parse(t.links) as string[], board: t.board, by: t.by, since: t.since, moved: t.moved, ...(t.outcome ? { end: OUTCOME_WORD[t.outcome] } : {}),
+  from: idOf(project, t.n), title: t.title, gist: t.gist, ready: t.ready, machine: t.machine, links: JSON.parse(t.links) as string[], board: t.board, by: t.by, since: t.since, moved: t.moved, ...(t.outcome ? { end: t.outcome } : {}),
   ...(t.holder ? { holder: t.holder } : {}), ...(t.gave ?? (human && t.asked) ? { asker: (t.gave ?? t.asked)! } : {}), ...(t.passes ? { passes: t.passes } : {}), ...(human ? { human } : {}), ...(t.asked ? { question: true } : {}), ...(t.urgent ? { urgent: true } : {}), ...(t.key ? { key: t.key } : {}),
   ...(t.due === null ? {} : { term: { at: t.due, or: t.word ?? "", ...(t.cond ? { when: JSON.parse(t.cond) as WsWhen } : {}) } }), lines: lines.filter((l) => l.n === t.n).map((l) => ({ at: l.at, by: l.by, text: l.text, ...(l.sys === LINE.words ? {} : { sys: true }) })),
 });

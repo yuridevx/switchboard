@@ -139,7 +139,7 @@ const OPEN = new Map<string, string>([
 ]);
 /** Сколько ждать сервер приложений на знакомстве, мс: своего срока у Codex 30 с, и столько стоял бы первый ход (проба 1 янв. 2027, 0.179.0-2). */
 const APPS_MS = 3_000;
-const HELLO = ["initialize", "notifications/initialized", "tools/list"], VIDEO = "video_understanding.";
+const HELLO = ["initialize", "notifications/initialized", "notifications/cancelled", "tools/list"], VIDEO = "video_understanding.";
 /** Файлы и приложения: только POST и без параметров — GET отдал бы список файлов человека. */
 const ASIDE: Array<[RegExp, Aside]> = [
   [/^\/files$/, { upload: { to: (a) => String(a.upload_url ?? ""), lead: (a, url, auth) => ({ ...a, upload_url: url, upload_headers: { ...a.upload_headers, authorization: auth } }) } }],

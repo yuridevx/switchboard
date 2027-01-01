@@ -353,14 +353,20 @@ describe("переезд", () => {
   });
 
   it("эталон 21 · модель у проекта одна: доски отказывают с новым номером, такт и число мастерской молчат, прежний закрытый тикет читается", async () => {
-    const x = await shop(), t = await full(x);
+    const x = await shop(), t = await full(x), ended = await Promise.all((["done", "false"] as const).map(async (outcome) => {
+      const id = await post(x, "root@laptop", { title: `Кончилось: ${outcome}` });
+      x.need(await x.s.ask("board.do", { do: "close", ticket: id, outcome, line: "решено" }));
+      return id;
+    }));
     x.need(await x.apply({ move: true }));
     const held = (await x.get(t.held)).id;
     expect(await act(x.s, "coder@laptop", { do: "give", ticket: t.held, line: "сдала" })).toMatchObject({ ok: false, error: "other_model", why: expect.stringContaining(held) });
     // по отказу workshop.get страница узнаёт, что проект на Верфи
     for (const [type, fields] of [["board.get", {}], ["panel.get", {}], ["workshop.get", {}], ["workshop.pause", { on: true }]] as const) expect(await x.s.ask(type, { project: "site", ...fields }), type).toMatchObject({ ok: false, error: "other_model" });
     expect(await list(x.s.env, x.s.fleet, "workshop/site/")).toEqual([]);
-    expect(await x.get(t.closed)).toMatchObject({ id: t.closed, state: "over", title: "Старое дело" });
+    expect(await x.get(t.closed)).toMatchObject({ id: t.closed, state: "over", title: "Старое дело", step: "снято", end: "dropped" });
+    // чем кончилось — и словом, и исходом: по нему страница рисует ступени. Ложная тревога — дело не сделано
+    expect(await Promise.all(ended.map((id) => x.get(id)))).toMatchObject([{ step: "сделано", end: "done" }, { step: "ложная тревога", end: "dropped" }]);
     // взятое доделывают на Верфи: слитый запрос говорит «да», и дело готово
     x.prs.set(7, () => ({ state: "closed", merged: true, merged_at: new Date().toISOString() }));
     await x.does("coder@laptop", { do: "done", ticket: held, line: "обходит", links: ["team/site#7"] });
