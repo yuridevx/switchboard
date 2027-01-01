@@ -58,11 +58,11 @@
 .reply-acts { display: flex; gap: 12px; align-self: flex-start; align-items: center; font-size: 12px; min-height: 1lh; }
 /* в ряду слов значок стоит посередине и за ряд не выступает: ряд под сообщением висит вне ленты, и лишнее прибавилось бы к её высоте */
 :is(.reply-acts, .me-note) > .pcard-act { margin: 0 -2px; align-self: center; }
-.copy-reply, .ask-seen { font-size: 12px; color: var(--muted); }
+.reply-acts > .linkbtn, .ask-seen { font-size: 12px; color: var(--muted); }
 /* действия у сообщения и у ответа — по наведению; наведения нет — на виду всегда */
 @media (hover: hover) {
   .byhover { opacity: 0; }
-  :is(.reply, .me, .pcard, .peer):hover .byhover, .byhover:focus-visible { opacity: 1; }
+  :is(.reply, .me, .pcard, .peer):hover .byhover, .byhover:is(:focus-visible, [aria-busy="true"]) { opacity: 1; }
   /* пустой строки в сообщении скрытые кнопки не держат: ряд из них одних стоит под ним */
   .me { position: relative; }
   .me > .me-note:has(> .byhover):not(:has(> :not(.byhover))) { position: absolute; top: 100%; right: 4px; margin-top: 1px; white-space: nowrap; }
