@@ -145,14 +145,14 @@ function carry(w: World, f: Full, p: Plan): void {
  *  остановил — тех вовсе. Нужна сессия, пока открыто её дело, пока ей не ответили, пока под ней стоит другая и пока её не отпустил человек: пометку «с человеком» снимают, когда он
  *  отпустил. Ввод к ней в пути — не трогают вовсе. */
 export function rest(w: World): (s: SessionRow) => { type: "session.stop" | "session.remove"; at: number } | undefined {
-  const { tree, sessions, open } = w, leads = new Set([...tree.of.values()].flatMap((g) => w.lead(g)?.serial ?? [])), named = new Set(w.def.tags.flatMap((t) => (t.lead ? t.name : [])));
+  const { tree, sessions, open } = w, folder = folderIn(w, sessions)?.serial, leads = new Set([...tree.of.values()].flatMap((g) => w.lead(g)?.serial ?? [])), named = new Set(w.def.tags.flatMap((t) => (t.lead ? t.name : [])));
   const hears = w.says.flatMap((s) => { const to = s.kind === "word" || s.kind === "news" ? hearer(w, open.find((f) => f.c.n === s.n), s) : undefined; return typeof to === "object" ? to.serial! : []; });
   const coming = new Set([...open.map((f) => unsent(f)?.who), ...w.unsaid.map((c) => c.asker).filter((who) => !down(bySerial(sessions, who))), ...hears]), asks = open.flatMap((f) => f.tasks.flatMap((t) => (t.kind === "ask" && t.over === null ? t.by : [])));
   const needed = new Map<string, Full["c"] | undefined>([...w.above, ...open.map((f) => f.c.asker), ...asks].flatMap((x) => (x ? [[x, undefined]] : [])));
   // приняла — больше не нужна: новую правку прочтёт и новая; а сказавшая «нет» ждёт исправленного
   for (const { c, tasks } of open) if (c.good === null) for (const { who } of tasks) { const last = who && tasks.findLast((t) => t.who === who)!; if (last && !(last.kind === "judge" && last.end === "done")) needed.set(who, c); }
   return (s) => {
-    if (!s.serial || s.fresh || s.spec.project !== w.project || coming.has(s.serial) || held(s) || leads.has(s.serial) || named.has(s.spec.name) || (s.by !== YARD && s.by !== WORKSHOP)) return undefined;
+    if (!s.serial || s.serial === folder || s.spec.project !== w.project || coming.has(s.serial) || held(s) || leads.has(s.serial) || named.has(s.spec.name) || (s.by !== YARD && s.by !== WORKSHOP)) return undefined;
     const c = needed.get(s.serial), { quiet } = termsOf(goalOf(tree, c?.tag ?? null), c?.pace), up = isUp(s.state), type = !needed.has(s.serial) && s.by === YARD && !s.spec.human ? "session.remove" : up ? "session.stop" : undefined;
     // работа идёт или с ней говорит человек. Дело кончено — ушла бы сразу, но картина могла ещё не узнать о её ходе; у стоящей хода нет
     if (!type || (up && (s.state !== "idle" || awake(s, w.now)))) return undefined;

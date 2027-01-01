@@ -118,8 +118,9 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
           const { queued } = take(row(c)!);
           return ok(id, { callsign: c, queued, serial: row(c)!.serial });
         }
-        // папка: открыта остановленной под названной; занятое имя — отказ
+        // папка Верфи: открыта остановленной под названной; занятое имя — отказ
         case "session.open": {
+          if (f.from !== YARD) return ok(id, {});
           const o = f as Frame & { spec: SessionRow["spec"]; place?: { under: string } }, at = `${o.spec.name}${to}`;
           if (row(at)) return fail(id, "name_taken", `${at}: имя занято`);
           show([...state.sessions, { callsign: at, serial: `s-00000000-0000-4000-8000-${String(born++).padStart(12, "0")}`, state: "stopped", fresh: true, halt: { why: "folder", by: f.from! }, by: f.from!, since: Date.now(), spec: { ...o.spec, ...(o.place ? { under: row(o.place.under)!.serial } : {}) } }]);

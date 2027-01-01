@@ -20,7 +20,7 @@ await check(async (t) => {
     tags: [{ name: "bad", title: "Беды", place: "probe", ready: [{ text: `починка на месте\n${mend}\n`, ask: "check:fixed" }] }],
     checks: { fixed: { title: "починка на месте", at, run: fixed, for: "20s" } }, numbers: { bad: { title: "Бед в файле", goal: "= 0", every: "5s", tag: "bad", check: { at, run: count, for: "20s" } } },
   };
-  t.defer(`проект ${P} и его папка`, async (go) => { const r = await go("project.remove", { project: P }); await go("session.remove", { to: cs }); await commit(t, repo, { [P]: null }, `уборка ${t.tag}`); return r; });
+  t.defer(`проект ${P} и его папка`, async (go) => { const r = await go("project.remove", { project: P }); await go("session.remove", { to: `${P}-hands${at}` }); await go("session.remove", { to: cs }); await commit(t, repo, { [P]: null }, `уборка ${t.tag}`); return r; });
   const deed = async (ticket) => (await t.must("yard.get", { project: P, ticket })).case, all = async () => (await t.must("yard.get", { project: P, full: true })).page;
   /** Работник пришёл на дело, дело кончено — и его больше нет. ticket — номер дела или прежнего тикета; работник зовётся номером дела. */
   const over = async (ticket) => {
@@ -72,6 +72,9 @@ await check(async (t) => {
     let row;
     await t.wait(`работница ${id} остановлена`, async () => (row = (await t.must("fleet.list", { q: id, full: true })).sessions.find((s) => s.callsign === `${id}@${t.machine}`))?.state === "stopped", () => JSON.stringify(row ?? "ещё не пришла").slice(0, 200));
     const question = (await all()).asks.find((a) => a.title === title);
+    // руки верхней цели держит папка под корневой: процесса у неё нет
+    const [hands] = (await t.must("fleet.list", { q: `${P}-hands`, full: true })).sessions;
+    if (!hands?.fresh || hands.state !== "stopped" || row.spec.under !== hands.serial || !row.spec.title.startsWith("работник: Дело с вопросом")) throw new Failed(`работница не в папке или имя не то: ${JSON.stringify({ hands: hands && { state: hands.state, fresh: hands.fresh, serial: hands.serial }, spec: row.spec })}`);
     if (row.halt?.by !== ".yard" || !question) throw new Failed(`остановила не Верфь или вопроса нет: ${JSON.stringify({ halt: row.halt, question })}`);
     await t.must("yard.do", { project: P, do: "done", ticket: question.id, question: question.question, line: "делай", machine: script(TOOLS.fleet("yard_do", { do: "done", ticket: id, line: "ответ получен", links: [] }), say("готово")) });
     const { tasks } = await over(id);
