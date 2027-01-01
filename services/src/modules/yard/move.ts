@@ -105,8 +105,7 @@ async function take(y: Yard, { open, gone }: Leaving, boards: Record<string, str
     ["UPDATE tasks SET sent = at WHERE sent IS NULL AND n IN (SELECT n FROM cases WHERE was IS NOT NULL)"],
     ...open.flatMap((i): Op[] => {
       const { n } = caseOf(out.get(i.from)!)!, links = i.links.filter((l) => !isEdit(l)).map((l) => out.get(l) ?? l);
-      return [["UPDATE cases SET ready = ?, links = ?, machine = ? WHERE n = ?", JSON.stringify(isErrand(i) ? [] : readyFrom(y, i, out)), JSON.stringify([...i.links.filter(isEdit), ...(isErrand(i) ? links.filter(caseOf) : [])]), [links.length && `Ссылки тикета: ${links.join(", ")}`, i.term && !i.holder && !isAsk(i) && `На срок ${utcWord(i.term.at)} было: ${i.term.or}`].filter(Boolean).join("\n"), n], ["UPDATE tasks SET word = ? WHERE n = ? AND kind = 'do' AND word IS NULL", hourFor(i, links), n], // человек о вопросе уже высказался: его молчание — не согласие, и слова его при вопросе
-        ...(i.said && isAsk(i) ? [["UPDATE tasks SET who = ?, line = ?, till = NULL, word = NULL WHERE n = ? AND kind = 'ask'", i.said.by, i.said.text, n] as Op] : []), ...(i.news && !isAsk(i) ? [sayOp(n, "", "word", `сказано ещё в мастерской:\n${i.news}`, Date.now() + 1)] : [])];
+      return [["UPDATE cases SET ready = ?, links = ?, machine = ? WHERE n = ?", JSON.stringify(isErrand(i) ? [] : readyFrom(y, i, out)), JSON.stringify([...i.links.filter(isEdit), ...(isErrand(i) ? links.filter(caseOf) : [])]), [links.length && `Ссылки тикета: ${links.join(", ")}`, i.term && !i.holder && !isAsk(i) && `На срок ${utcWord(i.term.at)} было: ${i.term.or}`].filter(Boolean).join("\n"), n], ["UPDATE tasks SET word = ? WHERE n = ? AND kind = 'do' AND word IS NULL", hourFor(i, links), n], ...(i.news && !isAsk(i) ? [sayOp(n, "", "word", `сказано ещё в мастерской:\n${i.news}`, Date.now() + 1)] : [])];
     }), BUMP,
   ]);
   return out;
