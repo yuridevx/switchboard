@@ -19,15 +19,17 @@ const WAYS = (id: string) => [
   `Сделала — yard_do {do: "done", ticket: "${id}", line: что вышло, links: правка — "владелец/репозиторий#номер" или "владелец/репозиторий@коммит"; правки не было — []}. В описании запроса — строка «Закрывает: ${id}». Не выходит — no: true, а в line — почему.`,
   `Ждёшь — yard_do {do: "say", ticket: "${id}", line, in, or}: в час разбудят. Кусок другой сессии — {do: "task", to, title, gist}: твоя задача подождёт её ответа.`,
 ].join("\n");
-/** Сколько последних строк хронологии несёт задача: новому работнику дело незнакомо. */
-const PAST = 12;
+/** Строка хронологии: sys — написала служба. */
+export type Past = { by: string; text: string; sys: number };
+/** Сколько последних строк службы несёт задача новому работнику; сказанное людьми и сессиями он получает всё: слово ведущей доходит до той, кто делает дело. */
+const PAST = 12, SAID = 1_000;
 
 /** Задача работнику: дело целиком, что сейчас сделать, по чему примут. past — хронология, когда он дела ещё не видел; old — часть для машин прежнего тикета. */
-export const workText = (id: string, c: Case, goal: string, what: string, ready: Line[], past: { by: string; text: string }[], old = ""): string => [
+export const workText = (id: string, c: Case, goal: string, what: string, ready: Line[], past: Past[], old = ""): string => [
   `${id} «${c.title}» — цель «${goal}»`, c.gist, old, c.machine, `Сейчас: ${what}`,
   ready.length && `Готово, когда:\n${ready.map((l) => `— ${l.text} (${askerWord(l.ask)})`).join("\n")}`,
   c.links.length && `Уже названо: ${c.links.join(", ")}`,
-  past.length && `Что было:\n${past.slice(-PAST).map((l) => `— ${l.by === YARD ? "" : `${l.by}: `}${cut(l.text)}`).join("\n")}`,
+  past.length && `Что было:\n${past.filter((l, i) => !l.sys || i >= past.length - PAST).map((l) => `— ${l.by === YARD ? "" : `${l.by}: `}${cut(l.text, l.sys ? undefined : SAID)}`).join("\n")}`,
   WAYS(id),
 ].filter(Boolean).join("\n\n");
 /** Приёмка строки. before — что эта же сессия сказала в прошлый раз. */

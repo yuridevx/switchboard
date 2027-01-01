@@ -15,7 +15,7 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
   /** строки, какими они были, и с какого часа: картина отстаёт */
   let shown = [{ at: 0, rows: state.sessions }];
   /** непрочитанный ввод сессии — он цел и у остановленной; номера принятого; что и кем прочитано */
-  const inbox = new Map<string, Frame[]>(), got = new Map<string, Set<string>>(), read: { to: string; frame: Frame }[] = [];
+  const inbox = new Map<string, Frame[]>(), got = new Map<string, Set<string>>(), read: { to: string; who: string; frame: Frame }[] = [];
 
   const show = (rows: SessionRow[], at = Date.now()): void => { state.sessions = rows; shown.push({ at, rows }); };
   const set = (who: string, patch: Patch, at = Date.now()): void => show(state.sessions.map((x) => (x.serial === who ? { ...x, ...(typeof patch === "function" ? patch(at) : patch) } : x)), at);
@@ -27,7 +27,7 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
     while (plan[0] && plan[0].at <= Date.now()) {
       const { who, patch, at, reads } = plan.shift()!, s = state.sessions.find((x) => x.serial === who);
       if (!s) continue;
-      if (reads) { for (const frame of inbox.get(who) ?? []) read.push({ to: s.callsign, frame }); inbox.delete(who); }
+      if (reads) { for (const frame of inbox.get(who) ?? []) read.push({ to: s.callsign, who, frame }); inbox.delete(who); }
       set(who, patch, at);
     }
   }
@@ -56,6 +56,8 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
 
   return {
     speed, row, read, got,
+    /** пришедшее, но ходом ещё не прочитанное */
+    unread: (c: string): Frame[] => inbox.get(row(c)?.serial ?? "") ?? [],
     /** картина флота: строки приходят в неё с опозданием */
     picture: (): SessionRow[] => (tick(), shown.findLast((x) => x.at <= Date.now() - speed.seen)?.rows ?? shown[0]!.rows),
     /** что случилось с сессией само: её остановил человек, она упала, её запустили. Процесса не стало — непрочитанное ждёт запуска, а оборванный ход часа не двигает */
@@ -65,15 +67,15 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
       state.sessions = state.sessions.map((x) => (x.callsign === c ? { ...x, ...o } : x));
       if (s && o.state === "idle" && inbox.has(s.serial)) turn(row(c)!);
     },
-    /** Сессия действует, пока идёт её ход: сперва встала и прочла ввод — время доходит до этого мига, — а ход действием и кончается. */
-    acts(c: string): void {
+    /** Сессия действует, пока идёт её ход: сперва встала и прочла ввод — время доходит до этого мига. blind — вызов написан тем же шагом, что и прежний: пришедшего с тех пор она не
+     *  видела. Ход кончает тот, кто его начал, — ends. */
+    acts(c: string, blind = false): void {
       const was = row(c);
       if (!was) return;
-      vi.setSystemTime(Math.max(Date.now(), ...plan.flatMap((x) => (x.who === was.serial && x.reads ? x.at : []))));
+      if (!blind) vi.setSystemTime(Math.max(Date.now(), ...plan.flatMap((x) => (x.who === was.serial && x.reads ? x.at : []))));
       const s = row(c)!;
       if (!takesMessages(s.state)) throw new Error(`стенд: ${c} — ${s.state}, действовать она не может`);
-      if (speed.turn === Infinity) return s.state === "busy" ? undefined : set(s.serial, { state: "busy" });
-      off(s.serial); set(s.serial, { state: "idle", last: Date.now() });
+      if (s.state !== "busy") set(s.serial, { state: "busy" });
     },
     /** Ход кончен; пришедшее за него, но не прочитанное начнёт следующий. */
     ends(c: string): void {
@@ -84,8 +86,15 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
     },
     answer(f: Frame): Reply {
       const x = f as Frame & { name?: string; spec?: SessionRow["spec"]; uuid?: string; calm?: true }, id = f.id!, to = f.to as string, c = f.type === "role.wake" ? `${x.name}@${to.slice(1)}` : to, s = row(c), known = !!s && !!x.uuid && !!got.get(s.serial)?.has(x.uuid);
-      /** ввод принят; повтор принятого — ответ на прежнее */
-      const take = (who: Row) => { if (known) return; if (x.uuid) got.set(who.serial, new Set(got.get(who.serial)).add(x.uuid)); input(c, f); };
+      /** Ввод принят; queued — ход его ещё не прочёл. Повтор принятого — ответ о прежнем: ждёт ли оно хода. */
+      const take = (who: Row): { queued: boolean } => {
+        const busy = who.state !== "idle";
+        if (known) return { queued: busy && !!inbox.get(who.serial)?.some((q) => (q as { uuid?: string }).uuid === x.uuid) };
+        if (x.uuid) got.set(who.serial, new Set(got.get(who.serial)).add(x.uuid));
+        if (f.priority === "quiet") return { queued: true };
+        input(c, f);
+        return { queued: busy };
+      };
       switch (f.type) {
         case "role.wake": {
           if (!s && !x.spec) return no(f, "no_session", c);
@@ -96,15 +105,14 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
             show([...state.sessions, { callsign: c, serial, state: "starting", by: f.from!, since: Date.now(), spec: x.spec! }]);
             then(serial, Date.now() + speed.boot, { state: "idle" });
           }
-          take(row(c)!);
-          return ok(id, { callsign: c, queued: false, serial: row(c)!.serial });
+          const { queued } = take(row(c)!);
+          return ok(id, { callsign: c, queued, serial: row(c)!.serial });
         }
         // новому вводу остановленная отказывает: запускает её session.start; повтору принятого — нет
         case "notice": case "message": {
           if (!s) return no(f, "not_found", c);
           if (!known && !takesMessages(s.state)) return no(f, "stopped", c, s);
-          if (f.priority !== "quiet") take(s);
-          return ok(id, {});
+          return ok(id, take(s));
         }
         case "session.start": if (!s) return no(f, "not_found", c); if (s.state === "stopped" || s.state === "failed") start(s); return ok(id, {});
         case "session.stop": case "session.remove": {
