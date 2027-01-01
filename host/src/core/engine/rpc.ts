@@ -14,7 +14,7 @@ export function connect<K extends { prompt?: string }>(hold: Hold, who: string, 
   /** Запрос хода отвечен — этому Host или прежнему, чей ход подхвачен (номер его запроса — в памяти, kept.prompt): путь один. late — ответ на запрос, который уже сменил другой. */
   done(result: any): void; fail(why: string): void; late?(result: any): void;
   /** Отвечен ввод в идущий ход (give) — этому Host или прежнему: путь один. took — харнес сообщение взял, иначе отверг. */
-  gave?(input: string, took: boolean): void;
+  gave?(input: string, took: boolean, mine: boolean): void;
   /** Память движка: с чем он начал и какая она сейчас, целиком — чего здесь нет, подмену Host не переживает. Есть части ответа, не ставшие
    *  записью, — undefined: это не граница. */
   kept: K; state(): K | undefined;
@@ -94,7 +94,7 @@ export function connect<K extends { prompt?: string }>(hold: Hold, who: string, 
     // ответ на этот вопрос держатель принял ещё при прежнем Host: второй раз вопрос не задаётся
     if (m && !(asks && o.answered(seq))) {
       const given = m.method ? undefined : /^[^:]+:\d+:(.+)$/.exec(String(m.id))?.[1];
-      if (given) on.gave?.(given, !m.error);
+      if (given) on.gave?.(given, !m.error, String(m.id).startsWith(`${mark}:`));
       if (asks) open.add(seq), void on.ask(m.method, m.params, seq).then((result) => send({ jsonrpc: "2.0", id: m.id, result }, seq), (e: Error) => send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: e.message } }, seq));
       else if (m.method) on.note(m.method, m.params);
       else if (waits.has(m.id)) {

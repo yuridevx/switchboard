@@ -235,8 +235,8 @@ export function codexEngine(a: CodexOpts): Engine {
       let { counted } = kept;
       /** элементы, у которых кусок текста уже пришёл: целый текст элемента вторым разом в ответ не идёт */
       const streamed = new Set(kept.streamed);
-      /** ввод, отданный идущему ходу: модель его ещё не видела */
-      const given = new Set(o.given);
+      /** ввод, отданный идущему ходу: модель его ещё не видела; true — отдал этот Host, а не прежний */
+      const given = new Map(o.given.map((id) => [id, false]));
       /** файлы начатых в этом ходе правок: их называет вопрос о разрешении */
       const patches = new Map(kept.patches);
       const chunk = (t: "text" | "think", text: string, item: string): Live[] => {
@@ -383,7 +383,7 @@ export function codexEngine(a: CodexOpts): Engine {
         conn.turned();
         conn.emit(step);
         // ход кончился, а модель ввода не увидела: он снова у ядра
-        if (given.size) conn.emit({ back: [...given] }), given.clear();
+        if (given.size) conn.emit({ back: [...given.keys()] }), given.clear();
         interrupted = false;
         // идущая команда кончит после хода: её вызов уже записан
         for (const id of called) if (!running.has(id)) called.delete(id);
@@ -501,7 +501,9 @@ export function codexEngine(a: CodexOpts): Engine {
           stop();
         },
         fail: (why) => finish("error", why),
-        gave: (id, took) => void (!took && given.delete(id) && conn.emit({ back: [id] })),
+        // отказ на свой запрос возвращает и то, что уже вернул конец хода: отметка «отдаётся» могла лечь после него. Отказ на запрос прежнего Host — только пока
+        // сообщение не предложено снова: иначе модель получила бы его дважды
+        gave: (id, took, mine) => void (!took && (mine || given.get(id) === false) && (given.delete(id), conn.emit({ back: [id] }))),
       });
 
       drop(stopping);
@@ -517,7 +519,7 @@ export function codexEngine(a: CodexOpts): Engine {
           await conn.until(() => !conn.busy() || !!turnId);
           // срочное сообщение идущий ход прерывает (это делает ядро) и начинает следующий: в прерываемый ход оно не идёт
           if (conn.busy() && turnId && m.priority !== "now" && !interrupted) {
-            given.add(m.id);
+            given.set(m.id, true);
             if (await conn.give("turn/steer", { threadId: sid, expectedTurnId: turnId, input, clientUserMessageId: m.id }, m.id)) return;
             // ход ввода не берёт (сжатие) или кончается: следующий ввод — после его конца, и отвергнутое в очереди ядра снова первое
             await conn.until(() => !conn.busy());
