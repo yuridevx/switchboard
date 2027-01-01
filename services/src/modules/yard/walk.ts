@@ -1,9 +1,9 @@
 // Ходы одного дела: подряд, пока следующий не ждёт часа, ответа, ведущую или руку. Решено — запись и память меняются вместе: за делом в том же проходе решают, кому рука.
 import { askerOf, bySerial, caseId, YARD, type YardWord } from "@sb/protocol";
 import type { Plan } from "./decide.ts";
-import { answerOp, BARE, type Case, cut, deedOf, dueText, type Edit, type Fresh, type Full, goalOf, onto, overOp, roundOps, sayOp, seatName, type Task, taskOp, unsaidOf } from "./base.ts";
-import { answered, keyOf, type Line, next, opened, sentAt, stemOf, type Tell } from "./flow.ts";
-import type { Tree } from "./tree.ts";
+import { answerOp, BARE, type Case, cut, deedOf, dueText, type Edit, type Fresh, type Full, goalOf, onto, overOp, roundOps, sayOp, seatName, type Task, taskOp, unsaidOf, wordOps } from "./base.ts";
+import { answered, isWork, keyOf, type Line, next, opened, sentAt, stemOf, type Tell } from "./flow.ts";
+import { editsOf, type Tree } from "./tree.ts";
 import { caseSays, numberSays, type World } from "./world.ts";
 
 /** Дальше стольких ходов подряд дело не идёт: строк у него меньше. */
@@ -28,6 +28,9 @@ export function walk(w: World, f: Full, plan: Plan): Edit {
     line(`${why}, прежний вопрос снят: ${old.text}`);
     Object.assign(old, { over: now, end: "lost", line: why });
   }
+  // отказ о правке ждал строки, а её сняли: слышат приёмщица и ведущая, работнице скажет следующая задача
+  const hushed = isWork(opened(f)) ? [] : unsaidOf(f, deedOf(tree, f).ready, true);
+  if (hushed.length) ops.push(["UPDATE answers SET since = at WHERE n = ? AND since = 0 AND word = 'no' AND row IN (SELECT value FROM json_each(?))", c.n, JSON.stringify(editsOf(c.links))], ...wordOps(w, f, "word", `${id} «${c.title}»: правку не приняли — ${hushed.join("; ")}`, now, { lead: w.lead(goalOf(tree, c.tag))?.serial, later: true }));
 
   for (let i = 0; i < MOVES; i++) {
     const { ready, answers: live } = deedOf(tree, f), sent = sentAt(f);
