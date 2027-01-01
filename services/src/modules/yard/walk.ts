@@ -76,10 +76,10 @@ export function dueOp(t: Task, now: number): NonNullable<Edit["ops"]>[number] {
   return ["UPDATE tasks SET till = NULL, word = NULL, cond = NULL, heard = ?1, at = ?1, sent = NULL, told = 0, text = ?2 WHERE k = ?3", now, t.text, t.k];
 }
 
-/** Что сказать работнику: слова ведущей и каждое «нет» после сдачи — о правке его говорят и раньше, чем дошло до её строки, и второго круга ради него не нужно. Нет ничего — сделать дело
- *  или написать замысел. */
+/** Что сказать работнику: слова ведущей и каждое «нет» после сдачи — о правке его говорят и раньше, чем дошло до её строки, хотя бы судили ещё замысел: следующая сдача сочла бы его прежним.
+ *  Нет ничего — сделать дело или написать замысел. */
 export function wordsFor(tree: Tree, f: Full, kind: "plan" | "do"): string {
-  const said = onto(f, kind), sent = sentAt(f), noes = deedOf(tree, f).ready.flatMap((l) => { const a = f.answers.get(keyOf(l)); return (kind === "do" || l.plan) && a?.word === "no" && a.at >= sent ? [`строка «${l.text}» — «нет»${a.text ? `: ${a.text}` : ""}`] : []; }).filter((no) => !said.includes(no));
+  const said = onto(f, kind), sent = sentAt(f), noes = deedOf(tree, f).ready.flatMap((l) => { const a = f.answers.get(keyOf(l)); return a?.word === "no" && a.at >= sent ? [`строка «${l.text}» — «нет»${a.text ? `: ${a.text}` : ""}`] : []; }).filter((no) => !said.includes(no));
   return [said, ...noes, !said && noes.length ? "Исправь и сдай снова" : ""].filter(Boolean).join(". ") || BARE[kind];
 }
 function told(id: string, title: string, { why, text, line }: Tell): string {

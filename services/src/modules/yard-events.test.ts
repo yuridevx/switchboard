@@ -106,6 +106,17 @@ describe("слова GitHub и CI", () => {
     await x.run();
     expect((await x.get(id)).end).toBe("done");
   });
+  it("судят замысел, а о правке ревью уже просит исправить: замысел вернули — работница слышит о том и о другом", async () => {
+    const x = await moored({ ready: [{ text: "замысел принят", ask: "session", plan: true }, PR] }), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" });
+    await x.run();
+    await x.does(W, { do: "done", ticket: id, line: "обойду справа", links: ["team/site#7"] });
+    await x.run();
+    await pr(x.s.env, x.outside, x.s.fleet, "site", { repo: "team/site", pr: "team/site#7", outcome: "changes", text: "нужен тест", by: "rev" } as Parameters<typeof pr>[4], "t1");
+    x.heard();
+    await x.does("site-y1-judge@laptop", { do: "done", ticket: id, no: true, line: "слева короче" });
+    await x.run();
+    expect(x.heard()).toEqual([{ to: W, text: expect.stringMatching(/«замысел принят» — «нет»: слева короче.*«правка слита» — «нет»: .*нужен тест/) }]);
+  });
   it("событие пришло, пока спрашивали GitHub: его «нет» не затёрто прежним «открыт»", async () => {
     const x = await moored({ ready: [PR], hook: "ci" }), url = await link(x, "ci"), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" }), red = { text: "проверки team/site#7: failure", links: ["team/site#7"] };
     await x.run();
