@@ -1,7 +1,7 @@
 // Эталоны движка agy: сессию на аккаунте Antigravity ведёт официальный агент Google в режиме сервера ACP. На стенде — настоящее ядро,
 // модуль «модель сессии» и чат, поддельный посредник машины, поддельный процесс agy у поддельного держателя (stand/agy.ts). Источник свойства — над каждым эталоном.
 import { spawn } from "node:child_process";
-import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -1731,6 +1731,19 @@ describe("движок agy: точки хода хуками agy", () => {
     expect(seen).toEqual([]);
     expect(await hook({ hookEventName: "PreToolUse", toolCall: writeCall })).toEqual({ decision: "allow" });
     expect(seen).toHaveLength(1);
+  });
+
+  // чьё: слово владельца 1 янв. 2027 — «чтобы хватало пути к файлу»; факт пробы того же дня: ролик тяжелее запаса agy пропадает из обращения молча
+  it("ролик тяжелее запаса agy: чтение — deny с весом и тем, как сжать; лёгкий, не ролик и пропавший файл идут к точке before", async () => {
+    const { seen, hook } = await pointed({ before: () => undefined }), dir = mkdtempSync(join(tmpdir(), "video-"));
+    const read = async (name: string, mib?: number) => {
+      if (mib) writeFileSync(join(dir, name), ""), truncateSync(join(dir, name), mib * 1024 * 1024);
+      return hook({ hookEventName: "PreToolUse", toolCall: { name: "read_file", args: { Path: join(dir, name) } } });
+    };
+    expect(await read("boj.mp4", 56)).toEqual({ decision: "deny", reason: expect.stringMatching(/весит 56 МиБ, а больше 18 .*ffmpeg/) });
+    expect(seen).toEqual([]);
+    expect([await read("m17.MP4", 17), await read("dump.bin", 56), await read("gone.mp4")]).toEqual(Array(3).fill({ decision: "allow" }));
+    expect(seen).toHaveLength(3);
   });
 
   // чьё: слово пользователя 2 дек. и эталон 25; факт опыта 2 дек. — Stop у agy: «continue» с причиной возвращает ход
