@@ -47,7 +47,7 @@ function notesFor(def: YardDef): Note[] {
 }
 /** Имя ведущей на её машине занято сессией другого проекта: машина чужой сессии работы не даст, и ведущей не будет. */
 async function taken(y: Yard): Promise<Note[]> {
-  const sessions = await y.sessions(), root = await y.root(sessions), at = root ? `@${machineOf(root.callsign)}` : "";
+  const sessions = await y.everyone(), root = await y.root(sessions), at = root ? `@${machineOf(root.callsign)}` : "";
   return [...y.tree.of.values()].filter((g) => g.up && g.own.lead).flatMap((g) => {
     const mine = sessions.some((s) => ours(y, s) && sessionName(s.callsign) === g.tag), other = mine ? undefined : sessions.find((s) => s.callsign === `${g.tag}${handFor(g, "lead", { at, cwd: "" }).at}` && !ours(y, s));
     return other ? [{ sign: "имя занято", text: `ведущую цели ${g.tag} открыть нельзя: ${other.callsign} — сессия ${other.spec.project ? `проекта ${other.spec.project}` : "без проекта"}. Назови тег иначе или освободи имя` }] : [];

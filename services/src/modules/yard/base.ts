@@ -75,13 +75,14 @@ export const whens = (p: Pick<Place, "env" | "fleet" | "project">, all: { n: num
 /* ===== Определение ===== */
 
 export type Seated = SessionRow & { serial: string };
-/** Верфь проекта: применённое определение, дерево целей и вопросы к картине флота — она читается в миг вопроса. leads — ведущая цели: сессия с именем её тега, у
- *  верхней — корневая сессия проекта. */
-export type Yard = Place & { def: YardDef; tree: Tree; row: Saved; sessions: () => Promise<SessionRow[]>; root: (sessions: SessionRow[]) => Promise<Seated | undefined>; leads: (sessions: SessionRow[]) => Promise<(g: Goal) => Seated | undefined> };
+/** Верфь проекта: применённое определение, дерево целей и вопросы к картине флота — она читается в миг вопроса. sessions — сессии проекта: перешла в другой — здесь её больше нет, ни слов, ни
+ *  задач ей не шлют; everyone — все сессии флота. leads — ведущая цели: сессия с именем её тега, у верхней — корневая сессия проекта. */
+export type Yard = Place & { def: YardDef; tree: Tree; row: Saved; sessions: () => Promise<Seated[]>; everyone: () => Promise<SessionRow[]>; root: (sessions: SessionRow[]) => Promise<Seated | undefined>; leads: (sessions: SessionRow[]) => Promise<(g: Goal) => Seated | undefined> };
 export const yardWith = (p: Place, def: YardDef, row: Saved): Yard => {
   const root = async (sessions: SessionRow[]) => { const at = (await projects(p.w, p.fleet)).find((x) => x.id === p.project)?.root, s = bySerial(sessions, at); return ours(p, s) ? s : undefined; };
   const leads = async (sessions: SessionRow[]) => { const top = await root(sessions), mine = sessions.filter((s): s is Seated => ours(p, s)); return (g: Goal) => { const x = leadOf(g); return x.up ? mine.find((s) => sessionName(s.callsign) === x.tag) : top; }; };
-  return { ...p, def, tree: treeOf(def), row, sessions: () => sessionsOf(p.w, p.fleet), root, leads };
+  const everyone = () => sessionsOf(p.w, p.fleet);
+  return { ...p, def, tree: treeOf(def), row, sessions: async () => (await everyone()).filter((s) => ours(p, s)), everyone, root, leads };
 };
 /** Верфь по записям; определение ещё не применено — null. */
 export async function yardOf(p: Place): Promise<Yard | null> { const own = await savedIn(p.d, YardDef, p.project, "old_yard", "yard_apply"); return own && yardWith(p, own.def, own.row); }

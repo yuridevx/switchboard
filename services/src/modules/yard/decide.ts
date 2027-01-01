@@ -74,7 +74,7 @@ const put = (p: Plan, n: number, e: Parameters<typeof editOps>[1], now: number):
 function step(w: World, f: Full, p: Plan): void {
   const { c } = f, { now, sessions } = w, open = opened(f), id = caseId(w.project, c.n), row = open?.who ? bySerial(sessions, open.who) : undefined;
   // отвезённая задача, чьей сессии больше нет; только что открытой в картине может ещё не быть
-  const lost = !open?.who || open.who === "human" || open.who.startsWith("~") || open.sent === null || now - open.sent < FLIGHT_MS ? undefined : !row ? "сессия убрана" : row.state === "failed" ? `сессия ${row.callsign} упала` : undefined;
+  const lost = !open?.who || open.who === "human" || open.who.startsWith("~") || open.sent === null || now - open.sent < FLIGHT_MS ? undefined : !row ? "сессии в проекте больше нет" : row.state === "failed" ? `сессия ${row.callsign} упала` : undefined;
   if (lost) {
     Object.assign(open!, { over: now, end: "lost", line: lost });
     put(p, c.n, { ops: [overOp(open!.k, "lost", lost, now)], lines: [{ text: lost, by: YARD, sys: true }], ...(c.tag === null ? { set: { over: now, end: "dropped", answer: `ответа не будет: ${lost}` } } : {}) }, now);
@@ -142,7 +142,7 @@ export function rest(w: World): (s: SessionRow) => { type: "session.stop" | "ses
   const { tree, sessions, open } = w, leads = new Set([...tree.of.values()].flatMap((g) => w.lead(g)?.serial ?? [])), named = new Set(w.def.tags.flatMap((t) => (t.lead ? t.name : [])));
   const hears = w.says.flatMap((s) => { const to = s.kind === "word" || s.kind === "news" ? hearer(w, open.find((f) => f.c.n === s.n), s) : undefined; return typeof to === "object" ? to.serial! : []; });
   const coming = new Set([...open.map((f) => unsent(f)?.who), ...w.unsaid.map((c) => c.asker).filter((who) => !down(bySerial(sessions, who))), ...hears]), asks = open.flatMap((f) => f.tasks.flatMap((t) => (t.kind === "ask" && t.over === null ? t.by : [])));
-  const needed = new Map<string, Full["c"] | undefined>([...sessions.map((s) => s.spec.under), ...open.map((f) => f.c.asker), ...asks].flatMap((x) => (x ? [[x, undefined]] : [])));
+  const needed = new Map<string, Full["c"] | undefined>([...w.above, ...open.map((f) => f.c.asker), ...asks].flatMap((x) => (x ? [[x, undefined]] : [])));
   for (const { c, tasks } of open) if (c.good === null) for (const t of tasks) if (t.who) needed.set(t.who, c);
   return (s) => {
     if (!s.serial || s.spec.project !== w.project || coming.has(s.serial) || held(s) || leads.has(s.serial) || named.has(s.spec.name) || (s.by !== YARD && s.by !== WORKSHOP)) return undefined;

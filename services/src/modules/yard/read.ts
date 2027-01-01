@@ -62,7 +62,7 @@ export const readHandlers: Bound[] = [
   handle(yardGet, async (i, ctx): Promise<Answer> => {
     const y = await yardIn(ctx, i.project ?? (i.ticket ? caseOf(i.ticket)?.project : undefined)), now = Date.now();
     if (i.ticket !== undefined) {
-      const at = caseOf(i.ticket), old = at ? undefined : i.ticket.startsWith("w") ? `${y.project}-${i.ticket}` : i.ticket, sessions = await y.sessions(), f = (at ? await casesBy(y, "n = ?", at.n) : await casesBy(y, "was = ?", old!)).at(-1);
+      const at = caseOf(i.ticket), old = at ? undefined : i.ticket.startsWith("w") ? `${y.project}-${i.ticket}` : i.ticket, sessions = await y.everyone(), f = (at ? await casesBy(y, "n = ?", at.n) : await casesBy(y, "was = ?", old!)).at(-1);
       // прежний тикет: стал делом — оно; закрыт до переезда — как был. Его хронология и часть для машин остались у него
       const past = f?.c.was ?? old, was = past && /-w[1-9]\d*$/.test(past) ? await former().past(ctx.env, ctx.fleet, y.project, past) : undefined;
       if (!f && !was) throw new Refusal("no_ticket", `дела ${i.ticket} нет: номер — y41, у прежнего тикета — w41`);

@@ -3,7 +3,7 @@
 import { askerOf, bySerial, caseOf, type SessionRow, type YardEnd, type YardWord } from "@sb/protocol";
 import type { Op } from "../../records.ts";
 import { type Shot, shots } from "../work/contract.ts";
-import { caseIn, cut, deedOf, type Full, fullOf, goalOf, OPEN, READ, type Say, type Seated, withMain, type Yard } from "./base.ts";
+import { caseIn, cut, deedOf, type Full, fullOf, goalOf, OPEN, ours, READ, type Say, type Seated, withMain, type Yard } from "./base.ts";
 import { isWork, next, opened } from "./flow.ts";
 import { pick, type Red, type Slot, type Want } from "./pick.ts";
 import { type Goal, numbersIn, placeOf } from "./tree.ts";
@@ -17,20 +17,20 @@ export const endsIn = (rows: StoredEnd[]) => new Map(rows.map((x) => [x.n, { ...
 /** Кого ждут на самом деле: дубль — это его основное, до конца цепочки. */
 export function mainOf(ends: Ends, n: number): number { const x = ends.get(n), to = x?.end === "dup" ? caseOf(x.links[0] ?? "")?.n : undefined; return to === undefined ? n : mainOf(ends, to); }
 
-/** told — что ведущим сказано; calls — обращения в пути; unsaid и says — ответы и слова, что ещё не отвезли; calm — до этого часа красным
+/** above — под кем стоит хоть одна сессия флота; told — что ведущим сказано; calls — обращения в пути; unsaid и says — ответы и слова, что ещё не отвезли; calm — до этого часа красным
  *  числам рук не дают. */
 export type World = Omit<Yard, "sessions"> & {
-  now: number; rev: number; calm: number; sessions: SessionRow[]; shot: ReadonlyMap<string, Shot>; open: Full[]; unsaid: Full["c"][]; says: Say[]; ends: Ends;
+  now: number; rev: number; calm: number; sessions: SessionRow[]; above: ReadonlySet<string>; shot: ReadonlyMap<string, Shot>; open: Full[]; unsaid: Full["c"][]; says: Say[]; ends: Ends;
   told: { who: string; key: string; first: number; at: number }[]; calls: ReadonlyMap<string, number>; lead: (g: Goal) => Seated | undefined;
 };
 export async function worldOf(y: Yard, now: number): Promise<World> {
   // сессии и снимки — раньше записей: решение держится на номере правки, а он читается вместе с делами
-  const [sessions, shot] = await Promise.all([y.sessions(), shots(y.env, y.fleet, y.project)]);
+  const [all, shot] = await Promise.all([y.everyone(), shots(y.env, y.fleet, y.project)]), sessions = all.filter((s) => ours(y, s));
   const [rev, def, told, calls, says, unsaid, ends, ...rows] = await y.d.batch([
     ["SELECT n FROM rev"], ["SELECT calm FROM def"], ["SELECT * FROM told"], ["SELECT * FROM calls"], ["SELECT * FROM says ORDER BY id"], ["SELECT * FROM cases WHERE over IS NOT NULL AND answer IS NOT NULL"],
     ENDS(y.project), ...READ(OPEN),
   ]) as unknown as [{ n: number }[], { calm: number }[], World["told"], { id: string; at: number }[], Say[], Parameters<typeof caseIn>[0][], StoredEnd[], ...Parameters<typeof fullOf>];
-  return { ...y, now, rev: rev[0]!.n, calm: def[0]!.calm, sessions, shot, open: fullOf(...rows), says, unsaid: unsaid.map(caseIn), ends: endsIn(ends), told, calls: new Map(calls.map((x) => [x.id, x.at])), lead: await y.leads(sessions) };
+  return { ...y, now, rev: rev[0]!.n, calm: def[0]!.calm, sessions, above: new Set(all.flatMap((s) => s.spec.under ?? [])), shot, open: fullOf(...rows), says, unsaid: unsaid.map(caseIn), ends: endsIn(ends), told, calls: new Map(calls.map((x) => [x.id, x.at])), lead: await y.leads(sessions) };
 }
 export const shown = (v: number): string => String(Number(v.toPrecision(6)));
 /** Взята ли цель: её главное число в цели. Числа нет или оно не снято — не взята. */

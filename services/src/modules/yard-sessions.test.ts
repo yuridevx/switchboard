@@ -501,4 +501,15 @@ describe("сессии", () => {
     await x.run(Date.now() + 20 * MIN);
     expect(x.row("build@laptop")).toMatchObject({ by: ".yard", spec: { project: "site" } });
   });
+  it("сессию с задачей перевели в другой проект: для этого её больше нет — слов ей не шлют, давшая и ведущая узнают сразу", async () => {
+    const H = "helper@laptop", x = await moored({}, [session(H, 6)]), at = Date.now(), errand = await x.does("root@laptop", { do: "task", to: H, title: "Посчитай прогоны" }), id = await x.does("root@laptop", { do: "case", title: "Обойти столб", to: H });
+    await x.run();
+    x.put(H, { spec: { ...x.row(H)!.spec, project: "other" } });
+    x.m.read.length = 0;
+    await x.does("root@laptop", { do: "say", ticket: id, line: "дверь не трогай" });
+    await x.run(at + 20 * MIN);
+    await x.run();
+    expect([x.m.read.filter((r) => r.to === H), (await x.get(errand)).end, (await x.get(id)).state]).toEqual([[], "dropped", "stuck"]);
+    expect(x.m.read.filter((r) => r.to === "root@laptop").map((r) => r.frame.text).join("\n")).toMatch(/Посчитай прогоны[^]*ответа не будет/);
+  });
 });
