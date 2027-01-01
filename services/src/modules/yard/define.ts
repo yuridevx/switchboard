@@ -76,14 +76,14 @@ export const defineHandlers: Bound[] = [
     const notes = [...notesFor(def), ...(await taken(y))], out = { commit: home.commit, goals: tree.of.size, numbers: Object.keys(def.numbers).length, ...(notes.length ? { notes } : {}) };
     if (!own && !i.move) return { ...out, plan: await plan(ctx, y, i.boards ?? {}) };
     // всё, что может отказать, — до смены модели: числа с подключениями тоже
-    const asks = await applying(ctx, project, def, home, "bad_yard");
-    // файл отправляет машина, и правка могла ещё не дойти: действует прежнее, и ответ так и говорит. Определение не пишут: сдвинулся бы его час, и строки о числах ждали бы нового снимка
-    if (!asks && was?.json === y.row.json && was.persist === (persist ?? null)) return { ...out, notes: [{ sign: "то же", text: `${YARD_FILE} тот же, что уже действует. Правила его только что — машина правку ещё не отправила: повтори через полминуты` }, ...notes] };
+    const asks = await applying(ctx, project, def, home, "bad_yard"), same = !asks && was?.json === y.row.json && was.persist === (persist ?? null);
     const put: Op = ["INSERT INTO def (one, repo, sha, at, by, json, persist, calm) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (one) DO UPDATE SET repo = ?1, sha = ?2, at = ?3, by = ?4, json = ?5, persist = ?6", place, home.commit, Date.now(), ctx.who.addr, y.row.json, persist ?? null, Date.now() + termsOf(tree.top).quiet], moved = own ? undefined : await move(ctx, y, i.boards ?? {}, put);
-    if (own) await p.d.run(...put);
-    // переехавшие сроки ждут и своей команды: правила часов у нового номера ещё нет
+    if (own && !same) await p.d.run(...put);
+    // переехавшие сроки ждут и своей команды: правила часов у нового номера ещё нет. И прежнее применение могло оборваться, едва записав определение: правила ставит повтор
     await whens(p, (await p.d.all<{ n: number; cond: string }>("SELECT n, cond FROM tasks WHERE over IS NULL AND cond IS NOT NULL")).map((t) => ({ n: t.n, cond: JSON.parse(t.cond) as WsWhen })));
     await callPass(p);
+    // файл отправляет машина, и правка могла ещё не дойти: действует прежнее, и ответ так и говорит. Определение не писали: сдвинулся бы его час, и строки о числах ждали бы нового снимка
+    if (same) return { ...out, notes: [{ sign: "то же", text: `${YARD_FILE} тот же, что уже действует. Правила его только что — машина правку ещё не отправила: повтори через полминуты` }, ...notes] };
     ctx.log.info("определение Верфи применено", { module: NAME, project, repo: place, commit: home.commit, by: ctx.who.addr, ...(moved ? { cases: moved.cases } : {}) });
     // сменились и дела, и словарь проекта: страницы перечитывают всё, что о нём знают
     ctx.after(changed(ctx, NAME));

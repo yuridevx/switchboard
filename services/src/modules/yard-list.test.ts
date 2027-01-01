@@ -2,6 +2,7 @@
 // чьё: вопрос владельца 1 янв. 2027 — что делает куча сессий внизу списка, где у всех десяти имя «работник: весь проект» (y61); остальное — y20 и y36, нашла ведущая проекта.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { records } from "../records.ts";
+import { drop, list } from "./clock/contract.ts";
 import { basePassword } from "../../test/workshop.ts";
 import { FILE, HOUR, MIN, moored, read, session, type Site, YURI } from "../../test/yard.ts";
 
@@ -92,6 +93,19 @@ describe("мелочи первого дня", () => {
     await x.run(Date.now() + HOUR);
     await notes();
     expect(await at()).toBe(was);
+  });
+  // чьё: совет 1 янв. 2027, Opus — применение оборвалось, едва записав определение: правил часов нет, а повтор того же файла их не ставил
+  it("определение записано, а до часов дело не дошло: повтор того же файла ставит и проход, и команду срока", async () => {
+    const x = await moored(), id = await x.does(R, { do: "case", title: "Забор" }), rules = async () => (await list(x.s.env, x.s.fleet, "yard/site/")).map((t) => t.id).filter((t) => /pass$|when\//.test(t));
+    await x.run();
+    await x.does(W, { do: "say", ticket: id, line: "жду сборку", in: "3h", or: "сниму", when: { run: "build", for: "10s", every: "5m" } });
+    await x.run();
+    const had = await rules();
+    expect(had).toEqual(expect.arrayContaining(["yard/site/pass", `yard/site/when/${id.split("-y")[1]}`]));
+    await drop(x.s.env, x.s.fleet, { prefix: "yard/site/" });
+    expect(await rules()).toEqual([]);
+    expect(x.need<Said>(await x.apply()).notes?.some((n) => n.sign === "то же")).toBe(true);
+    expect((await rules()).sort()).toEqual(had.sort());
   });
   // чьё: «нет» приёмки y36, 1 янв. 2027 — тот же yard.json, и новый текст запроса не применялся, сколько ни повторяй
   it("сменился только файл запроса числа — в книге новый текст, ответ о «том же» молчит, и снимок нужен новее этой смены", async () => {
