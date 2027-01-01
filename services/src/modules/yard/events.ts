@@ -40,19 +40,23 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: HookEvent):
   if (!e.key && e.links?.length) { const ns = await stir(y, new Set(e.links.map((l) => prOf(l) ?? l)), first, e.by, { no: first }); if (ns.length) return { id: caseId(y.project, ns[0]!) }; }
   return { id: (await landed(y, tag, { key: e.key ?? `hook/${e.name}`, title: first, text: e.text, links: e.links, by: e.by })).id };
 }
+/** Правки, названные в словах, — целиком: #7 — не часть #70. */
+const namedIn = (words: string): string[] => words.match(/[A-Za-z0-9-]+\/[\w.-]+#[1-9]\d*/g) ?? [];
 /** Дела с этой правкой: строка в хронологию; строку «готово» о ней спрашивают сейчас, а названо no — она отвечает «нет» этими словами, хотя бы до неё ещё не дошли: идёт приёмка
  *  или проверка. Строки нет или работник ещё не сдал — слово делу. Кто ждёт саму правку, поставив себе час, — будят раньше него: решилось (over) или сломалось. */
 async function stir(y: Yard, prs: ReadonlySet<string>, text: string, by: string, { no, over }: { no?: string; over?: boolean }): Promise<number[]> {
   const its = ({ c }: Full) => c.over === null && c.links.some((l) => prs.has(prOf(l) ?? l)), all = (await casesBy(y, `${OPEN} AND links <> '[]'`)).filter(its);
+  // «нет» о правках — по строке на событие, и в каждой названа своя: слили её или закрыли — снято сказанное о ней, а о другой остаётся
+  const words = no?.replace(/\s+/g, " "), event = words && (namedIn(words).some((pr) => prs.has(pr)) ? words : `${[...prs].join(", ")}: ${words}`);
   const landed: number[] = [], lead = all.length ? await y.leads(await y.sessions()) : undefined;
   for (const { c: { n } } of all) if (await revise(y, n, (f, now) => {
     if (!its(f)) return undefined;
     const sent = sentAt(f), open = opened(f), { ready, answers } = deedOf(y.tree, f), rows = isWork(open) ? [] : ready.flatMap((l): Op[] => {
-      const row = keyOf(l), a = answers.get(row), had = a?.word === "no" && a.at >= sent ? a.text : "";
+      const row = keyOf(l), a = answers.get(row), had = a?.word === "no" && a.at >= sent ? a.text.split("\n") : [];
       if (askerOf(l.ask).kind !== "pr" || (a?.word === "yes" && a.at >= sent)) return [];
-      // правку слили или закрыли — снято сказанное о ней; «нет» о другой правке дела остаётся со своими словами
-      const other = had.split("; ").filter((x) => ![...prs].some((pr) => x.includes(pr))).join("; ");
-      return no ? [answerOp(n, row, answered(a, "no", had.includes(no) ? had : [had, no].filter(Boolean).join("; ").slice(-1_000), now, sent))] : a ? [answerOp(n, row, other ? { ...a, text: other } : { ...a, at: 0 })] : [];
+      if (event) return [answerOp(n, row, answered(a, "no", [...had.filter((x) => x !== event), event].slice(-12).join("\n"), now, sent))];
+      const other = had.filter((x) => !namedIn(x).some((pr) => prs.has(pr))).join("\n");
+      return a ? [answerOp(n, row, other ? { ...a, text: other } : { ...a, at: 0 })] : [];
     });
     const waits = f.c.tag === null && open?.who === f.c.asker && (over || !!no) ? [soonOp(open, text, now)] : [];
     return { lines: [{ text, by, sys: true }], ops: [...rows, ...waits, ...(no && !rows.length && !waits.length ? wordOps(y, f, "word", `${caseId(y.project, n)}: ${no}`, now, { lead: lead?.(goalOf(y.tree, f.c.tag))?.serial }) : [])] };

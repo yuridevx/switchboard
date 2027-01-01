@@ -86,24 +86,26 @@ describe("слова GitHub и CI", () => {
     expect(x.heard().filter((h) => h.to === W)).toEqual([{ to: W, text: expect.stringMatching(/обходи справа[^]*столб стоит[^]*failure[^]*ревью просит тест[^]*обходи слева/) }]);
   });
   // чьё: случайная проба 1 янв. 2027
-  it("у дела две правки: о первой ревью просит исправить, а вторую слили — слова ревью доходят; слили и первую — спрашивают снова", async () => {
+  it("у дела две правки: слили одну — сказанное о ней снято целиком, а слова ревью о другой доходят; номер сверяют весь: #7 — не #70", async () => {
     const x = await moored({ ready: [{ text: "0 блокеров", ask: "session" }, PR] }), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" }), event = (n: number, outcome: string, text = "") => pr(x.s.env, x.outside, x.s.fleet, "site", { repo: "team/site", pr: `team/site#${n}`, outcome, text, by: "rev" } as Parameters<typeof pr>[4], `t${n}`);
+    const judged = async () => { await x.does("site-y1-judge@laptop", { do: "done", ticket: id }); await x.run(); };
     await x.run();
-    await x.does(W, { do: "done", ticket: id, line: "готово", links: ["team/site#7", "team/site#8"] });
+    await x.does(W, { do: "done", ticket: id, line: "готово", links: ["team/site#7", "team/site#70"] });
     await x.run();
-    await event(7, "changes", "нужен тест");
-    await event(8, "merged");
+    await event(70, "changes", "нужен тест;\nи имя");
+    await event(7, "changes", "почини вход; и выход");
+    await event(7, "merged");
     x.heard();
-    await x.does("site-y1-judge@laptop", { do: "done", ticket: id });
-    await x.run();
-    expect(x.heard()).toEqual([{ to: W, text: expect.stringMatching(/«правка слита» — «нет»: .*site#7 ревью просит правок.*нужен тест/) }]);
-    for (const n of [7, 8]) x.prs.set(n, () => ({ state: "closed", merged: true, merged_at: new Date().toISOString() }));
+    await judged();
+    const [heard] = x.heard();
+    expect(heard).toEqual({ to: W, text: expect.stringMatching(/«правка слита» — «нет»: .*site#70 ревью просит правок.*нужен тест; и имя/) });
+    expect(heard!.text).not.toMatch(/почини вход|и выход/);
+    for (const n of [7, 70]) x.prs.set(n, () => ({ state: "closed", merged: true, merged_at: new Date().toISOString() }));
     await x.does(W, { do: "done", ticket: id, line: "добавила тест" });
     await x.run();
-    await event(7, "changes", "ещё одно");
-    await event(7, "merged");
-    await x.does("site-y1-judge@laptop", { do: "done", ticket: id });
-    await x.run();
+    await event(70, "changes", "ещё одно; и ещё");
+    await event(70, "merged");
+    await judged();
     expect((await x.get(id)).end).toBe("done");
   });
   it("судят замысел, а о правке ревью уже просит исправить: замысел вернули — работница слышит о том и о другом", async () => {
