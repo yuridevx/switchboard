@@ -19,6 +19,15 @@ const WAYS = (id: string) => [
   `Сделала — yard_do {do: "done", ticket: "${id}", line: что вышло, links: правка — "владелец/репозиторий#номер" или "владелец/репозиторий@коммит"; правки не было — []}. В описании запроса — строка «Закрывает: ${id}». Не выходит — no: true, а в line — почему.`,
   `Ждёшь — yard_do {do: "say", ticket: "${id}", line, in, or}: в час разбудят. Кусок другой сессии — {do: "task", to, title, gist}: твоя задача подождёт её ответа.`,
 ].join("\n");
+/** Сколько знаков сессия прочтёт одним ответом: длиннее Claude Code кладёт файлом, а Codex и agy обрезают. */
+export const WHOLE = 40_000;
+export const wholeBy = (id: string): string => `yard_get {ticket: "${id}", full: true}`;
+/** Конец текста, который займёт в ответе не больше room знаков; gone — сколько знаков начала не вошло. */
+export const newest = (text: string, room: number): { text: string; gone: number } => {
+  // кавычки и концы строк в ответе занимают вдвое: лишнее считается по концу, а не по всему тексту
+  const end = text.slice(text.length - Math.min(text.length, Math.max(0, Math.floor(room)))), last = end.slice(Math.max(0, Math.ceil(JSON.stringify(end).length - room)));
+  return { text: last, gone: text.length - last.length };
+};
 /** Строка хронологии: sys — написала служба. */
 export type Past = { by: string; text: string; sys: number };
 /** Сколько последних строк службы несёт задача новому работнику; сказанное людьми и сессиями он получает всё: слово ведущей доходит до той, кто делает дело. */

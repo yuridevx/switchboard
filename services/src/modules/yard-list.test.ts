@@ -1,9 +1,11 @@
 // Работницы «Верфи» в списке сессий: имя называет дело, под корневой их держит одна папка, принявшая уходит. Здесь же мелочи первого дня, до переезда следующего проекта.
 // чьё: вопрос владельца 1 янв. 2027 — что делает куча сессий внизу списка, где у всех десяти имя «работник: весь проект» (y61); остальное — y20 и y36, нашла ведущая проекта.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { YardCase } from "@sb/protocol";
 import { records } from "../records.ts";
 import { drop, list } from "./clock/contract.ts";
-import { basePassword } from "../../test/workshop.ts";
+import { basePassword, shopDb } from "../../test/workshop.ts";
+import { post, shop } from "../../test/yard-shop.ts";
 import { FILE, HOUR, MIN, moored, read, session, type Site, YURI } from "../../test/yard.ts";
 
 const R = "root@laptop", W = "site-y1@laptop", J = "site-y1-judge@laptop", H = "helper@laptop", FOLDER = "site-hands@laptop", CLEAN = { text: "0 блокеров", ask: "session" };
@@ -201,5 +203,50 @@ describe("мелочи первого дня", () => {
     await x.run();
     const seen = async (o: object) => x.need<{ cases: { id: string; state: string }[] }>(await x.s.ask("yard.get", { project: "site", ...o })).cases.map((c) => [c.id, c.state]);
     expect([await seen({ tag: "project" }), await seen({})]).toEqual([[[ids[0], "go"], [ids[2], "next"], [ids[1], "wait"]], [[ids[0], "go"], [ids[2], "next"]]]);
+  });
+});
+
+// чьё: замер ведущей 1 янв. 2027 — дело y15 отвечало 161 тысячей знаков и ложилось файлом; у POE2 тикет w5939 — 247 тысяч в части для машин и 136 в хронологии
+describe("дело с длинной историей", () => {
+  const LONG = 40_000, rows = (n: number) => Array.from({ length: n }, (_, i) => `замер ${i}: "дошёл" до двери\n`).join("");
+  /** Тикет мастерской с историей прямо в её базе: словами такую набирали неделю. */
+  const grown = async (x: Site, ticket: string, machine: string, lines: number) => {
+    const n = Number(ticket.split("-w")[1]);
+    await shopDb(x.s).run("UPDATE tickets SET machine = ? WHERE n = ?", machine, n);
+    await shopDb(x.s).run("WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM k WHERE i < ?) INSERT INTO lines (n, at, by, text, sys) SELECT ?, i, 'coder@laptop', 'строка ' || i || ' ' || ?, 0 FROM k", lines, n, "о двери ".repeat(25));
+  };
+  const answer = async (x: Site, ticket: string, o: object = {}) => x.need<{ more?: string; case: YardCase }>(await x.s.ask("yard.get", { project: "site", ticket, ...o }));
+  it.each([["длинно всё", 6_000, 600], ["длинна часть для машин", 6_000, 3], ["длинна хронология", 2, 600]])("%s — ответ до 40 тысяч знаков: конец на месте, о начале сказано, сколько его, и full отдаёт всё", async (_, size, lines) => {
+    const x = await shop(), open = await post(x, R, { title: "Герой стоит у двери" }), shut = await post(x, R, { title: "Старое" }), machine = rows(size);
+    for (const t of [open, shut]) await grown(x, t, machine, lines);
+    x.need(await x.s.ask("board.do", { do: "close", ticket: shut, outcome: "dropped", line: "не нужно" }));
+    x.need(await x.apply({ move: true }));
+    const { id } = await x.get(open);
+    await x.does(R, { do: "say", ticket: id, line: "дверь перекрасили", machine: "свежий замер" });
+    for (const [t, last, line] of [[id, `${machine}\nсвежий замер`, "дверь перекрасили"], [shut, machine, "не нужно"]] as const) {
+      const a = await answer(x, t), whole = await answer(x, t, { full: true }), { machine: part = "", lines: some } = a.case;
+      expect([whole.more, whole.case.machine, whole.case.lines.length > lines]).toEqual([undefined, last, true]);
+      expect(JSON.stringify(a).length).toBeLessThanOrEqual(LONG);
+      expect(JSON.stringify(a).length).toBeGreaterThan(LONG - 1_000);
+      expect([last.endsWith(part), part.length > 0, whole.case.lines.slice(-some.length), some.at(-1)!.text]).toEqual([true, true, some, expect.stringContaining(line)]);
+      const gone = [last.length - part.length, whole.case.lines.length - some.length];
+      expect(a.more).toBe(`здесь свежее, а раньше — ещё ${[gone[0] && `${gone[0]} знаков machine`, gone[1] && `${gone[1]} строк lines`].filter(Boolean).join(" и ")}: yard_get {ticket: "${a.case.id}", full: true}`);
+    }
+  });
+  it("короткое дело приходит целиком, и говорить о начале нечего", async () => {
+    const x = await shop(), t = await post(x, R, { title: "Герой стоит у двери" });
+    await grown(x, t, rows(100), 20);
+    x.need(await x.apply({ move: true }));
+    expect(await answer(x, t)).toEqual(await answer(x, t, { full: true }));
+  });
+  it("новая работница получает конец прежнего тикета и слово, чем прочесть начало", async () => {
+    const x = await shop(), t = await post(x, R, { title: "Герой стоит у двери" }), machine = rows(6_000);
+    await grown(x, t, machine, 3);
+    x.need(await x.apply({ move: true }));
+    await x.run(Date.now() + 2 * HOUR);
+    const { id } = await x.get(t), text = read(x, `${id}@laptop`);
+    expect(text.length).toBeLessThan(LONG);
+    expect(text).toContain(machine.slice(-15_000));
+    expect(text).toMatch(new RegExp(`ещё \\d+ знаков, — yard_get \\{ticket: "${id}", full: true\\}`));
   });
 });
