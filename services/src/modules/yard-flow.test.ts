@@ -128,6 +128,9 @@ describe("ход дела", () => {
   it("словами: кто сейчас занят делом и чего оно ждёт", () => {
     const of = (o: Parameters<typeof deed>[0], now = 200) => { const x = seen(deed(o), now); return [x.state, x.stage, x.line?.text]; };
     expect(of({ ready: [A] })).toEqual(["next", "work", undefined]);
+    // ждёт другого дела, а само не начато: ни работы, ни приёмки ещё не было
+    const C = line("кончено y2", "y2"), P = line("замысел", "session", { plan: true });
+    expect([of({ ready: [C] }), of({ ready: [C], answers: { [keyOf(C)]: said("early") } }), of({ ready: [C], answers: { [keyOf(C)]: said("no") } }), of({ ready: [P, C], answers: { [keyOf(C)]: said("early") } })]).toEqual([["wait", "work", C.text], ["wait", "work", C.text], ["stuck", "work", C.text], ["wait", "plan", C.text]]);
     expect(of({ ready: [A], tasks: [task()] })).toEqual(["go", "work", undefined]);
     expect(of({ ready: [B], tasks: [done(50), task({ kind: "judge", row: keyOf(B) })] })).toEqual(["go", "judge", B.text]);
     expect(of({ ready: [B], tasks: [done(50), task({ kind: "ask", row: keyOf(B) })] })).toEqual(["you", "judge", B.text]);

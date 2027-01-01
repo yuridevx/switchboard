@@ -68,6 +68,7 @@ function casesOf(T: number): Full[] {
     c(21, "cities", "Вовремя · Тверь", "go", "делает", { stage: "work", who: `${P}y21${AT}`, ready: [ready("Вовремя · Тверь: ≥ 90 %", "number:cities/Тверь")] }),
     c(22, "project", "Новая главная", "you", "ждёт вас: главная нравится", { stage: "judge", ready: [ready("главная нравится", "human")], tasks: [did("do", `${P}y22${AT}`, "сделай дело", over("done", "главная собрана: поиск сверху, под ним заказы недели", 1)), did("ask", HUMAN, "главная нравится")], ask: { question: 32, text: "главная нравится", accept: true, said: "заказы недели — только свои" } }),
     c(23, "delivery", "Ночью заказ терялся между сменами", "watch", "под присмотром", { stage: "watch", till: T + 2 * DAY }), c(24, "delivery", "Курьер ждал оплату у двери", "over", "сделано", { end: "done", moved: T - 4 * HOUR }), c(25, "search", "Пустая выдача без подсказки", "over", "сделано", { end: "done", moved: T - 6 * HOUR }), c(26, "project", "Кнопка «Купить» на телефоне", "over", "сделано", { end: "done", moved: T - 9 * HOUR }),
+    c(28, "pay", "Чек приходит на почту", "wait", "отложено", { stage: "work", till: T + 2 * DAY }),
     c(27, undefined, "Посчитай возвраты за неделю", "go", "у исполнителя", { was: `${P}w9`, asker: `delivery${AT}`, who: `pay${AT}` }),
   ];
 }

@@ -61,10 +61,10 @@ export function Asked({ on, a, more, here }: { on: YardOn; a: YardAsk; /** ск�
 
 const ICON: Record<YardWord, ReactNode> = { yes: <IconCheck size={14} stroke={2.6} />, no: <IconX size={14} stroke={2.6} />, early: null };
 const Bullet = ({ word }: { word: YardWord | "go" | "next" }) => <i className={`gl-dot ${word}`}>{word === "yes" || word === "no" ? ICON[word] : null}</i>;
-/** Ступени дела: пройденные залиты, нынешняя — в его цвете, дальше пусто; замысла нет — места под него не видно. */
+/** Ступени дела: пройденные залиты, нынешняя — в его цвете, дальше пусто; замысла нет — места под него не видно. Ждёт часа или другого дела — его не делают; сняли — ничего не пройдено. */
 function Steps({ d }: { d: YardRow }) {
-  const at = d.state === "over" ? STAGES.length : STAGES.findIndex(([s]) => s === d.stage), tone = d.state === "you" || d.state === "stuck" ? "ask" : d.state === "next" ? undefined : d.state === "watch" ? "past watch" : "go";
-  return <span className="gl-steps" role="img" aria-label={`ступень: ${STAGES[at]?.[1] ?? "готово"}`}>{STAGES.map(([s], i) => <i key={s} className={!i && !d.plan ? "none" : i < at ? "past" : i === at ? tone : undefined} />)}</span>;
+  const at = d.end ? (d.end === "done" ? STAGES.length : -1) : STAGES.findIndex(([s]) => s === d.stage), tone = d.state === "you" || d.state === "stuck" ? "ask" : d.state === "next" || (d.state === "wait" && d.stage !== "judge") ? undefined : d.state === "watch" ? "past watch" : "go";
+  return <span className="gl-steps" role="img" aria-label={`ступень: ${STAGES[at]?.[1] ?? d.step}`}>{STAGES.map(([s], i) => <i key={s} className={!i && !d.plan ? "none" : i < at ? "past" : i === at ? tone : undefined} />)}</span>;
 }
 const TASK = { plan: "замысел", do: "работа", judge: "приёмка", ask: "вопрос вам" };
 /** Дело целиком: по чему его примут, кто что сделал и что о нём сказали. */
@@ -92,7 +92,7 @@ function DeedRow({ on, d, open, flip, far }: { on: YardOn; d: YardRow; open: boo
   useEffect(() => { if (open) box.current!.scrollIntoView({ block: "center" }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div ref={box} className={`gl-deed${open ? " open" : ""}`} data-deed={d.id}>
-      <button type="button" className="gl-line" aria-expanded={open} onClick={flip}><span className="gl-title">{d.title}{far && <mark>{far}</mark>}</span><Steps d={d} /><span className={`gl-step ${d.state}`}>{d.step}</span><span className="gl-who">{d.who && d.who !== HUMAN ? nameOf(d.who) : ""}</span><span className="gl-when">{ago(d.moved, on.now)}</span></button>
+      <button type="button" className="gl-line" aria-expanded={open} onClick={flip}><span className="gl-title">{d.title}{far && <mark>{far}</mark>}</span><Steps d={d} /><span className={`gl-step ${d.end ?? d.state}`}>{d.step}</span><span className="gl-who">{d.who && d.who !== HUMAN ? nameOf(d.who) : ""}</span><span className="gl-when">{ago(d.moved, on.now)}</span></button>
       {open && (c ? <More on={on} c={c} me={d} /> : got.error ? <Failed error={got.error} retry={() => void got.refetch()} /> : <div className="gl-more" />)}
     </div>
   );
@@ -203,5 +203,5 @@ export function Goals({ on, map }: { on: YardOn; map?: string }) {
 /** Работа без цели на странице: поручение, вопрос или дело, которое кончилось давно. */
 function Lone({ on, id, d }: { on: YardOn; id: string; d?: YardRow }) {
   const got = useCall(yardGet, { project: on.project, ticket: id }), c = got.data?.case;
-  return got.error ? <Failed error={got.error} retry={() => void got.refetch()} /> : c ? <div className="gl-deeds"><div className="gl-deed open"><div className="gl-line"><span className="gl-title">{c.title}</span><Steps d={d ?? c} /><span className={`gl-step ${c.state}`}>{c.step}</span><span className="gl-who">{c.who && c.who !== HUMAN ? nameOf(c.who) : ""}</span><span className="gl-when">{ago(c.moved, on.now)}</span></div><More on={on} c={c} me={d ?? c} /></div></div> : <div className="sh-wait" />;
+  return got.error ? <Failed error={got.error} retry={() => void got.refetch()} /> : c ? <div className="gl-deeds"><div className="gl-deed open"><div className="gl-line"><span className="gl-title">{c.title}</span><Steps d={d ?? c} /><span className={`gl-step ${c.end ?? c.state}`}>{c.step}</span><span className="gl-who">{c.who && c.who !== HUMAN ? nameOf(c.who) : ""}</span><span className="gl-when">{ago(c.moved, on.now)}</span></div><More on={on} c={c} me={d ?? c} /></div></div> : <div className="sh-wait" />;
 }

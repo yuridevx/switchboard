@@ -86,6 +86,20 @@ describe("дело", () => {
     fireEvent.click(screen.getByRole("link", { name: "Доставка" }));
     expect(all('[data-deed="lavka-y14"] mark').map((x) => x.textContent)).toEqual(["Курьеры"]);
   });
+  // чьё: осмотр рабочего после переезда, 1 янв. 2027 — отложенное стояло «в работе», снятое — зелёным
+  it("ступени говорят правду: отложенное не делают, у снятого ничего не пройдено и «снято» не зелёное, сделанное — всё", async () => {
+    const steps = (n: number) => [all(`[data-deed="lavka-y${n}"] .gl-steps i`).map((x) => x.className), all(`[data-deed="lavka-y${n}"] .gl-step`).map((x) => x.className), document.querySelector(`[data-deed="lavka-y${n}"] .gl-steps`)?.getAttribute("aria-label")];
+    open(`${HOME}/goals?d=lavka-y28`);
+    await seen(".gl-more");
+    expect(steps(28)).toEqual([["none", "", "", ""], ["gl-step wait"], "ступень: работа"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Не нужно" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Снять" }));
+    await waitFor(() => expect(steps(28)).toEqual([["none", "", "", ""], ["gl-step dropped"], "ступень: снято"]));
+    document.body.innerHTML = "";
+    open(`${HOME}/goals?d=lavka-y24`);
+    await seen(".gl-more");
+    expect(steps(24)).toEqual([["none", "past", "past", "past"], ["gl-step done"], "ступень: сделано"]);
+  });
   it("поручение и давно законченное — без цели: одно на странице", async () => {
     open(`${HOME}/goals?d=lavka-y27`);
     await seen(".gl-more");
