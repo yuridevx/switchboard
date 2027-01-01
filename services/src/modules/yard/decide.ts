@@ -49,7 +49,7 @@ export function hearer(w: Pick<World, "sessions" | "project" | "now">, f: Full |
   const t = f && opened(f), look = (since: number): number => w.now + Math.max(1_000, w.now - since);
   if (s.kind === "word" || s.kind === "note") {
     // поручение кончилось раньше, чем слово дошло, а давшая вправе вернуть его той же сессии: сутки оно ждёт
-    if (!f && !s.who && w.now - s.at < DAY) return Infinity;
+    if (s.back && !s.who && w.now - s.at < DAY) return Infinity;
     // приёмщице — пока принимает она
     if (!f || (s.who && (t?.kind !== "judge" || (t.who !== s.who && seatName(w.project, f, t) !== s.who)))) return undefined;
     if (!t || t.sent === null || (!s.who && !isWork(t))) return Infinity;

@@ -270,7 +270,7 @@ export async function add({ d }: Pick<Place, "d">, c: Parameters<typeof addOps>[
 
 /** Слова о деле. Той, кто его делает: word — ведущей, человека и GitHub, его читают раньше, чем действуют; note — соседа, к сведению. stop — той, чью задачу сняли. news — вести
  *  самой сессии: ведущей, спросившей, ждущей; они дойдут и после конца дела. */
-export type Say = { id: number; n: number; who: string; kind: "word" | "note" | "stop" | "news"; text: string; at: number };
+export type Say = { id: number; n: number; who: string; kind: "word" | "note" | "stop" | "news"; text: string; at: number; /** поручение n кончено, и его ещё могут вернуть */ back?: number };
 /** Везёт их проход; who — не сессия: говорить некому, и строку он снимет. */
 export const sayOp = (n: number, who: string, kind: Say["kind"], text: string, now: number): Op => ["INSERT INTO says (n, who, kind, text, at) VALUES (?, ?, ?, ?, ?)", n, who, kind, text, now];
 
