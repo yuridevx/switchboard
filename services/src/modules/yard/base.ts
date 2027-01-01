@@ -160,8 +160,8 @@ export async function claim(p: Place, sessions: SessionRow[], cases: Full[]): Pr
   });
   if (ops.length) await p.d.batch([...ops, BUMP]);
 }
-/** Дела, чьи задачи ещё не отвезены. */
-export const UNSENT = "n IN (SELECT n FROM tasks WHERE over IS NULL AND sent IS NULL)";
+/** Дела, о чьих задачах машина ещё не сказала последнего: не отвезены или взяты, а прочли ли их, неизвестно. */
+export const COMING = `n IN (SELECT n FROM tasks WHERE over IS NULL AND (sent IS NULL OR told = ${UNREAD}))`;
 export const goalOf = ({ of, top }: Tree, tag: string | null): Goal => (tag && of.get(tag)) || top;
 
 /** Правка дела: поля, новые строки хронологии и записи рядом — задачи, ответы. */
@@ -173,6 +173,8 @@ export const editOps = (n: number, e: Edit, now: number): Op[] => {
   const set = { ...e.set, moved: now, rev: newId("y") };
   return [[`UPDATE cases SET ${Object.keys(set).map((k) => `${k} = ?`).join(", ")} WHERE n = ?`, ...Object.values(set).map(stored), n], ...lineOps(n, e.lines ?? [], now), ...(e.ops ?? [])];
 };
+/** Час правки прочитанного дела — позже каждой его задачи: сказанное о ней не должно выйти сказанным до неё, хотя бы проход и правку записали в один миг или по разным часам. */
+export const after = ({ tasks }: Pick<Full, "tasks">): number => Math.max(Date.now(), ...tasks.map((t) => t.at + 1));
 /** Записать правку прочитанного дела. Ответ — прошла ли: дело сменилось с чтения — не пишется ничего. */
 export async function edit({ d }: Pick<Place, "d">, c: Pick<Case, "n" | "rev">, e: Edit, now: number): Promise<boolean> {
   return "rows" in (await d.batchUnless(["SELECT 1 FROM cases WHERE n = ? AND rev <> ?", c.n, c.rev], [...editOps(c.n, e, now), BUMP]));
@@ -180,7 +182,7 @@ export async function edit({ d }: Pick<Place, "d">, c: Pick<Case, "n" | "rev">, 
 /** Правка дела n по событию: второй раз его не пришлют, поэтому дело, которое сменилось с чтения, читают и решают снова. change вернул пусто — править нечего. Ответ — легла ли. */
 export async function revise(p: Place, n: number, change: (f: Full, now: number) => Edit | undefined): Promise<boolean> {
   for (let i = 0; i < 9; i++) {
-    const [f] = await casesBy(p, "n = ?", n), now = Date.now(), e = f && change(f, now);
+    const [f] = await casesBy(p, "n = ?", n), now = f ? after(f) : 0, e = f && change(f, now);
     if (!e || (await edit(p, f.c, e, now))) return !!e;
   }
   p.w.log.warn("событие в дело не легло: его всё время правят", { module: NAME, fleet: p.fleet, project: p.project, case: caseId(p.project, n) });
