@@ -1,6 +1,6 @@
 /// <reference types="node" />
 // Сценарии плана тестов страницы — разговор: шаг отката, очистка, машина без связи, отложенный ответ на вопрос.
-import { answer, CallError, CHATGPT, CLAUDE, GEMINI, isRecord, KIMI, sessionHistory, sessionRewind, sessionWatch, type TalkRecord, visible } from "@sb/protocol";
+import { answer, CallError, CHATGPT, CLAUDE, GEMINI, isRecord, KIMI, sessionHistory, sessionRewind, sessionWatch, visible } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act as flush, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -201,12 +201,12 @@ describe("шаг отката", () => {
       // процесс сменился посреди хода: конца у хода нет, а следующее сообщение начинает новый
       say("начало 4", T), { kind: "mark", what: "open", harness: "agy", way: "history", at: T }, say("начало 5", T), reply([text("идёт")], T), say("вставка 5", T),
     ];
-    const records = seated(talk, c).filter(isRecord) as TalkRecord[], real = apiModule.api.call.bind(apiModule.api);
+    const records = seated(talk, c).filter(isRecord), real = apiModule.api.call.bind(apiModule.api);
     vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o: any) => (def === sessionHistory ? Promise.resolve({ talk: `talk-${c}`, records: visible(records), cut: false }) : def === sessionWatch ? Promise.resolve({ seq: records.length }) : real(def, input, o))) as never);
-    mock.setRow(c, { spec: { ...mock.state.sessions[c]!.spec, key } });
+    mock.setRow(c, { spec: { ...mock.state.sessions[c].spec, key } });
     talkAt(c);
     await screen.findByText("вставка 5");
-    const at = (word: string) => [...document.querySelectorAll(".me, .pcard")].filter((x) => within(x as HTMLElement).queryByRole("button", { name: word })).map((x) => /(начало|вставка) \d/.exec(x.textContent!)![0]);
+    const at = (word: string) => [...document.querySelectorAll<HTMLElement>(".me, .pcard")].filter((x) => within(x).queryByRole("button", { name: word })).map((x) => /(начало|вставка) \d/.exec(x.textContent)![0]);
     const all = records.flatMap((r) => (r.kind === "in" ? [r.text] : []));
     expect(at("Откатить сюда")).toEqual(mid ? all : all.filter((w) => w.startsWith("начало")));
     expect(at("Форк отсюда")).toEqual(all);
