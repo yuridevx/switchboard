@@ -32,6 +32,8 @@ export function decide(w: World): Plan {
     log(kind, n, text, data = {}) { p.logs.push({ kind, n, text, data }); },
   };
   for (const f of w.open) step(w, f, p);
+  // ответ родился в этом же проходе: его везут, и ждущая нужна, пока не услышит
+  w.unsaid.push(...w.open.flatMap(({ c }) => (c.over !== null && c.asker ? [c] : [])));
   w.open = w.open.filter((f) => f.c.over === null);
   hands(w, p);
   for (const f of w.open) carry(w, f, p);

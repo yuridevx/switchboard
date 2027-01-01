@@ -253,6 +253,17 @@ describe("сессии", () => {
       await x.run(at + 102 * MIN);
       expect(x.row(W)).toBeUndefined();
     });
+    // чьё: случайная проба 1 янв. 2027 — убирали тем же проходом, каким приходил час, и говорить было уже некому
+    it.each([["свой час", { to: W, title: "проверить выкладку", in: "3h", or: "проверю выкладку" }, "час пришёл: проверю выкладку"], ["молчание человека", { to: "human", title: "Стереть старое?", in: "3h", or: "не стираю" }, "человек не возразил"]])("ждёт: %s — сначала ей скажут, потом она уйдёт", async (_what, ask, words) => {
+      const { x, at } = await ended((y) => y.does(W, { do: "task", ...ask }));
+      await x.run(at + 2 * HOUR);
+      expect(x.row(W)?.state).toBe("stopped");
+      x.heard();
+      await x.run(at + 3 * HOUR + MIN);
+      expect([x.row(W)?.state, x.heard()]).toEqual(["idle", [{ to: W, text: expect.stringContaining(words) }]]);
+      await x.run(at + 3 * HOUR + 12 * MIN);
+      expect(x.row(W)).toBeUndefined();
+    });
     // чьё: замечание совета 1 янв. 2027, второй круг
     it("с ней говорил человек и не отпустил — уложена через час тишины, а не убрана; отпустил — ушла", async () => {
       const { x, at } = await ended(async (y) => y.put(W, { humanAt: Date.now(), last: Date.now(), spec: { ...y.row(W)!.spec, human: YURI } })), spec = x.row(W)!.spec;
