@@ -699,6 +699,8 @@ describe("ввод, который ход Codex не взял", () => {
   /** Сколько раз слово дошло до модели — ходом или вводом в ход. */
   const got = (word: string) => [...st!.codex(CS).turns, ...st!.codex(CS).steers].flatMap((t) => t.input).filter((i) => i.text?.includes(word)).length;
   const session = () => st!.kernel.sessions.get(CS)!, asked = () => st!.codex(CS).of("turn/steer").length;
+  /** Host закрывается: шагов движка ядро больше не разбирает, в базе — только отметка «отдаётся». */
+  const deaf = () => void ((session() as any).step = () => {});
   const send = async (text: string) => expect((await st!.request("message", { to: CS, text }, PULT)).ok).toBe(true);
   async function compacting(): Promise<void> {
     await fleet();
@@ -756,11 +758,12 @@ describe("ввод, который ход Codex не взял", () => {
   });
 
   // чьё: тикет pmx6r0757-w1741; проба 1 янв. 2027 на настоящем Codex 0.179.0-2 — модель получает ввод следующим запросом, об этом говорит элемент хода
-  it.each([["тот же Host", false], ["новый Host", true]])("ввод принят, а модель ещё пишет прежний ответ: сообщение ждёт в очереди и прочитано со следующим запросом к ней — %s", async (_who, swaps) => {
+  it.each([["тот же Host", false], ["новый Host", true], ["новый Host, а прежний закрылся, едва отдав ввод", true, true]])("ввод принят, а модель ещё пишет прежний ответ: сообщение ждёт в очереди и прочитано со следующим запросом к ней — %s", async (_who, swaps, torn = false) => {
     await fleet();
     await st!.open("site", CHATGPT);
     await say("первое", 1);
     const cx = st!.codex(CS), ins = () => st!.talk().flatMap((r) => (r.kind === "in" ? [r.text] : []));
+    if (torn) deaf();
     await send("ВДОГОНКУ");
     await until(() => cx.steers.length === 1, "ход ввод принял");
     await cx.settle();
@@ -779,11 +782,12 @@ describe("ввод, который ход Codex не взял", () => {
   });
 
   // чьё: та же проба — прерванный ход непрочитанный ввод теряет: в памяти Codex его нет
-  it.each([["тот же Host", false], ["новый Host", true]])("ход прерван раньше, чем модель увидела ввод: сообщение не теряется, а идёт следом за срочным — %s", async (_who, swaps) => {
+  it.each([["тот же Host", false], ["новый Host", true], ["новый Host, а прежний закрылся, едва отдав ввод", true, true]])("ход прерван раньше, чем модель увидела ввод: сообщение не теряется, а идёт следом за срочным — %s", async (_who, swaps, torn = false) => {
     await fleet();
     await st!.open("site", CHATGPT);
     await say("первое", 1);
     const cx = st!.codex(CS);
+    if (torn) deaf();
     await send("ВДОГОНКУ");
     await until(() => cx.steers.length === 1, "ход ввод принял");
     await cx.settle();
