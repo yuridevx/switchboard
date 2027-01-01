@@ -70,19 +70,23 @@ function decoded(res: IncomingMessage): Readable {
 
 /** Ответ — когда пришли заголовки. Сеть или тишина дольше IDLE_MS — отказ словами.
  *  proxy — статический прокси аккаунта, чьим токеном идёт запрос: запрос идёт только через него; прокси не пустил — отказ словами с его адресом. */
-export function send(url: string, o: { method: string; headers: Record<string, string | string[]>; body?: Buffer; signal: AbortSignal; decode?: boolean; proxy?: string }): Promise<Upstream> {
+export function send(url: string, o: { method: string; headers: Record<string, string | string[]>; /** поток идёт как есть, длину называют заголовки */ body?: Buffer | Readable; signal: AbortSignal; decode?: boolean; proxy?: string }): Promise<Upstream> {
   return new Promise((resolve, reject) => {
     const u = new URL(url);
     const mod = u.protocol === "http:" ? http : https;
     // сжатие, хост и длина — последними
-    const headers = { ...o.headers, ...(o.decode ? { "accept-encoding": "gzip,deflate,br" } : {}), host: u.host, ...(o.body ? { "content-length": String(o.body.length) } : {}) };
+    const headers = { ...o.headers, ...(o.decode ? { "accept-encoding": "gzip,deflate,br" } : {}), host: u.host, ...(Buffer.isBuffer(o.body) ? { "content-length": String(o.body.length) } : {}) };
     const req = mod.request(u, { method: o.method, headers, signal: o.signal, agent: agentOf(u.protocol as Scheme, o.proxy), ...({ call: o.signal } satisfies Calling) }, (res) => {
       res.setTimeout(IDLE_MS, () => res.destroy(new Error(`провайдер молчит ${IDLE_MS / 1000} с`)));
-      resolve({ status: res.statusCode ?? 502, headers: res.headers, body: o.decode ? decoded(res) : res });
+      const body = o.decode ? decoded(res) : res;
+      // тело распаковано — сжатым его называть некому
+      if (o.decode) delete res.headers["content-encoding"];
+      resolve({ status: res.statusCode ?? 502, headers: res.headers, body });
     });
     req.setTimeout(IDLE_MS, () => req.destroy(new Error(`провайдер не ответил за ${IDLE_MS / 1000} с`)));
     req.on("error", (e) => reject(o.proxy ? new Error(`через прокси ${proxyWord(o.proxy)}: ${e.message}`) : e));
-    req.end(o.body);
+    if (!o.body || Buffer.isBuffer(o.body)) req.end(o.body);
+    else o.body.pipe(req);
   });
 }
 

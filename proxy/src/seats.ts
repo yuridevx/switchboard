@@ -156,10 +156,10 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
     /** Аккаунт служебного запроса харнеса — не вызова модели: окна он не тратит, и закрытый до сброса аккаунт его ведёт, а с отвергнутым входом — нет. Место сессии и её
      *  ожидание служебный запрос не трогает: сажает и ставит ждать только вызов модели. Аккаунтов канала у проекта нет либо все отказали
      *  этому запросу — отказ словами вызова, без записи места. */
-    service(s: ProxySession, skipped: Set<string>, ladder: Ladder): string {
+    service(s: ProxySession, skipped: Set<string>, ladder: Ladder, /** аккаунт, где лежат её файлы */ files?: string): string {
       const t = o.now(), rungs = rungsOf(s, ladder, t), open = rungs.filter((r) => r.mode !== "off" && !skipped.has(r.account) && ladder.accounts.some((a) => a.name === r.account && a.ok));
       const mine = all.get(s.serial)?.account;
-      const to = open.find((r) => r.account === mine) ?? open.find((r) => r.until === undefined) ?? open[0];
+      const to = open.find((r) => r.account === files) ?? open.find((r) => r.account === mine) ?? open.find((r) => r.until === undefined) ?? open[0];
       if (!to) throw new Refusal("no_account", `${s.callsign}: ${none(s, ladder, rungs, chooseAccount(rungs, warmBy(t, s.serial), (n) => skipped.has(n)))}`);
       return to.account;
     },
