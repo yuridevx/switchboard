@@ -1,6 +1,6 @@
 // Действие на Верфи — yard.do: завести дело, дать задачу, сдать, сказать, переписать, снять. Вызов пишет только своё — дело и задачи; что из этого следует, решает
 // проход: его зовут следом.
-import { askerOf, caseId, caseOf, type InputOf, kindOf, type OutputOf, Refusal, type SessionRow, takesMessages, termMs, TOP, utcWord, type YardDo, yardDo } from "@sb/protocol";
+import { askerOf, bySerial, caseId, caseOf, type InputOf, kindOf, type OutputOf, Refusal, type SessionRow, takesMessages, termMs, TOP, utcWord, type YardDo, yardDo } from "@sb/protocol";
 import { type Bound, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { set } from "../clock/contract.ts";
@@ -145,10 +145,12 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     }
     mayLead(c, f, "дать задачу в деле");
     if (f.c.over !== null) throw new Refusal("closed", `дело ${id} кончено: заведи новое — do "case"`);
-    const words = need(text, "что сделать: title или line"), open = f.tasks.filter((t) => t.over === null).map((t) => overOp(t.k, "lost", "дали другую", now)), heir = human ? null : i.to ? doer(c, i.to) : f.c.who ?? f.tasks.findLast(isWork)?.who;
+    const words = need(text, "что сделать: title или line"), open = f.tasks.filter((t) => t.over === null).map((t) => overOp(t.k, "lost", "дали другую", now));
+    // названной больше нет, а новую не назвали — делает работник
+    const named = i.to && !human ? doer(c, i.to) : bySerial(c.sessions, f.c.who)?.serial ?? null, heir = human ? null : named ?? f.tasks.findLast(isWork)?.who;
     const e: Edit = human
       ? { ops: [...open, taskOp(f.c.n, { kind: "ask", who: "human", by: me.who, text: words, ...(i.options ? { options: i.options } : {}), ...term }, now)] }
-      : { set: { decided: now, after: null, good: null, bid: words, ...(i.to ? { who: heir! } : {}) }, ops: [...open, ["UPDATE answers SET noes = 0 WHERE n = ?", f.c.n]] };
+      : { set: { decided: now, after: null, good: null, bid: words, who: named }, ops: [...open, ["UPDATE answers SET noes = 0 WHERE n = ?", f.c.n]] };
     const stop = released(c, f, `${id} «${f.c.title}»: ${human ? `у человека спросили: «${words}». Остановись: дело ждёт ответа, дальше придёт новой задачей` : "задачу дали другую, эту не доделывай"}`, heir);
     if (!(await edit(y, f.c, { ...e, ops: [...e.ops!, ...stop], lines: [{ by: me.addr, text: words }, ...spokenLine(c)] }, now))) throw stale(id);
     log(c, f.c.n, "task", words, { to: i.to });

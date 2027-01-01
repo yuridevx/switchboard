@@ -656,6 +656,10 @@ describe("поручения, вопросы, сроки", () => {
     await x.run(at + 10 * MIN);
     expect(await x.get(id)).toMatchObject({ state: "stuck", step: expect.stringContaining("сессии нет") });
     expect(x.heard().filter((h) => h.to === W && h.text.includes("возьми ты"))).toEqual([]);
+    // новой не назвали — делает работник, а не та, которой нет
+    await x.does("root@laptop", { do: "task", ticket: id, title: "доделай" });
+    await x.run();
+    expect(await x.get(id)).toMatchObject({ state: "go", who: W });
   });
   it("поручение: ввод от имени той, кто дала; ответ ей же; не то — та же сессия ещё раз", async () => {
     const x = await moored({}, [session("a@laptop", 5), session("b@laptop", 6)]);
