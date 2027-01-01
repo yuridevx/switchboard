@@ -4,7 +4,7 @@
 import type { YardCell } from "@sb/protocol";
 import { areaOf, stepsOf } from "../../lib/map.ts";
 import { valueWord } from "../shop/Spark.tsx";
-import { branch, type Goal, goalWord, handsIn, heldWord, holding, nearWord, numberWord, type Yard } from "./model.ts";
+import { branch, type Goal, goalWord, HANDS, handsIn, heldWord, holding, nearWord, numberWord, type Yard } from "./model.ts";
 
 type Tint = "blue" | "amber" | "go" | "muted";
 type Bit = { text: string; tint?: Tint; bold?: true; /** рука: рисуется кружком */ dot?: true };
@@ -27,7 +27,7 @@ function goalBits(g: Goal): Bit[] {
   if (n) return g.state === "won" ? [bold(`✓ ${g.parts ? `${n.now} ${n.to}` : valueWord({ value: g.value, goal: g.goal! })}`, "go")] : [bold(n.now, TINT[g.state]), soft(n.to)];
   return held ? [bold(heldWord(held), TINT[g.state])] : [];
 }
-const dots = (n: number): Bit[] => (n > 4 ? [{ text: "●", tint: "blue", dot: true }, { text: String(n), tint: "blue" }] : Array.from({ length: n }, (): Bit => ({ text: "●", tint: "blue", dot: true })));
+const dots = (n: number): Bit[] => (n > HANDS ? [{ text: "●", tint: "blue", dot: true }, { text: String(n), tint: "blue" }] : Array.from({ length: n }, (): Bit => ({ text: "●", tint: "blue", dot: true })));
 const say = (g: Goal): string => { const n = numberWord(g); return `${g.title}: ${n ? `${n.now} ${n.to}` : heldWord(holding(g))}`; };
 const cellWord = (c: YardCell): string => (c.value === undefined ? "?" : valueWord(c));
 

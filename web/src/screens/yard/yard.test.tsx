@@ -1,6 +1,6 @@
 // Экраны проекта на Верфи: цели, дело, вопрос человеку, карта со словами целей, «Устройство», проект строкой в списке, меню и поиске. Мок — «Лавка».
 // чьё: карта главная и места не теряет, целей бывает больше ста — слово владельца 31 дек.; остальное — дизайн page/d-workshop-lead, принятый словом «делай».
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
@@ -41,6 +41,18 @@ describe("цели", () => {
     expect(text('[data-goal="yards"] em')).toEqual(["3-я в очереди"]);
     fireEvent.click(all(".gl-fold")[0]);
     expect(goals(".gl-slim")).toHaveLength(8);
+  });
+  // чьё: слово приёмки 1 янв. — «сколько рук на деле, не прочесть»; мера «больше четырёх» — та же, что у места на карте
+  it("до четырёх рук — знак на каждую, больше — один знак и число: в строке цели и в «Устройстве»", async () => {
+    served((def, r) => (def === "yard.get" && r.page ? { page: { ...r.page, cases: [...r.page.cases, ...Array.from({ length: 17 }, (_, i) => ({ ...r.page.cases[0], id: `lavka-y${100 + i}`, tag: "project" }))] } } : r));
+    open(`${HOME}/goals`);
+    await seen(".gl-row");
+    const hands = (at: string) => [all(`${at} .gl-marks .tmk`).length, text(`${at} .gl-marks`)[0]];
+    expect([hands('[data-goal="project"]'), hands('[data-goal="delivery"]')]).toEqual([[1, "20"], [2, ""]]);
+    cleanup();
+    open(`${HOME}/setup`);
+    await seen(".gl-leads");
+    expect(hands(".gl-leads tbody tr:first-child")).toEqual([1, "18"]);
   });
   it("слова о цели — её ведущей; ведёт не она — что видно по делам; говорят ведущей, а нет своей — ближайшей сверху", async () => {
     const calls = asked();
