@@ -2,6 +2,8 @@
 import { fail, type Frame, ok, type Reply, type SessionRow, type YardAsk, type YardCase, type YardGoal, type YardRow } from "@sb/protocol";
 import { vi } from "vitest";
 import type { Env, Outside } from "../src/env.ts";
+import type { PrEvent } from "../src/modules/github/contract.ts";
+import { hooked, pr } from "../src/modules/yard/events.ts";
 import { records } from "../src/records.ts";
 import { env, fire, type Stand } from "./stand.ts";
 import { type Repo, repoFleet } from "./workshop.ts";
@@ -111,5 +113,32 @@ export async function moored(def: object = {}, sessions: SessionRow[] = [], proj
   await x.run();
   x.s.seen.delivered.length = 0;
   return x;
+}
+
+/* Слова тестов. */
+/** что прочла сессия, подряд */
+export const read = (x: Site, who: string): string => x.m.read.filter((r) => r.to === who).map((r) => (r.frame as { text?: string }).text).join("\n");
+export const later = (x: Site, ms: number): Promise<number> => x.run(Date.now() + ms);
+/** определение сменили */
+export const apply = async (x: Site, def: object): Promise<void> => { x.repo.files[FILE] = JSON.stringify({ project: "site", ...def }); x.repo.sha += "+"; x.need(await x.apply()); await x.run(); };
+/** человек сказал это в разговоре с корневой: ссылка на его слово */
+export const wrote = (x: Site, text: string): { text: string } => {
+  const rest = x.s.state.net;
+  x.s.state.net = (url, init) => { const u = new URL(url), p = u.searchParams; return u.host === "ch.test:8443" && (p.get("query") ?? "").includes("talk IN (SELECT talk") ? Response.json({ data: p.get("param_session") === "root@laptop" ? [{ data: JSON.stringify({ kind: "in", id: "m1", from: "pult~yuri@example.com", text }) }] : [] }) : rest(url, init); };
+  return { text };
+};
+export const question = async (x: Site, id: string): Promise<number> => (await x.get(id)).tasks.findLast((t) => t.kind === "ask")!.question!;
+/** запрос закрыт: слит или нет */
+export const shut = (merged: boolean) => () => ({ state: "closed", merged, merged_at: merged ? new Date().toISOString() : null, closed_at: new Date().toISOString() });
+/** GitHub или ревью сказали о запросе n */
+export const review = (x: Site, n: number, outcome: PrEvent["outcome"], text = ""): Promise<void> => pr(x.s.env, x.outside, x.s.fleet, "site", { pr: `team/site#${n}`, outcome, by: "rev", text }, `t${Math.random()}`);
+/** проверки правки упали */
+export const ciFailed = (x: Site, link: string, text = "упала сборка"): Promise<unknown> => hooked(x.s.env, x.outside, x.s.fleet, { project: "site", name: "ci", links: [link], by: ".hook", text, trace: "t" });
+/** happens случится прямо перед записью номер at, считая с этого мига. Ответ — случилось ли: записей могло быть и меньше. */
+export function atWrite(at: number, happens: () => Promise<unknown>): () => boolean {
+  let n = 0, hit = false;
+  const arm = () => void (cut.before = async () => { if (n++ < at) return arm(); hit = true; await happens(); });
+  arm();
+  return () => { cut.before = undefined; return hit; };
 }
 export type { Stand };

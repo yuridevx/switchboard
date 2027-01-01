@@ -9,7 +9,7 @@ import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { set, soon } from "../clock/contract.ts";
 import { active, type Saved, savedIn } from "../work/contract.ts";
-import { type Answer, type Deed, isWork, keyOf, type Line, rests, SAID, saidOf, sentAt, stemOf, type Task as Flow, turnsOf } from "./flow.ts";
+import { type Answer, type Deed, isWork, keyOf, type Line, objection, rests, SAID, sentAt, stemOf, type Task as Flow, turnsOf } from "./flow.ts";
 import { editsOf, type Goal, isCommit, isEdit, leadOf, readyOf, termsOf, type Tree, treeOf } from "./tree.ts";
 
 export const NAME = "yard";
@@ -33,8 +33,8 @@ const SCHEMA = [
     till INTEGER, word TEXT, cond TEXT, told INTEGER NOT NULL DEFAULT 0, over INTEGER, end TEXT, line TEXT)`,
   "CREATE INDEX IF NOT EXISTS tasks_n ON tasks (n)",
   "CREATE INDEX IF NOT EXISTS tasks_open ON tasks (who) WHERE over IS NULL",
-  // ответ: row — на что. Строка «готово» — вопросом целиком (keyOf), с набором правок. Что известно о самой правке — под её именем: «да» — слита, «рано» — открыта, «нет» — забракована (text — словами)
-  // или закрыта без слияния; строку pr выводят отсюда. Слова человека, которыми он вопроса не решил, — под SAID. at — 0: спросить сейчас; noes — сколько раз из-за этого возвращали в работу
+  // ответ: row — на что. Строка «готово» — вопросом целиком (keyOf), с набором правок. Что известно о самой правке — под её именем: «да» — слита, «рано» — открыта, «нет» — закрыта без
+  // слияния, — а отказ о ней отдельно, под «✕ имя»; строку pr выводят отсюда. Слова человека, которыми он вопроса не решил, — под SAID. at — 0: спросить сейчас; noes — сколько раз из-за этого возвращали в работу
   "CREATE TABLE IF NOT EXISTS answers (n INTEGER NOT NULL, row TEXT NOT NULL, word TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, since INTEGER NOT NULL, noes INTEGER NOT NULL, PRIMARY KEY (n, row))",
   "CREATE INDEX IF NOT EXISTS answers_row ON answers (row)",
   // хронология: sys — строку написала служба
@@ -141,39 +141,39 @@ export const withMain = (project: string, seed: string): string => `WITH RECURSI
 
 /** Столько последних слов отказа помнит запись правки: больше за один круг не прочесть. */
 const NOES = 12;
-/** Забракована ли правка: слова отказа о ней в силе. «Нет» без слов — закрыта без слияния. */
-const spurned = (a: Answer | undefined): boolean => a?.word === "no" && a.text !== "";
-/** Запись правки после события поверх прежней (was): words — слова отказа; end — слита («да») или закрыта («нет»); ни того ни другого — открыли снова. Что с правкой на самом деле, скажет GitHub: его
- *  спросят сейчас. Пусто — нового нет: об этом исходе уже знают, а забракованная и открытая снова забракована. */
-export function learnt(was: Answer, { words, end }: { words?: string; end?: "yes" | "no" }, sent: number, now: number): Answer | undefined {
-  const live = was.at >= sent ? was : undefined, bad = spurned(live), { noes } = was;
-  if (words) return { word: "no", text: [...(bad ? live!.text.split("\n").filter((x) => x !== words) : []), words].slice(-NOES).join("\n"), at: now, since: now, noes };
-  return (end ? !bad && live?.word === end : bad) ? undefined : { word: "early", text: "", at: 0, since: now, noes };
+/** Отказ о правке x — ревью или CI — лежит отдельно от того, что с нею: спрошенное у GitHub его не сотрёт, когда бы ни ответило. */
+export const spurn = (x: string): string => `✕ ${x}`;
+/** Отказы о правках names, что в силе: сказаны после сдачи или не слышал ещё никто — сдача им не ответ, и стоят они, как сказанные с нею. */
+const spurned = (names: string[], answers: Full["answers"], sent: number): { x: string; a: Answer }[] => names.flatMap((x) => { const a = answers.get(spurn(x)); return a && (a.at >= sent || a.since === 0) ? [{ x, a: { ...a, at: Math.max(a.at, sent) } }] : []; });
+const told = (all: { x: string; a: Answer }[]): string[] => all.flatMap(({ x, a }) => a.text.split("\n").map((t) => `${x}: ${t}`));
+/** Событие о правке x дела f: words — слова отказа, новые — вслед за прежними; end — слита («да») или закрыта («нет»), и отказ снят; ни того ни другого — открыли снова. Что с правкой на самом деле,
+ *  скажет GitHub: его спросят сейчас, если об этом исходе ещё не знают. row — отказ скажет строка о правках: пока о нём не знает никто, since — 0. */
+export function learntOps({ c: { n }, tasks, answers }: Full, x: string, { words, end, row }: { words?: string[]; end?: "yes" | "no"; row?: boolean }, now: number): Op[] {
+  const sent = sentAt({ tasks }), [live] = spurned([x], answers, sent), was = answers.get(x);
+  if (words) return [answerOp(n, spurn(x), { word: "no", text: [...(live ? live.a.text.split("\n").filter((t) => !words.includes(t)) : []), ...words].slice(-NOES).join("\n"), at: now, since: row || live?.a.since === 0 ? 0 : now, noes: 0 })];
+  return [...(end ? [["DELETE FROM answers WHERE n = ? AND row = ?", n, spurn(x)] as Op] : []), ...(was && !(end && was.at >= sent && was.word === end) ? [answerOp(n, x, { word: "early", text: "", at: 0, since: now, noes: was.noes })] : [])];
 }
-/** Отказы о правках names, что в силе после сдачи: о какой и какими словами. */
-const refused = (names: string[], answers: Full["answers"], sent: number): string[] => names.flatMap((x) => { const a = answers.get(x); return a && a.at >= sent && spurned(a) ? a.text.split("\n").map((t) => `${x}: ${t}`) : []; });
-/** Отказы о правках дела, у которого строки о них сейчас нет: скажет их сама задача. */
-export const unsaidOf = ({ c, tasks, answers }: Full, ready: Line[]): string[] => (ready.some((l) => l.ask === "pr") ? [] : refused(editsOf(c.links), answers, sentAt({ tasks })));
+/** Отказы о правках дела, у которого строки о них сейчас нет: работнице их скажет сама задача. fresh — только те, о которых ещё не знает никто. */
+export const unsaidOf = ({ c, tasks, answers }: Full, ready: Line[], fresh = false): string[] => (ready.some((l) => l.ask === "pr") ? [] : told(spurned(editsOf(c.links), answers, sentAt({ tasks })).filter(({ a }) => !fresh || a.since === 0)));
+/** Об отказах, что в силе у правок дела, с этого мига знают. */
+export const heardOps = ({ c, tasks, answers }: Full, now: number): Op[] => { const all = spurned(editsOf(c.links), answers, sentAt({ tasks })).filter(({ a }) => a.since === 0); return all.length ? [["UPDATE answers SET at = ?1, since = ?1 WHERE n = ?2 AND row IN (SELECT value FROM json_each(?3))", now, c.n, JSON.stringify(all.map(({ x }) => spurn(x)))]] : []; };
+/** Отказы о правках дубля f — основному into, и с этого мига: в силе они и там, а не слышал их там никто. */
+export const broughtOps = (into: Full, f: Full, now: number): Op[] => spurned(editsOf(f.c.links), f.answers, sentAt(f)).flatMap(({ x, a }) => learntOps(into, x, { words: a.text.split("\n"), row: true }, now));
 /** Ответ строки pr — из записей самих правок: сказанное о правке одно, как бы ни менялись набор и слова строки. Забракована хоть одна — «нет» словами о каждой такой; о какой-то после сдачи ещё не
  *  спрошено — ответа нет; открыта — «рано»; слита хоть одна (коммит слит уже) — «да»; закрыты все — «нет». */
 function editsSay(names: string[], answers: Full["answers"], sent: number): Answer | undefined {
-  const fresh = names.flatMap((x) => { const a = answers.get(x), live = a && a.at >= sent ? a : undefined; return isCommit(x) && !spurned(live) ? [{ x, a: { word: "yes", text: "", at: sent, since: sent, noes: 0 } satisfies Answer }] : live ? [{ x, a: live }] : []; });
-  const noes = Math.max(0, ...[...answers].flatMap(([k, a]) => (isEdit(k) ? a.noes : []))), prs = names.filter((x) => !isCommit(x)).join(", "), open = fresh.filter(({ a }) => a.word === "early"), mute = open.find(({ a }) => a.text), bad = fresh.filter(({ a }) => spurned(a));
+  const bad = spurned(names, answers, sent), fresh = names.flatMap((x) => { const a = isCommit(x) ? { word: "yes", text: "", at: sent, since: sent, noes: 0 } satisfies Answer : answers.get(x); return a && a.at >= sent ? [{ x, a }] : []; });
+  const noes = Math.max(0, ...[...answers].flatMap(([k, a]) => (isEdit(k) ? a.noes : []))), prs = names.filter((x) => !isCommit(x)).join(", "), open = fresh.filter(({ a }) => a.word === "early"), mute = open.find(({ a }) => a.text);
   const say = (of: typeof fresh, word: YardWord, text: string): Answer => ({ word, text, at: Math.max(...of.map(({ a }) => a.at)), since: Math.min(...of.map(({ a }) => a.since)), noes });
-  if (bad.length) return say(bad, "no", refused(names, answers, sent).join("\n"));
+  if (bad.length) return say(bad, "no", told(bad).join("\n"));
   if (fresh.length < names.length) return undefined;
   if (open.length) return say(open, "early", mute ? `${mute.x}: ${mute.a.text}` : `${open.map(({ x }) => x).join(", ")}: открыт`);
   return fresh.some(({ a }) => a.word === "yes") ? say(fresh, "yes", prs) : say(fresh, "no", `${prs}: закрыт без слияния. Назови новый запрос, а не нужна правка — сдай «не выходит»`);
 }
-/** Последний решённый вопрос человеку о строке key. */
-const askedOf = (tasks: Task[], key: string): Task | undefined => tasks.findLast((t) => t.kind === "ask" && t.row === key && (t.end === "done" || t.end === "no"));
-/** Действующие ответы. Вопрос узнают целиком (keyOf): о другом ответа просто нет. О правках он выводится из их записей. А высказался человек о готовом — и принятое его молчанием больше не принято. */
-function liveOf(ready: Deed["ready"], { tasks, answers }: Pick<Full, "tasks" | "answers">, sent: number): Full["answers"] {
+/** Действующие ответы. Вопрос узнают целиком (keyOf): о другом ответа просто нет. О правках он выводится из их записей. */
+function liveOf(ready: Deed["ready"], answers: Full["answers"], sent: number): Full["answers"] {
   const live = new Map(answers);
-  for (const l of ready) {
-    const key = keyOf(l), says = l.ask === "pr" && l.edits ? editsSay(l.edits.split(", "), answers, sent) : l.ask === "human" && !l.plan && answers.has(SAID.row) && askedOf(tasks, key)?.who === "human" ? undefined : live.get(key);
-    if (says) live.set(key, says); else live.delete(key);
-  }
+  for (const l of ready) if (l.ask === "pr" && l.edits) { const says = editsSay(l.edits.split(", "), answers, sent); if (says) live.set(keyOf(l), says); else live.delete(keyOf(l)); }
   return live;
 }
 /** Дело возвращают в работу из-за «нет»: круг засчитан каждой строке, что его сказала. */
@@ -184,7 +184,7 @@ export function roundOps(tree: Tree, f: Full): Op[] {
 /** Дело глазами правила хода: действующие строки, ответы и сроки — от дела и его целей. У поручения строк нет: примет его та, кто дала. Готово оно, пока каждая действующая строка —
  *  «да», а ведущая не велела делать дальше: сменили условия или правку, ушло число — и готовым оно уже не считается. */
 export function deedOf(tree: Tree, { c, tasks, answers }: Full): Deed {
-  const ready = c.tag === null ? [] : readyOf(tree, { ...c, tag: c.tag }), sent = sentAt({ tasks }), live = liveOf(ready, { tasks, answers }, sent);
+  const ready = c.tag === null ? [] : readyOf(tree, { ...c, tag: c.tag }), sent = sentAt({ tasks }), live = liveOf(ready, answers, sent);
   const holds = c.bid === null && ready.every((l) => { const a = live.get(keyOf(l)); return a?.word === "yes" && (!!l.plan || a.at >= sent); });
   return { ready, tasks, answers: live, after: c.after, decided: c.decided, bid: c.bid !== null, good: holds ? c.good : null, terms: termsOf(goalOf(tree, c.tag), c.pace) };
 }
@@ -247,12 +247,13 @@ export const editOps = (n: number, e: Edit, now: number): Op[] => {
   const set = { ...e.set, moved: now, rev: newId("y") };
   return [...namedOps(e.set?.links ?? [], now, n), [`UPDATE cases SET ${Object.keys(set).map((k) => `${k} = ?`).join(", ")} WHERE n = ?`, ...Object.values(set).map(stored), n], ...lineOps(n, e.lines ?? [], now), ...(e.ops ?? [])];
 };
-/** Час правки прочитанного дела — позже каждой его задачи: сказанное о ней не должно выйти сказанным до неё, хотя бы проход и правку записали в один миг или по разным часам. */
-export const after = ({ tasks }: Pick<Full, "tasks">): number => Math.max(Date.now(), ...tasks.map((t) => t.at + 1));
-/** Записать правку прочитанного дела. Проверили и записали — одна операция, и всё, на чём стоит решение, сверяют здесь: дело — прежнее, also — и второе дело пачки, row — определение то же, stops —
+/** Час правки прочитанного дела — позже каждой его задачи и не раньше её конца: сказанное о ней или о сданном не должно выйти сказанным прежде, хотя бы проход и правку записали в один миг или по
+ *  разным часам. */
+export const after = ({ tasks }: Pick<Full, "tasks">): number => Math.max(Date.now(), ...tasks.map((t) => Math.max(t.at + 1, t.over ?? 0)));
+/** Записать правку прочитанного дела. Проверили и записали — одна операция, и всё, на чём стоит решение, сверяют здесь: дело — прежнее и на месте, also — и второе дело пачки, row — определение то же, stops —
  *  свои условия действия: вернули строки — решали по прежнему, и не пишется ничего. Ответ — прошла ли. */
 export async function edit({ d, row }: Pick<Place, "d"> & { row?: Saved }, c: Pick<Case, "n" | "rev">, e: Edit, now: number, { also = c, stops = [] }: { also?: Pick<Case, "n" | "rev">; stops?: Op[] } = {}): Promise<boolean> {
-  const all: Op[] = [["SELECT 1 FROM cases WHERE (n = ? AND rev <> ?) OR (n = ? AND rev <> ?)", c.n, c.rev, also.n, also.rev], ...(row ? [["SELECT 1 FROM def WHERE at <> ?", row.at] as Op] : []), ...stops];
+  const all: Op[] = [["SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM cases WHERE n = ? AND rev = ?) OR NOT EXISTS (SELECT 1 FROM cases WHERE n = ? AND rev = ?)", c.n, c.rev, also.n, also.rev], ...(row ? [["SELECT 1 FROM def WHERE at <> ?", row.at] as Op] : []), ...stops];
   return "rows" in (await d.batchUnless([all.map(([sql]) => `SELECT 1 WHERE EXISTS (${sql})`).join(" UNION ALL "), ...all.flatMap(([, ...params]) => params)], [...editOps(c.n, e, now), BUMP]));
 }
 /** Правка дела n по событию: второй раз его не пришлют, поэтому дело, которое сменилось с чтения, читают и решают снова. change вернул пусто — править нечего. Ответ — легла ли. */
@@ -270,13 +271,15 @@ export const taskOp = (n: number, t: Fresh, now: number): Op => ["INSERT INTO ta
 /** Задача кончена. */
 export const overOp = (k: number, end: NonNullable<Task["end"]>, line: string | null, now: number): Op => ["UPDATE tasks SET over = ?, end = ?, line = coalesce(?, line), told = 0 WHERE k = ? AND over IS NULL", now, end, line, k];
 export const answerOp = (n: number, row: string, a: Answer): Op => ["INSERT OR REPLACE INTO answers (n, row, word, text, at, since, noes) VALUES (?, ?, ?, ?, ?, ?, ?)", n, row, a.word, a.text, a.at, a.since, a.noes];
-/** Человека спросили о деле f — о чём, говорит key (SAID), — а он сказал words и вопроса не решил: срока у открытого больше нет, а слова, вслед за прежними, помнит дело (unsettled). */
-export const saidOps = ({ c: { n }, answers }: Pick<Full, "c" | "answers">, key: string, words: string, now: number): Op[] => [["UPDATE tasks SET till = NULL, word = NULL, heard = ? WHERE n = ? AND kind = 'ask' AND over IS NULL", now, n], answerOp(n, key, { word: "early", text: [answers.get(key)?.text, words].filter(Boolean).join(" · "), at: now, since: now, noes: 0 })];
-/** Сказанное решено: of — что именно. */
-export const settledOp = (n: number, of: string[]): Op => ["DELETE FROM answers WHERE n = ? AND row IN (SELECT value FROM json_each(?))", n, JSON.stringify(of)];
-/** Человек ответил на вопрос row: что из сказанного им решено. Возражение о готовом — когда он сам, а не молчанием, ответил на каждую строку о готовом: к какой из них оно было, неизвестно. */
-export const settles = (tree: Tree, f: Full, row: string | null): string[] => saidOf(row) === SAID.own ? [SAID.own]
-  : deedOf(tree, f).ready.some((l) => { const t = askedOf(f.tasks, keyOf(l)); return l.ask === "human" && !l.plan && keyOf(l) !== row && !(t && t.who !== "human" && t.over! >= sentAt(f)); }) ? [] : [SAID.row, SAID.own];
+/** Человека спросили о деле f — о чём, говорит key (SAID), — а он сказал words и вопроса не решил: срока у открытого больше нет, а слова, вслед за теми, что ещё в силе, помнит дело (unsettled).
+ *  Возразил о готовом — погасло и всё, что приняли его молчанием, даже если такой строки у дела сейчас нет: её спросят снова. */
+export function saidOps(tree: Tree, f: Full, key: string, words: string, now: number): Op[] {
+  const { c: { n }, tasks, answers } = f, had = key === SAID.row ? objection(deedOf(tree, f)) : answers.get(key)?.text, last = new Map(tasks.flatMap((t) => (t.kind === "ask" && t.row !== null && (t.end === "done" || t.end === "no") ? [[t.row, t.who]] : [])));
+  return [["UPDATE tasks SET till = NULL, word = NULL, heard = ? WHERE n = ? AND kind = 'ask' AND over IS NULL", now, n], answerOp(n, key, { word: "early", text: [had, words].filter(Boolean).join(" · "), at: now, since: now, noes: 0 }),
+    ...(key === SAID.row ? [["UPDATE answers SET word = 'early', text = '', at = 0 WHERE n = ? AND word = 'yes' AND row IN (SELECT value FROM json_each(?))", n, JSON.stringify([...last].flatMap(([row, who]) => (who === "human" ? row : [])))] as Op] : [])];
+}
+/** Сказанное не о готовом решено: человек ответил, или ведущая решила сама. */
+export const settledOp = (n: number): Op => ["DELETE FROM answers WHERE n = ? AND row = ?", n, SAID.own];
 /** Дело, каким оно заводится; номер ему дадут записи. */
 export const newCase = (c: Partial<Case> & Pick<Case, "title" | "by">, now: number): Omit<Case, "n"> => ({
   tag: null, gist: "", machine: "", ready: [], pace: {}, place: null, links: [], who: null, asker: null, key: null, was: null, bid: null, answer: null, human: false, urgent: false, after: null, decided: 0, good: null, over: null, end: null,

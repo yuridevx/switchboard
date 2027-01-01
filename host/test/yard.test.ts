@@ -97,6 +97,19 @@ describe("Верфь зовёт сессию", () => {
     expect(await st.request(type, { to: CS }, PULT)).toMatchObject({ ok: false, error: "not_found" });
     expect((await task(5, "ещё")).ok).toBe(false);
   });
+  // чьё: одиннадцатый круг совета, 1 янв. 2027, 120
+  it.each(["session.stop", "session.remove"])("%s без номера и проекта: пока спрашивали о корневой, сессия ушла в другой проект — её не трогают", async (type) => {
+    const { open, row } = await yard(), { roots } = st.kernel, keep = roots.keep.bind(roots);
+    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }, { id: "other", name: "Другой", members: [] }] });
+    await open();
+    await until(() => st.proc(CS).inputs.length === 1, "задача во вводе");
+    await st.turn(CS);
+    await st.settle(CS);
+    roots.keep = async (...a) => { roots.keep = keep; await keep(...a); await st.request("session.update", { to: CS, patch: { project: "other" } }, PULT); };
+    expect(await st.request(type, { to: CS }, PULT)).toMatchObject({ ok: false, error: "not_found", why: expect.stringContaining("сменила проект") });
+    expect([row().state, row().spec.project]).toEqual(["idle", "other"]);
+    expect((await st.request(type, { to: CS }, PULT)).ok).toBe(true);
+  });
   it("эталон 12 · остановленной ввода не дать, кто бы её ни остановил; Верфь запустила её по имени — задача приходит в тот же разговор", async () => {
     const { open, task, row } = await yard();
     await open();
