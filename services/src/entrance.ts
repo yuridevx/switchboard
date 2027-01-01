@@ -67,7 +67,7 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
   let fleet = "";
   let reply: Reply;
   let to: string | undefined;
-  /** действие человека: имя и с чего он работал — остаются в строке запроса */
+  /** действие человека: имя и с чего он работал — остаются в строке запроса; показ (dry) — не действие, а отказ на него человек увидел */
   let use: Pick<Frame, "hand"> & { use?: string } = {};
   try {
     let def = contract.request(f.type);
@@ -144,7 +144,7 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
   const ms = lap();
   reply = { ...reply, id, trace, spans: [...(reply.spans ?? []), { part: "services", ms }] };
   const from = who?.addr ?? "";
-  const line = { type: f.type, trace, fleet, from, to, ms, ok: reply.ok, word: reply.error, why: reply.why, ...(use.use ? use : {}) };
+  const line = { type: f.type, trace, fleet, from, to, ms, ok: reply.ok, word: reply.error, why: reply.why, ...(use.use && !(f.dry && reply.ok) ? use : {}) };
   // об удачном запросе хватает строки журнала; в наблюдение идёт только отказ. Неопознанный пришедший назвал флот сам: записи наблюдения
   // под таким именем заводятся, только если флот есть в списке платформы — вопрос идёт после ответа
   if (fleet && !reply.ok && !f.type.startsWith("obs.")) {

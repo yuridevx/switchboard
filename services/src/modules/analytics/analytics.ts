@@ -292,7 +292,7 @@ export const analytics: Module = {
     /** Действия без запроса — такими же строками журнала служб, какие вход пишет о запросах человека. */
     handle(useAdd, async (i, ctx) => {
       if (!ctx.hand) throw new Refusal("bad_input", "use.add шлёт страница, за которой сидит человек: метки hand нет");
-      await journal(ctx.env, ctx.fetch, i.rows.map((x) => ({ t: x.at, level: "info" as const, part: "services", msg: "действие", fleet: ctx.fleet, from: ctx.who.addr, ok: true, use: x.action, hand: ctx.hand })));
+      await journal(ctx.env, ctx.fetch, i.rows.map((x) => ({ t: Date.now() - x.ago, level: "info" as const, part: "services", msg: "действие", fleet: ctx.fleet, from: ctx.who.addr, ok: true, use: x.action, hand: ctx.hand })));
       return {};
     }),
 

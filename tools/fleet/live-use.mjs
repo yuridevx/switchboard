@@ -44,7 +44,7 @@ await check(async (t) => {
     for (let k = 0; k < 2; k++) await ask("session.update", { to: s.callsign, patch: { mode: "all" }, hand });
     await call("session.rewind", { to: s.callsign, dry: true, hand });
     for (const text of ["раз", "два"]) await ask("message", { to: s.callsign, text, hand });
-    await ask("use.add", { rows: [{ action: "open:persist", at: Date.now() - 11 * MIN }, { action: "screen:docs", at: Date.now() }], hand });
+    await ask("use.add", { rows: [{ action: "open:persist", ago: 11 * MIN }, { action: "screen:docs", ago: 0 }], hand });
     // сервер входа держит ответ, пока не прошло больше трёх секунд
     const held = [], server = http.createServer((req, res) => void (req.url === "/token" ? held.push({ res, at: Date.now() }) : res.writeHead(404).end()));
     await new Promise((up) => server.listen(0, "127.0.0.1", up));
