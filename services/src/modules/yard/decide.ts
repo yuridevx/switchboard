@@ -42,20 +42,21 @@ export function decide(w: World): Plan {
   for (const [id, at] of w.calls) if (now - at > DAY) p.ops.push(["DELETE FROM calls WHERE id = ?", id]);
   return p;
 }
-/** Кто сейчас услышит слово: сессия; час — пока некому, и раньше него смотреть незачем (Infinity — пока не случится новое); пусто — уже некому или оно ей известно. Слово делу —
- *  той, чьей задачей оно занято: пришедшей на дело хронология приходит вместе с задачей, а сказанное позже — следом. */
+/** Кто сейчас услышит слово: сессия; час — пока некому, и раньше него смотреть незачем (Infinity — пока не случится новое); пусто — уже некому или оно ей известно. Слово делу ждёт
+ *  задачи, чья бы она ни была: пришедшей на дело хронология приходит вместе с нею, а сказанное позже — следом. */
 export function hearer(w: Pick<World, "sessions" | "project" | "now">, f: Full | undefined, s: Say): SessionRow | number | undefined {
   // открытую только что картина узнаёт с опозданием: взглянуть снова, прождав ещё столько же
   const t = f && opened(f), look = (since: number): number => w.now + Math.max(1_000, w.now - since);
-  if (!f && (s.kind === "word" || s.kind === "note")) return undefined;
-  if (!s.who && (!t || !isWork(t) || t.sent === null)) return Infinity;
-  if (!s.who && !isDue(t!) && !met(f!, t!, t!.who) && s.at <= t!.at) return undefined;
-  // приёмщице — пока принимает она
-  if (s.who && (s.kind === "word" || s.kind === "note") && (t?.kind !== "judge" || (t.who !== s.who && seatName(w.project, f!, t) !== s.who))) return undefined;
+  if (s.kind === "word" || s.kind === "note") {
+    // приёмщице — пока принимает она
+    if (!f || (s.who && (t?.kind !== "judge" || (t.who !== s.who && seatName(w.project, f, t) !== s.who)))) return undefined;
+    if (!t || t.sent === null || (!s.who && !isWork(t))) return Infinity;
+    if (!s.who && !isDue(t) && !met(f, t, t.who) && s.at <= t.at) return undefined;
+  }
   const who = s.who || t!.who, row = bySerial(w.sessions, who) ?? w.sessions.find((x) => x.by === YARD && ours(w, x) && sessionName(x.callsign) === who);
   // «остановись» опоздало, если та не на ногах или занята новой задачей дела
   if (s.kind === "stop") return row ? (isUp(row.state) && !f?.tasks.some((x) => x.who === row.serial && x.at > s.at) ? row : undefined) : w.now - s.at < FLIGHT_MS ? look(s.at) : undefined;
-  if (!row) return s.kind === "news" ? undefined : t!.sent === null ? Infinity : look(t!.sent);
+  if (!row) return s.kind === "news" ? undefined : look(t!.sent!);
   return down(row) || (s.kind === "note" && !isUp(row.state)) ? Infinity : row;
 }
 function words(w: World, p: Plan): void {
