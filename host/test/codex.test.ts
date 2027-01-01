@@ -747,11 +747,53 @@ describe("ввод, который ход Codex не взял", () => {
     await until(() => asked() === 1, "ввод посреди хода");
     await swapped();
     cx.answerSteer();
+    cx.say("учёл");
     await until(() => st!.talk().some((r) => r.kind === "in" && r.text === "ВДОГОНКУ"), "сообщение в ленте");
     cx.end();
     await until(() => session().state === "idle", "ход кончен");
     await cx.settle();
     expect([got("ВДОГОНКУ"), asked(), cx.turns.length, session().messages()]).toEqual([1, 1, 1, []]);
+  });
+
+  // чьё: тикет pmx6r0757-w1741; проба 1 янв. 2027 на настоящем Codex 0.179.0-2 — модель получает ввод следующим запросом, об этом говорит элемент хода
+  it.each([["тот же Host", false], ["новый Host", true]])("ввод принят, а модель ещё пишет прежний ответ: сообщение ждёт в очереди и прочитано со следующим запросом к ней — %s", async (_who, swaps) => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    await say("первое", 1);
+    const cx = st!.codex(CS), ins = () => st!.talk().flatMap((r) => (r.kind === "in" ? [r.text] : []));
+    await send("ВДОГОНКУ");
+    await until(() => cx.steers.length === 1, "ход ввод принял");
+    await cx.settle();
+    if (swaps) await swapped();
+    const [id] = session().messages();
+    expect([ins(), session().messages().length]).toEqual([["первое"], 1]);
+    // принятого Codex назад не отдаёт
+    expect(await st!.request("message.cancel", { to: CS, uuid: id }, PULT)).toMatchObject({ ok: true, result: { cancelled: false } });
+    cx.read();
+    await until(() => session().messages().length === 0, "сообщение прочитано");
+    expect(ins()).toEqual(["первое", "ВДОГОНКУ"]);
+    cx.say("учёл");
+    cx.end();
+    await until(() => session().state === "idle", "ход кончен");
+    expect([got("ВДОГОНКУ"), cx.turns.length]).toEqual([1, 1]);
+  });
+
+  // чьё: та же проба — прерванный ход непрочитанный ввод теряет: в памяти Codex его нет
+  it.each([["тот же Host", false], ["новый Host", true]])("ход прерван раньше, чем модель увидела ввод: сообщение не теряется, а идёт следом за срочным — %s", async (_who, swaps) => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    await say("первое", 1);
+    const cx = st!.codex(CS);
+    await send("ВДОГОНКУ");
+    await until(() => cx.steers.length === 1, "ход ввод принял");
+    await cx.settle();
+    if (swaps) await swapped();
+    expect((await st!.request("message", { to: CS, text: "СРОЧНО", priority: "now" }, PULT)).ok).toBe(true);
+    await until(() => cx.turns.length === 2 && cx.steers.length === 2, "оба у модели");
+    cx.say("беру");
+    cx.end();
+    await until(() => session().state === "idle", "ход кончен");
+    expect(st!.talk().flatMap((r) => (r.kind === "in" ? [r.text] : r.kind === "end" ? [r.stop] : []))).toEqual(["первое", "interrupted", "СРОЧНО", "ВДОГОНКУ", "done"]);
   });
 
   it("отвергнута команда Host: она не теряется, а до конца хода ему больше ничего не предлагают", async () => {
