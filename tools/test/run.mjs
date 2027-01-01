@@ -4,6 +4,7 @@
 // memory — проект памяти (memory/): типы каждого его пакета своим tsconfig и его тесты; файлов Switchboard он не читает.
 // tools — правило импортов, линтер (.oxlintrc.json) и эталоны инструментов выкладки; keeper — go vet и go test.
 // Части не названы — идут все, одна за другой: на одной машине чувствительные ко времени тесты страницы под общей нагрузкой падают.
+// SB2_SHARD=номер/всего — доля тестов части: работы CI делят долгий набор между собой (SHARDS в changed.mjs); типы проверяет первая.
 // Предел команды снимает всё её дерево процессов (tools/test/exec.mjs).
 // Перед командой в журнал идёт её имя, тесты Go печатают вывод по ходу: зависшее названо в журнале и тогда, когда работу CI снял её предел.
 import fs from "node:fs";
@@ -19,6 +20,7 @@ const root = fs.realpathSync.native(path.resolve(path.dirname(fileURLToPath(impo
 const LIMIT_MS = 4 * 60_000; // предел одной команды
 // срок тестов Go — на минуту раньше предела команды: зависший тест называет себя сам (имя, стеки, «не дождался: …»), а не молчит до снятия
 const GO_LIMIT = `${LIMIT_MS / 1000 - 60}s`;
+const shard = process.env.SB2_SHARD || "";
 const named = process.argv.slice(2);
 const unknown = named.filter((n) => !PARTS.includes(n));
 if (unknown.length) throw new Error(`нет такой части: ${unknown.join(", ")}; есть: ${PARTS.join(", ")}`);
@@ -87,8 +89,8 @@ async function part(p) {
     return check(p, "тестов", "npx", ["vitest", "run"], dir, { count: /Tests\s+(\d+) passed/, slow: slowest(p) });
   }
   // типы пакета — раньше тестов: с ошибкой типов тесты не идут
-  if (!(await check(p, "типы", "npx", ["tsc", "--noEmit"], dir, { tail: 30 }))) return;
-  await check(p, "тестов", "npm", ["test", "--silent", "--"], dir, { count: /Tests\s+(\d+) passed/, slow: slowest(p) });
+  if ((!shard || shard.startsWith("1/")) && !(await check(p, "типы", "npx", ["tsc", "--noEmit"], dir, { tail: 30 }))) return;
+  await check(p, "тестов", "npm", ["test", "--silent", "--", ...(shard ? [`--shard=${shard}`] : [])], dir, { count: /Tests\s+(\d+) passed/, slow: slowest(p) });
   // страница собирается так же, как для выкладки
   if (p === "web" || p === "web2") await check(p, "сборка страницы", "npx", ["vite", "build"], dir, { env: { VITE_FLEET: "origin" } });
 }
