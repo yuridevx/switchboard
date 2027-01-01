@@ -49,6 +49,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS authors (n INTEGER PRIMARY KEY, who TEXT NOT NULL)",
   // события: что и когда под этим ключом сказано в последний раз. Беда вернулась после сдачи — те же слова новы
   "CREATE TABLE IF NOT EXISTS events (key TEXT PRIMARY KEY, text TEXT NOT NULL, at INTEGER NOT NULL)",
+  // события о правках, пришедшие посреди переезда: целиком и по порядку. Разобрали — строки нет
+  "CREATE TABLE IF NOT EXISTS later (id INTEGER PRIMARY KEY AUTOINCREMENT, json TEXT NOT NULL)",
   // обращения наружу, что сейчас в пути: id — о чём, at — когда ушло. Ответило — строки нет; не ответило за FLIGHT_MS — Worker умер, и проход обращается снова
   "CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY, at INTEGER NOT NULL)",
   // номер правки проекта: каждая запись двигает его

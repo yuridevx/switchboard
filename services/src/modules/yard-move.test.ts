@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MEMORY_WRITERS, type Reply, type YardMove } from "@sb/protocol";
 import { act, DEF } from "../../test/coders.ts";
-import { cut, HOUR, MIN, number, session, site, type Site } from "../../test/yard.ts";
+import { cut, HOUR, MIN, moored, number, read, session, shut, site, type Site } from "../../test/yard.ts";
 import { list } from "./clock/contract.ts";
 import { event, hooked, prEvent } from "./work/contract.ts";
 
@@ -242,7 +242,7 @@ describe("переезд", () => {
         if (n++ < at) return arm();
         hit = true;
         if (who === "CI") await hooked(x.s.env, x.outside, x.s.fleet, { project: "site", name: "ci", links: ["team/site#7"], by: ".hook", text: "дыра в крыше", trace: "t9" });
-        else await prEvent(x.s.env, x.outside, x.s.fleet, ["site"], { pr: "team/site#7", by: "rev", ...(who === "ревью" ? { outcome: "changes", text: "дыра в крыше" } : { outcome: "merged", text: "", body: `Закрывает: ${id}` }) }, "t9");
+        else await prEvent(x.s.env, x.outside, x.s.fleet, ["site"], { pr: "team/site#7", by: "rev", ...(who === "ревью" ? { outcome: "changes", text: "дыра в крыше" } : { outcome: "merged", text: "", body: `${"а".repeat(12_000)}\nЗакрывает: ${id}` }) }, "t9");
       });
       arm();
       const r = await x.apply({ move: true });
@@ -250,11 +250,33 @@ describe("переезд", () => {
       x.need(r);
       if (!hit) break;
       await x.run();
-      await x.run(Date.now() + 2 * MIN);
       const c = await x.get(id), heard = x.m.read.filter((q) => q.to === "coder@laptop").map((q) => (q.frame as { text?: string }).text).join();
-      expect([(await x.page()).cases.length, c.links, who === "Закрывает" || heard.includes("дыра в крыше"), (await list(x.s.env, x.s.fleet, "yard/site/later/")).length], `запись ${at}`).toEqual([1, ["team/site#7"], true, 0]);
+      expect([(await x.page()).cases.length, c.links, who === "Закрывает" || heard.includes("дыра в крыше"), (await x.db().all("SELECT id FROM later")).length], `запись ${at}`).toEqual([1, ["team/site#7"], true, 0]);
     }
   }, 120_000);
+  // чьё: тринадцатый круг совета, 1 янв. 2027, 141–143 и B1
+  it("посреди переезда пришло четыре события: разобраны по порядку до решений о делах, целиком, а отказ словом остальных не держит", async () => {
+    const x = await moored({ hook: "ci", ready: [{ text: "правка слита", ask: "pr", code: true }] }), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" }), ci = (e: object) => hooked(x.s.env, x.outside, x.s.fleet, { project: "site", name: "ci", by: ".hook", text: "упало", trace: "t9", ...e });
+    const review = (e: object) => prEvent(x.s.env, x.outside, x.s.fleet, ["site"], { pr: "team/site#7", by: "rev", outcome: "changes", text: "", ...e }, "t9"), W = "site-y1@laptop";
+    await x.run();
+    await x.does(W, { do: "say", ticket: id, links: ["team/site#7", "team/site#8"] });
+    x.need(await x.act(W, { do: "done", ticket: id, line: "готово" }));
+    for (const n of [7, 8]) x.prs.set(n, shut(true));
+    const [def] = await x.db().all<{ json: string }>("SELECT * FROM def"), keys = Object.keys(def!);
+    await x.db().run("DELETE FROM def");
+    await ci({ name: "нет такого", links: ["team/site#7"] });
+    await review({ text: "дыра в крыше" });
+    await review({ outcome: "merged" });
+    await ci({ links: ["team/site#8"], text: "тест красный" });
+    await x.db().run(`INSERT INTO def (${keys.join()}) VALUES (${keys.map(() => "?").join()})`, ...Object.values(def!));
+    // определение уже есть, а прежние ещё не разобраны: новое встаёт за ними
+    await ci({ key: "bank", text: `итог\n${"а".repeat(12_000)}\nхвост` });
+    await x.run();
+    const c = await x.get(id), bank = (await x.page()).cases.find((i) => i.title === "итог");
+    // о слитой отказ снят, о второй — в силе: дело не кончено, работница слышит его
+    expect([c.end, (await x.db().all<{ row: string }>("SELECT row FROM answers WHERE row LIKE '✕ %'")).map((a) => a.row), read(x, W).includes("team/site#8: тест красный"), (await x.get(bank!.id)).machine!.endsWith("хвост"), (await x.db().all("SELECT id FROM later")).length]).toEqual([undefined, ["✕ team/site#8"], true, true, 0]);
+    expect(x.warns.join()).toContain("не легло");
+  });
   // чьё: одиннадцатый круг совета, 1 янв. 2027, 121 — запись поверх снятого дела проходила молча, а слово ключа оставалось
   it("повтор прочёл временное дело, а склейка его сняла: слова — в переехавшем, и держательница их слышит; правка временного тоже у него", async () => {
     const x = await shop(), id = (await said(x, "secret:db")).id, get = x.s.env.RECORDS.get, more = (text: string) => event(x.s.env, x.outside, x.s.fleet, { project: "site", key: "secret:db", text, by: ".secrets", trace: "t2" });
