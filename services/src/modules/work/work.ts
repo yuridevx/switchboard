@@ -1,6 +1,6 @@
 // Работа проекта: какая у него модель — мастерская или Верфь — и один вход для тех, кому модель не важна: соседи по службам, машина, страница, сервер
 // инструментов. Модель у проекта одна; нигде больше это не записано. Модели записывают себя сюда при загрузке — ни о них, ни они друг о друге не знают.
-import { bySerial, changedWhat, type Dictionary, errFields, type InputOf, kindOf, machineOf, type OutputOf, Refusal, type WsWhen, workDictionary, workGive, workOwes, workTurn } from "@sb/protocol";
+import { bySerial, changedWhat, type Dictionary, errFields, type InputOf, kindOf, machineOf, type OutputOf, Refusal, type WsOutcome, type WsWhen, workDictionary, workGive, workOwes, workTurn } from "@sb/protocol";
 import { changed, type Ctx, type Env, handle, type Module, outside, type Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { projectFor, sessionsOf } from "../../project.ts";
@@ -24,7 +24,7 @@ export type Worked = { project: string; when: "doc" | "site"; author: string; te
 /** Работа прежней модели для переезда и чтения прежнего номера: from — номер, end — чем кончилась, нет — открыта. holder и asker — постоянные номера сессий или
  *  адрес человека; passes — сколько раз поручение передали, возврат тоже: 0 — ожидание себе; human — ждёт человека; question — его спросила сессия, хотя бы её уже и не было; news — что сказали держательнице, а она ещё не слышала; lines — хронология. */
 export type Past = {
-  from: string; title: string; gist: string; ready: string; machine: string; links: string[]; board: string; by: string; since: number; moved: number; end?: string; holder?: string; asker?: string; passes?: number; human?: boolean; question?: boolean; news?: string; urgent?: boolean; key?: string;
+  from: string; title: string; gist: string; ready: string; machine: string; links: string[]; board: string; by: string; since: number; moved: number; end?: WsOutcome; holder?: string; asker?: string; passes?: number; human?: boolean; question?: boolean; news?: string; urgent?: boolean; key?: string;
   term?: { at: number; or: string; when?: WsWhen }; lines: { at: number; by: string; text: string; sys?: boolean }[];
 };
 /** Строка ящика: событие, ждавшее побудки роли, — тикета у него нет; to — ждала она саму сессию, её номер; пусто — корневую. */

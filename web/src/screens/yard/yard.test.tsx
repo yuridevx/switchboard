@@ -4,13 +4,13 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { Route, Routes } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import * as apiModule from "../../api.ts";
-import { CallError, yardDo } from "@sb/protocol";
+import { CallError, yardDo, yardGet } from "@sb/protocol";
 import { useRefused } from "../../api.ts";
 import { setLocal } from "../../lib/local.ts";
 import { Find } from "../../shell/Find.tsx";
 import { crown, frameOf } from "../../test-docs.tsx";
 import { page } from "../../test-fleet.tsx";
-import { all, open, path, seen, shopTests, text } from "../shop/test-shop.tsx";
+import { all, open, path, seen, served, shopTests, text } from "../shop/test-shop.tsx";
 import { FailedBar } from "../../shell/FailedBar.tsx";
 import { Workshop } from "../shop/Shop.tsx";
 import { WorkshopTicket } from "../shop/Ticket.tsx";
@@ -99,6 +99,12 @@ describe("дело", () => {
     open(`${HOME}/goals?d=lavka-y24`);
     await seen(".gl-more");
     expect(steps(24)).toEqual([["none", "past", "past", "past"], ["gl-step done"], "ступень: сделано"]);
+    // тикет, закрытый до переезда: ступеней у него нет, есть исход
+    served((def, r) => (def === yardGet.name && r.case ? { case: { ...r.case, stage: undefined, state: "over", step: "сделано", end: "done" } } : r));
+    document.body.innerHTML = "";
+    open(`${HOME}/goals?d=lavka-w9`);
+    await seen(".gl-more");
+    expect([all(".gl-steps i").map((x) => x.className), all(".gl-step").map((x) => x.className)]).toEqual([["none", "past", "past", "past"], ["gl-step done"]]);
   });
   it("поручение и давно законченное — без цели: одно на странице", async () => {
     open(`${HOME}/goals?d=lavka-y27`);
