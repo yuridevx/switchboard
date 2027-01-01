@@ -1,6 +1,8 @@
 // Работницы «Верфи» в списке сессий: имя называет дело, под корневой их держит одна папка, принявшая уходит. Здесь же мелочи первого дня, до переезда следующего проекта.
 // чьё: вопрос владельца 1 янв. 2027 — что делает куча сессий внизу списка, где у всех десяти имя «работник: весь проект» (y61); остальное — y20 и y36, нашла ведущая проекта.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { records } from "../records.ts";
+import { basePassword } from "../../test/workshop.ts";
 import { FILE, HOUR, MIN, moored, read, session, type Site, YURI } from "../../test/yard.ts";
 
 const R = "root@laptop", W = "site-y1@laptop", J = "site-y1-judge@laptop", H = "helper@laptop", FOLDER = "site-hands@laptop", CLEAN = { text: "0 блокеров", ask: "session" };
@@ -84,12 +86,26 @@ describe("мелочи первого дня", () => {
     const x = await moored(), notes = async () => x.need<Said>(await x.apply()).notes?.find((n) => n.sign === "то же")?.text;
     expect(await notes()).toContain("повтори через полминуты");
     x.repo.files[FILE] = JSON.stringify({ project: "site", pace: { size: 3 } });
-    expect([await notes(), await notes()]).toEqual([undefined, expect.stringContaining("то же, что уже действовало")]);
+    expect([await notes(), await notes()]).toEqual([undefined, expect.stringContaining("yard.json тот же, что уже действует")]);
     // чьё: совет 1 янв. 2027, Neon — час определения сдвигался, и строка о числе ждала снимка новее него, у суточного — ещё сутки
     const at = async () => (await x.db().all<{ at: number }>("SELECT at FROM def"))[0]!.at, was = await at();
     await x.run(Date.now() + HOUR);
     await notes();
     expect(await at()).toBe(was);
+  });
+  // чьё: «нет» приёмки y36, 1 янв. 2027 — тот же yard.json, и новый текст запроса не применялся, сколько ни повторяй
+  it("сменился только файл запроса числа — в книге новый текст, ответ о «том же» молчит, и снимок нужен новее этой смены", async () => {
+    const x = await moored(), SQL = "numbers/deaths.sql", notes = async () => x.need<Said>(await x.apply()).notes?.find((n) => n.sign === "то же")?.text;
+    const book = async () => (await records(x.s.env, x.s.fleet, "book", [], "site").first<{ query: string }>("SELECT query FROM numbers"))?.query, at = async () => (await x.db().all<{ at: number }>("SELECT at FROM def"))[0]!.at;
+    expect(await basePassword(x.s, "falcon-db")).toMatchObject({ ok: true });
+    x.repo.files[FILE] = JSON.stringify({ project: "site", connections: { j: { kind: "clickhouse", url: "https://ch.test:8443/", user: "r", key: "falcon-db" } }, numbers: { deaths: { title: "Смертей", from: "j", query: SQL, goal: "≤ 7 в час", every: "15m" } } });
+    x.repo.files[SQL] = "SELECT 1 AS value";
+    expect([await notes(), await book()]).toEqual([undefined, "SELECT 1 AS value"]);
+    const was = await at();
+    await x.run(Date.now() + MIN);
+    x.repo.files[SQL] = "SELECT 2 AS value";
+    expect([await notes(), await book(), (await at()) > was]).toEqual([undefined, "SELECT 2 AS value", true]);
+    expect(await notes()).toContain("тот же");
   });
   // чьё: совет 1 янв. 2027, Astra 182 и 174 — ветка оставалась без ведущей молча, а папку запускали и давали ей дело
   it("имя папки занято: тег со своей ведущей его не берёт, и исполнительницей папку не назвать", async () => {

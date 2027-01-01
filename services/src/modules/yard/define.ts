@@ -73,14 +73,12 @@ export const defineHandlers: Bound[] = [
     const persist = await persisted(ctx, def, home, "bad_yard");
     // мастерская ещё ведёт проект, или переезд оборвался: определения у Верфи нет
     const was = (await active(ctx.env, ctx.fleet, project)) === NAME ? await p.d.first<{ json: string; persist: string | null }>("SELECT json, persist FROM def") : null, own = !!was, y = yardWith(p, def, { repo: place, sha: home.commit, at: Date.now(), json: JSON.stringify(def) });
-    // файл отправляет машина, и правка могла ещё не дойти: применилось бы прежнее, а ответ был бы «принято»
-    const same = was?.json === y.row.json && was.persist === (persist ?? null) ? [{ sign: "то же", text: "применено то же, что уже действовало: в файле ничего не сменилось. Правила его только что — машина правку ещё не отправила: повтори через полминуты" }] : [];
-    const notes = [...same, ...notesFor(def), ...(await taken(y))], out = { commit: home.commit, goals: tree.of.size, numbers: Object.keys(def.numbers).length, ...(notes.length ? { notes } : {}) };
+    const notes = [...notesFor(def), ...(await taken(y))], out = { commit: home.commit, goals: tree.of.size, numbers: Object.keys(def.numbers).length, ...(notes.length ? { notes } : {}) };
     if (!own && !i.move) return { ...out, plan: await plan(ctx, y, i.boards ?? {}) };
-    // записали бы заново — числа ждали бы снимка новее этого часа
-    if (same.length) return out;
     // всё, что может отказать, — до смены модели: числа с подключениями тоже
-    await applying(ctx, project, def, home, "bad_yard");
+    const asks = await applying(ctx, project, def, home, "bad_yard");
+    // файл отправляет машина, и правка могла ещё не дойти: действует прежнее, и ответ так и говорит. Определение не пишут: сдвинулся бы его час, и строки о числах ждали бы нового снимка
+    if (!asks && was?.json === y.row.json && was.persist === (persist ?? null)) return { ...out, notes: [{ sign: "то же", text: `${YARD_FILE} тот же, что уже действует. Правила его только что — машина правку ещё не отправила: повтори через полминуты` }, ...notes] };
     const put: Op = ["INSERT INTO def (one, repo, sha, at, by, json, persist, calm) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (one) DO UPDATE SET repo = ?1, sha = ?2, at = ?3, by = ?4, json = ?5, persist = ?6", place, home.commit, Date.now(), ctx.who.addr, y.row.json, persist ?? null, Date.now() + termsOf(tree.top).quiet], moved = own ? undefined : await move(ctx, y, i.boards ?? {}, put);
     if (own) await p.d.run(...put);
     // переехавшие сроки ждут и своей команды: правила часов у нового номера ещё нет

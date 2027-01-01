@@ -161,12 +161,14 @@ onApply(async (ctx, project, def, from, bad) => {
     });
   const names = Object.keys(def.numbers);
   const texts = new Map(await Promise.all(Object.entries(def.numbers).filter(([, x]) => x.query).map(async ([name, x]): Promise<[string, string]> => [name, await named(ctx, from, `numbers.${name}.query`, x.query!, bad)])));
-  await db(ctx.env, ctx.fleet, project).batch([
+  const d = db(ctx.env, ctx.fleet, project), had = new Map((await d.all<Pick<Stored, "name" | "query">>("SELECT name, query FROM numbers")).map((x) => [x.name, x.query]));
+  await d.batch([
     ...["numbers", "parts", "crossings"].map((t): Op => [`DELETE FROM ${t} WHERE name NOT IN (SELECT value FROM json_each(?))`, JSON.stringify(names)]),
     ...names.map((n): Op => ["INSERT INTO numbers (name, query) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET query = ?2", n, texts.get(n) ?? null]),
   ]);
   // сроки чисел: новое и число с другим расписанием ставится, снятое убирается; число с прежним расписанием идёт как шло
   await sync(ctx.env, ctx.fleet, PASS, timerBase(project), new Map(names.map((n) => [n, { every: termMs(def.numbers[n]!.every), input: { project, number: n } }])));
+  return names.some((n) => had.has(n) && had.get(n) !== (texts.get(n) ?? null));
 });
 
 export const book: Module = {
