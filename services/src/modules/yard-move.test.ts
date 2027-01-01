@@ -170,7 +170,9 @@ describe("переезд", () => {
         met.add(on);
         expect([own.error ?? "", board.error ?? "", book.error ?? "", give.error ?? "", back.ok], at).toEqual([...{ Верфь: ["", "other_model", "", ""], переезжает: ["no_yard", "other_model", "no_yard", "no_yard"], мастерская: ["no_yard", "", "", ""] }[on], true]);
         if (on === "мастерская") x.need(await x.s.ask("board.do", { project: "site", do: "close", ticket: (give.result as { id: string }).id, outcome: "dropped", line: "проба" }));
-        x.need(await x.apply({ move: true }));
+        // что перевёз оборванный, повтор называет вместе со своим; переезд дошёл до определения — повтор уже обычное применение
+        const again = x.need<{ moved?: YardMove }>(await x.apply({ move: true })).moved;
+        if (on === "Верфь") expect(again, at).toBeUndefined(); else expect(again, at).toMatchObject({ cases: 2, errands: 1, goals: { problems: 2 } });
       }
       expect((await all(x)).map((c) => c.was), at).toEqual([one, two, three]);
       const [a, b, c] = [await x.get(one), await x.get(two), await x.get(three)];

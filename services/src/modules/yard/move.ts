@@ -4,7 +4,7 @@
 import { bySerial, caseId, caseOf, isUp, numberLink, type ReadyLine, Refusal, sessionName, TOP, WORKSHOP, YARD, type YardMove } from "@sb/protocol";
 import type { Ctx } from "../../env.ts";
 import type { Op } from "../../records.ts";
-import { active, become, former, type Held, type Leaving, type Past } from "../work/contract.ts";
+import { active, become, former, type Leaving, type Past } from "../work/contract.ts";
 import { addOps, BUMP, type Case, type Fresh, NAME, OPEN, type Yard } from "./base.ts";
 import { landed } from "./events.ts";
 import { keyOf } from "./flow.ts";
@@ -26,23 +26,31 @@ export function readyFrom(y: Yard, i: Past, moved: ReadonlyMap<string, string>):
 }
 
 /** Что переезд сделает: ничего не пишет. */
-export async function plan(ctx: Ctx, y: Yard, boards: Record<string, string>): Promise<YardMove> { return summed(y, await former().leaving(ctx, y.project), boards); }
-async function summed(y: Yard, from: Pick<Leaving, "open" | "held" | "paused">, boards: Record<string, string>): Promise<YardMove> {
+export async function plan(ctx: Ctx, y: Yard, boards: Record<string, string>): Promise<YardMove> {
+  const from = await former().leaving(ctx, y.project);
+  return summed(y, from.open.map((i) => (isErrand(i) ? { asker: i.asker, who: i.holder, ask: i.human } : { tag: goalFor(y, i, boards) })), from.held.length, from.paused);
+}
+/** Открытое: чья цель; без цели — поручение, вопрос человеку (ask) или ожидание себе. */
+type Gone = { tag?: string | null; asker?: string | null; who?: string | null; ask?: unknown };
+async function summed(y: Yard, all: Gone[], events: number, paused?: boolean): Promise<YardMove> {
   const goals: Record<string, number> = {}, n = { cases: 0, errands: 0, questions: 0, waits: 0 }, leads = new Set(y.def.tags.flatMap((t) => (t.lead ? t.name : []))), sessions = await y.sessions(), root = (await y.root(sessions))?.serial;
-  for (const i of from.open) if (!isErrand(i)) { n.cases++; const g = goalFor(y, i, boards); goals[g] = (goals[g] ?? 0) + 1; } else if (i.human) n.questions++; else if (i.asker === i.holder) n.waits++; else n.errands++;
+  for (const { tag, asker, who, ask } of all) if (tag) { n.cases++; goals[tag] = (goals[tag] ?? 0) + 1; } else if (ask) n.questions++; else if (asker === who) n.waits++; else n.errands++;
   const mine = sessions.filter((s) => s.spec.project === y.project && isUp(s.state)), leading = (c: string) => leads.has(sessionName(c));
-  return { ...n, events: from.held.length, goals, leads: mine.filter((s) => leading(s.callsign) || s.serial === root).map((s) => s.callsign), leaving: mine.filter((s) => s.by === WORKSHOP && !leading(s.callsign) && s.serial !== root).map((s) => s.callsign), ...(from.paused ? { paused: true } : {}) };
+  return { ...n, events, goals, leads: mine.filter((s) => leading(s.callsign) || s.serial === root).map((s) => s.callsign), leaving: mine.filter((s) => s.by === WORKSHOP && !leading(s.callsign) && s.serial !== root).map((s) => s.callsign), ...(paused ? { paused: true } : {}) };
 }
 
 /** Перевезти проект. */
 export async function move(ctx: Ctx, y: Yard, boards: Record<string, string>): Promise<YardMove> {
   // прежнее определение Верфи осталось бы с прошлого раза, и она взялась бы за дела посреди переезда
   if ((await active(ctx.env, ctx.fleet, y.project)) !== NAME) { await y.d.run("DELETE FROM def"); await become(ctx, y.project, NAME); }
-  const held = new Map<string, Held>();
+  const held = new Set<string>();
   for (let i = 0; i < 9; i++) {
     const from = await former().leaving(ctx, y.project), moved = await take(y, from, boards);
-    for (const h of from.held) if (!held.has(h.key)) { held.set(h.key, h); await landed(y, TOP, { key: h.key, title: h.text.replace(/^— /, "").split("\n")[0]!, text: h.text, by: YARD }); }
-    if (await former().close(ctx, y.project, from.seal, moved)) return summed(y, { ...from, held: [...held.values()] }, boards);
+    for (const h of from.held) if (!held.has(h.key)) { held.add(h.key); await landed(y, TOP, { key: h.key, title: h.text.replace(/^— /, "").split("\n")[0]!, text: h.text, by: YARD }); }
+    if (!(await former().close(ctx, y.project, from.seal, moved))) continue;
+    // считают положенное, а не прочитанное сейчас: оборванный переезд своё уже перевёз, и повтору читать нечего
+    const [all, events] = await y.d.batch([["SELECT c.tag, c.asker, t.who, t.kind = 'ask' AS ask FROM cases c LEFT JOIN tasks t ON t.n = c.n WHERE c.was IS NOT NULL AND c.over IS NULL ORDER BY c.n"], ["SELECT n FROM cases WHERE was IS NULL AND key LIKE 'event:%' AND over IS NULL"]]) as unknown as [Gone[], unknown[]];
+    return summed(y, all, events.length, from.paused);
   }
   throw new Refusal("changed", "на досках мастерской ещё дописывают начатое раньше: закрыть прочитанное не вышло. Перенесённое цело, новых правок доски уже не берут — повтори yard_apply {move: true}");
 }
