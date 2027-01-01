@@ -512,12 +512,13 @@ export class Session {
       };
       const since = kind === "attach" ? k.holders.records().find((x) => x.id === rec.serial)?.file?.start : undefined;
       if (kind !== "attach") this.boundary.fresh();
+      const given = [...this.inputs.rows].flatMap(([id, w]) => (w.given && w.given.start === since ? [id] : []));
       const kept = this.boundary.kept(since), memory = since === undefined ? [] : this.boundary.parts(since);
       try {
         run.wire = this.engine.start({
           id: rec.sessionId, cwd: rec.cwd, ...(rec.ran ? { ran: rec.ran } : {}), start, ...(rec.fork ? { fork: rec.fork } : {}), ...(rec.upto ? { upto: rec.upto } : {}), ...(this.title ? { title: this.title } : {}),
           ...(run.joined ? { busy: true } : {}),
-          ...parts.launch, callsign: this.callsign, serial: rec.serial, options: parts.options, input: this.inputs.stream(() => this.look(run)), stepInput: () => this.inputs.atStep(this.look(run)), mark: (id, seq) => this.given(run, id, seq), answer: (unit, seq) => void (run.held?.greet && this.listed && this.boundary.answer(run.held.greet.start, unit, seq)), answered: (unit) => this.boundary.answered(run.held?.greet, unit), ...(kept ? { kept: kept.keep } : {}), ...(memory.length ? { parts: memory } : {}), hold: onHold, sent: (id) => this.inputs.said(id), now: () => k.clock.now(),
+          ...parts.launch, callsign: this.callsign, serial: rec.serial, options: parts.options, input: this.inputs.stream(() => this.look(run)), stepInput: () => this.inputs.atStep(this.look(run)), given, mark: (id, seq) => this.given(run, id, seq), answer: (unit, seq) => void (run.held?.greet && this.listed && this.boundary.answer(run.held.greet.start, unit, seq)), answered: (unit) => this.boundary.answered(run.held?.greet, unit), ...(kept ? { kept: kept.keep } : {}), ...(memory.length ? { parts: memory } : {}), hold: onHold, sent: (id) => this.inputs.said(id), now: () => k.clock.now(),
         });
       } catch (e) {
         // процесса нет и не будет — та же ветка сбоя: файла харнеса нет на машине, запуск бросает сразу
