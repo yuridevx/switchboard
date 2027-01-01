@@ -6,7 +6,8 @@ import type { Op } from "../../records.ts";
 import { drop, on } from "../clock/contract.ts";
 import type { PrEvent } from "../github/contract.ts";
 import { type HookEvent, sameMachine, type ServiceEvent, spoken } from "../work/contract.ts";
-import { acting, add, addOps, answerOp, BUMP, callPass, casesBy, claim, cut, deedOf, edit, type Full, goalOf, history, lineOps, NAME, nameOf, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, revise, sayOp, UNSENT, WHEN, withHuman, type Yard, yardOf } from "./base.ts";
+import { acting, add, addOps, answerOp, BUMP, callPass, casesBy, claim, cut, deedOf, edit, type Full, goalOf, history, lineOps, NAME, nameOf, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, revise, sayOp, sendId, UNREAD, UNSENT, unsent, WHEN, withHuman, wordOps, type Yard, yardOf } from "./base.ts";
+import { call } from "./calls.ts";
 import { answered, isWork, opened } from "./flow.ts";
 import { isEdit, termsOf, wantsEdit } from "./tree.ts";
 import { turnWords } from "./words.ts";
@@ -40,19 +41,19 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: HookEvent):
   return { id: (await landed(y, tag, { key: e.key ?? `hook/${e.name}`, title: first, text: e.text, links: e.links, by: e.by })).id };
 }
 /** Дела с этой правкой: строка в хронологию; строку «готово» о ней спрашивают сейчас, а названо no — она отвечает «нет» этими словами, хотя бы до неё ещё не дошли: идёт приёмка
- *  или проверка. Работник ещё не сдал — слова ему. Кто ждёт саму правку, поставив себе час, — будят раньше него: решилось (over) или сломалось. */
+ *  или проверка. Строки нет или работник ещё не сдал — слово делу. Кто ждёт саму правку, поставив себе час, — будят раньше него: решилось (over) или сломалось. */
 async function stir(y: Yard, prs: ReadonlySet<string>, text: string, by: string, { no, over }: { no?: string; over?: boolean }): Promise<number[]> {
   const its = ({ c }: Full) => c.over === null && c.links.some((l) => prs.has(prOf(l) ?? l)), all = (await casesBy(y, `${OPEN} AND links <> '[]'`)).filter(its);
   const landed: number[] = [];
   for (const { c: { n } } of all) if (await revise(y, n, (f, now) => {
     if (!its(f)) return undefined;
     const sent = sentAt(f), open = opened(f), rows = isWork(open) ? [] : deedOf(y.tree, f).ready.flatMap(({ text: row, ask }): Op[] => {
-      const a = f.answers.get(row);
+      const a = f.answers.get(row), had = a?.word === "no" && a.at >= sent ? a.text : "";
       if (askerOf(ask).kind !== "pr" || (a?.word === "yes" && a.at >= sent)) return [];
-      return no ? [answerOp(n, row, answered(a, "no", no, now, sent))] : a ? [answerOp(n, row, { ...a, at: 0 })] : [];
+      return no ? [answerOp(n, row, answered(a, "no", had.includes(no) ? had : [had, no].filter(Boolean).join("; ").slice(-1_000), now, sent))] : a ? [answerOp(n, row, { ...a, at: 0 })] : [];
     });
     const waits = f.c.tag === null && open?.who === f.c.asker && (over || !!no) ? [soonOp(open, text, now)] : [];
-    return { lines: [{ text, by, sys: true }], ops: [...rows, ...waits, ...(no && isWork(open) && open?.who && !waits.length ? [sayOp(f.c.n, open.who, "word", `${caseId(y.project, n)}: ${no}`, now)] : [])] };
+    return { lines: [{ text, by, sys: true }], ops: [...rows, ...waits, ...(no && !rows.length && !waits.length ? wordOps(y, f, "word", `${caseId(y.project, n)}: ${no}`, now) : [])] };
   })) landed.push(n);
   if (landed.length) await callPass(y);
   return landed;
@@ -70,32 +71,39 @@ export async function pr(env: Env, w: Outside, fleet: string, project: string, e
   for (const n of named) await revise(y, n, ({ c }, now) => {
     if (c.tag === null || c.links.some((l) => prOf(l) === e.pr)) return undefined;
     const bare = (c.over !== null || c.good !== null) && c.end !== "dropped" && !c.links.some(isEdit) && wantsEdit(y.tree, { tag: c.tag, ...(c.place ? { place: c.place } : {}), ready: c.ready }), who = bare ? lead!(goalOf(y.tree, c.tag))?.serial : undefined;
-    return { set: { links: [...c.links, e.pr] }, ops: who ? [sayOp(n, who, "word", `${caseId(project, n)} «${c.title}» сдали как «правки не было», а запрос ${e.pr} его закрывает: строк о коде не спросили. Посмотри правку сама или заведи дело`, now)] : [] };
+    return { set: { links: [...c.links, e.pr] }, ops: who ? [sayOp(n, who, "news", `${caseId(project, n)} «${c.title}» сдали как «правки не было», а запрос ${e.pr} его закрывает: строк о коде не спросили. Посмотри правку сама или заведи дело`, now)] : [] };
   });
   if (named.length) await callPass(y);
   const text = `запрос ${e.pr} ${PR_WORD[e.outcome]}${e.by ? ` (${e.by})` : ""}${e.text ? `: ${cut(e.text)}` : ""}`; await stir(y, new Set([e.pr]), text, YARD, { ...(e.outcome === "changes" ? { no: text } : {}), over: e.outcome === "merged" || e.outcome === "closed" });
 }
 
-/** Ход сессии кончается, а задача в её руках без решения — ход вернуть со словами; сказано уже — задача уходит без ответа. В руках — отвезённая и та, чьи слова назвал ей отказ. Решение — сдала, назвала срок, идёт
+/** Ход сессии кончается, а задача в её руках без решения — ход вернуть со словами; сказано уже — задача уходит без ответа. Решение — сдала, назвала срок, идёт
  *  фоновая работа, раздала поручения и ждёт их. С сессией говорит человек — слов нет. Ушла (gone) — что с её задачами, решит проход. */
 export async function turn(ctx: Ctx, i: { project: string; serial: string; gone?: string; background?: boolean }): Promise<{ words?: string }> {
-  const p = placeIn(ctx, i.project), FROM = "FROM tasks t JOIN cases c ON c.n = t.n WHERE t.over IS NULL AND", hands = () => p.d.batch([
-    [`SELECT t.k, t.n, c.title, c.tag, c.asker, t.till, t.told, t.sent ${FROM} (t.sent IS NOT NULL OR t.told = 1) AND t.who = ? ORDER BY t.k`, i.serial], [`SELECT 1 ${FROM} t.sent IS NULL AND c.tag IS NOT NULL AND (t.who IS NULL OR t.who = ?) LIMIT 1`, i.serial],
-  ]) as unknown as Promise<[{ k: number; n: number; title: string; tag: string | null; asker: string | null; till: number | null; told: number; sent: number | null }[], unknown[]]>;
-  let [open, [unsent]] = await hands();
-  if (!open.length && !unsent) return {};
+  const p = placeIn(ctx, i.project), FROM = "FROM tasks t JOIN cases c ON c.n = t.n WHERE t.over IS NULL AND t.sent IS";
+  // вызовов в пути у кончающей ход нет, а следующий она напишет, прочтя весь ввод: об отвезённом машину уже не спрашивают
+  const hers: Op = [`SELECT t.k, t.n, c.title, c.tag, c.asker, t.till, t.told ${FROM} NOT NULL AND t.told <> ${UNREAD} AND t.who = ? ORDER BY t.k`, i.serial];
+  let [, open, [coming]] = await p.d.batch([
+    [`UPDATE tasks SET told = 0 WHERE who = ? AND told = ${UNREAD} AND over IS NULL`, i.serial], hers, [`SELECT 1 ${FROM} NULL AND c.asker IS NOT ?1 AND (t.who = ?1 OR (t.who IS NULL AND c.tag IS NOT NULL)) LIMIT 1`, i.serial],
+  ]) as unknown as [unknown, { k: number; n: number; title: string; tag: string | null; asker: string | null; till: number | null; told: number }[], unknown[]];
+  if (!open.length && !coming) return {};
   const y = await yardOf(p), sessions = y ? await y.sessions() : [], me = bySerial(sessions, i.serial), now = Date.now();
   if (!y) return {};
   sameMachine(ctx, me?.callsign);
-  // чья-то задача ещё в пути: не её ли
-  if (unsent) { await claim(p, sessions, await casesBy(p, UNSENT), i.serial, now); [open] = await hands(); }
+  // ответ о её задаче потерялся или ещё в пути: взяла ли её она, говорит машина
+  if (coming && i.gone === undefined) {
+    const cases = await casesBy(p, UNSENT);
+    await claim(p, sessions, cases);
+    for (const f of cases) { const t = unsent(f); if (t?.who === i.serial) await call(y, { project: p.project, id: sendId(t), n: f.c.n, k: t.k, at: t.at }); }
+    open = await p.d.all(...hers);
+  }
   if (!open.length) return {};
   if (i.gone !== undefined) { ctx.after(callPass(p, now)); return {}; }
   if (me && now < withHuman(me, termsOf(y.tree.top).quiet)) return {};
   const given = !!(await p.d.first(`SELECT n FROM cases WHERE asker = ?1 AND ${OPEN} AND n IN (SELECT n FROM tasks WHERE over IS NULL AND who <> ?1)`, i.serial));
-  const held = open.filter((t) => t.till === null && !i.background && !given && t.asker !== i.serial), late = held.filter((t) => t.told && t.sent !== null), fresh = held.filter((t) => !late.includes(t)), line = "ход дважды кончился без ответа", ks = (all: typeof open) => JSON.stringify(all.map((t) => t.k)), IN = "k IN (SELECT value FROM json_each(?))";
+  const held = open.filter((t) => t.till === null && !i.background && !given && t.asker !== i.serial), late = held.filter((t) => t.told), fresh = held.filter((t) => !t.told), line = "ход дважды кончился без ответа", ks = (all: typeof open) => JSON.stringify(all.map((t) => t.k)), IN = "k IN (SELECT value FROM json_each(?))";
   await p.d.batch([
-    ["UPDATE tasks SET told = 0 WHERE who = ? AND over IS NULL AND told = 1", i.serial], [`UPDATE tasks SET told = 1, sent = coalesce(sent, ?) WHERE ${IN}`, now, ks(fresh)],
+    ["UPDATE tasks SET told = 0 WHERE who = ? AND over IS NULL AND told = 1", i.serial], [`UPDATE tasks SET told = 1 WHERE ${IN}`, ks(fresh)],
     ...late.flatMap((t): Op[] => [overOp(t.k, "lost", line, now), ...lineOps(t.n, [{ text: `${me ? nameOf(i.serial, sessions) : "сессия"}: ${line}`, by: YARD, sys: true }], now), ...(t.tag === null ? [["UPDATE cases SET over = ?, end = 'dropped', answer = ? WHERE n = ? AND over IS NULL", now, `ответа нет: ${line}`, t.n] as Op] : [])]),
     ...(late.length ? [BUMP] : []),
   ]);
@@ -114,7 +122,7 @@ export async function give(ctx: Ctx, i: InputOf<typeof workGive>): Promise<{ id:
 /** Что числится за сессией, которая убирает себя. Открытую Верфью она и убирает сама. */
 export async function owes(ctx: Ctx, i: { project: string; serial: string }): Promise<{ staff?: boolean; held: { id: string; title: string; how: string }[] }> {
   const p = placeIn(ctx, i.project), y = await yardOf(p), sessions = y ? await y.sessions() : [], me = bySerial(sessions, i.serial);
-  await claim(p, sessions, await casesBy(p, UNSENT), i.serial);
+  await claim(p, sessions, await casesBy(p, UNSENT));
   const held = await p.d.all<{ n: number; title: string; asker: string | null }>("SELECT DISTINCT c.n, c.title, c.asker FROM tasks t JOIN cases c ON c.n = t.n WHERE t.over IS NULL AND t.who = ?", i.serial);
   if (me?.by === YARD && !held.length) return { staff: true, held: [] };
   return { held: held.map((t) => ({ id: caseId(p.project, t.n), title: t.title, how: t.asker === i.serial ? 'сними: yard_do {do: "drop", ticket, line}' : 'сдай: yard_do {do: "done", ticket, line}' })) };

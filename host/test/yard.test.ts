@@ -142,6 +142,20 @@ describe("что видят службы", () => {
     expect([shown()!.serial === serial, lastInput(st.proc(CS))]).toEqual([false, expect.stringContaining("заново")]);
   });
 
+  // на этом стоит вход действия Верфи: вызов, написанный до новых слов о деле, службы не исполняют
+  it("прочла ли ввод, говорит повтор его номера: пришёл посреди хода — ждёт (queued), пока ход его не возьмёт", async () => {
+    const { give } = await rested(), queued = async (n: number) => ((await give(n)).result as { queued?: boolean }).queued, { kernel } = st;
+    expect(await queued(2)).toBe(false);
+    await until(() => st.proc(CS).inputs.length === 2, "ответ во вводе");
+    st.proc(CS).send({ type: "system", subtype: "session_state_changed", state: "running" });
+    await until(() => shown()!.state === "busy", "занята");
+    expect([await queued(3), await queued(3)]).toEqual([true, true]);
+    await until(() => st.proc(CS).inputs.length === 3, "второй ответ во вводе");
+    st.proc(CS).start(uuid(3));
+    await until(() => !kernel.sessions.get(CS)!.messages().includes(uuid(3)), "ход взял");
+    expect(await queued(3)).toBe(false);
+  });
+
   it("упала: ввода не берёт, а запуск по имени её поднимает", async () => {
     const { give, task } = await rested(), dud = () => { const p = st.proc(CS); return p?.failInit && p.alive ? p : undefined; };
     st.holders.failInitNext = 1;

@@ -19,20 +19,28 @@ const WAYS = (id: string) => [
   `Сделала — yard_do {do: "done", ticket: "${id}", line: что вышло, links: правка — "владелец/репозиторий#номер" или "владелец/репозиторий@коммит"; правки не было — []}. В описании запроса — строка «Закрывает: ${id}». Не выходит — no: true, а в line — почему.`,
   `Ждёшь — yard_do {do: "say", ticket: "${id}", line, in, or}: в час разбудят. Кусок другой сессии — {do: "task", to, title, gist}: твоя задача подождёт её ответа.`,
 ].join("\n");
-/** Сколько последних строк хронологии несёт задача: новому работнику дело незнакомо. */
-const PAST = 12;
+/** Строка хронологии: sys — написала служба. */
+export type Past = { by: string; text: string; sys: number };
+/** Сколько последних строк службы несёт задача новому работнику; сказанное людьми и сессиями он получает всё: слово ведущей доходит до той, кто делает дело. */
+const PAST = 12, SAID = 1_000;
+
+function was(past: Past[], head = "Что было"): string {
+  const last = new Set(past.filter((l) => l.sys).slice(-PAST)), rows = past.filter((l) => !l.sys || last.has(l)).map((l) => `— ${l.by === YARD ? "" : `${l.by}: `}${cut(l.text, l.sys ? undefined : SAID)}`);
+  return rows.length ? `${head}:\n${rows.join("\n")}` : "";
+}
 
 /** Задача работнику: дело целиком, что сейчас сделать, по чему примут. past — хронология, когда он дела ещё не видел; old — часть для машин прежнего тикета. */
-export const workText = (id: string, c: Case, goal: string, what: string, ready: Line[], past: { by: string; text: string }[], old = ""): string => [
+export const workText = (id: string, c: Case, goal: string, what: string, ready: Line[], past: Past[], old = ""): string => [
   `${id} «${c.title}» — цель «${goal}»`, c.gist, old, c.machine, `Сейчас: ${what}`,
   ready.length && `Готово, когда:\n${ready.map((l) => `— ${l.text} (${askerWord(l.ask)})`).join("\n")}`,
   c.links.length && `Уже названо: ${c.links.join(", ")}`,
-  past.length && `Что было:\n${past.slice(-PAST).map((l) => `— ${l.by === YARD ? "" : `${l.by}: `}${cut(l.text)}`).join("\n")}`,
+  was(past),
   WAYS(id),
 ].filter(Boolean).join("\n\n");
-/** Приёмка строки. before — что эта же сессия сказала в прошлый раз. */
-export const judgeText = (id: string, c: Case, line: Line, sent: string, before?: string): string => [
+/** Приёмка строки. said — что о деле сказали после сдачи, before — что эта же сессия сказала в прошлый раз. */
+export const judgeText = (id: string, c: Case, line: Line, sent: string, said: Past[], before?: string): string => [
   `Прими ${line.plan ? "замысел" : "работу"}: ${id} «${c.title}»`, c.gist, `Условие: ${line.text}`, `Сделано: ${sent || "сдано без слов"}`, c.links.length && `Правка: ${c.links.join(", ")}`,
+  was(said, "После сдачи сказали"),
   before && `В прошлый раз ты сказала «нет»: ${before}. Смотри только это: остальное ты уже приняла.`,
   `Ответь: yard_do {do: "done", ticket: "${id}", line} — «да», а no: true — «нет», и в line — что исправить. Сама не чини. Дело целиком — yard_get {ticket: "${id}"}.`,
 ].filter(Boolean).join("\n\n");
@@ -42,8 +50,8 @@ export const leadText = (goal: string): string => [
   "Решаешь три вещи: порядок целей и дел, сколько рук ветке, что делать со вставшим. Сводка придёт сама, когда есть повод.",
   "Сейчас: yard_get {tag} — где мы и что держит число; не хватает дел — заведи: yard_do {do: \"case\"}. Порядок и сроки — в yard.json, поля — fleet://guide/yard.",
 ].join("\n");
-/** Поручение другой сессии. */
-export const errandText = (id: string, title: string, gist: string, machine: string): string => [`${id} «${title}»`, gist, machine, `Ответ вернётся той, кто дала: ${WAYS(id)}`].filter(Boolean).join("\n\n");
+/** Поручение другой сессии; past — если его уже делала не она. */
+export const errandText = (id: string, { title, gist, machine }: Case, past: Past[]): string => [`${id} «${title}»`, gist, machine, was(past), `Ответ вернётся той, кто дала: ${WAYS(id)}`].filter(Boolean).join("\n\n");
 
 /** Слова сессии, чей ход кончается, а задача в её руках без решения. */
 export const turnWords = (id: (n: number) => string, held: { n: number; title: string; from: string }[]): string => [

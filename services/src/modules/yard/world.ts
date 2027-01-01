@@ -26,8 +26,8 @@ export async function worldOf(y: Yard, now: number): Promise<World> {
 export const shown = (v: number): string => String(Number(v.toPrecision(6)));
 /** Взята ли цель: её главное число в цели. Числа нет или оно не снято — не взята. */
 export const taken = (w: Pick<World, "shot">) => (g: Goal): boolean => !!g.main && w.shot.get(g.main)?.out === false;
-/** Час последней сдачи работника: ответы раньше неё не в счёт. */
-export const sentAt = (f: Pick<Full, "tasks">): number => f.tasks.findLast((t) => isWork(t) && t.over !== null)?.over ?? 0;
+/** Час последней сдачи работника: ответы раньше неё не в счёт, а позже — держатся до следующей, сколько бы задач между ними ни сняли. */
+export const sentAt = (f: Pick<Full, "tasks">): number => f.tasks.findLast((t) => isWork(t) && t.end === "done")?.over ?? 0;
 /** Сессия, которая уже делала дело, и она на месте. */
 export const doerOf = (w: Pick<World, "sessions">, f: Pick<Full, "tasks">): string | null => f.tasks.findLast((t) => isWork(t) && !!t.who && !!bySerial(w.sessions, t.who))?.who ?? null;
 

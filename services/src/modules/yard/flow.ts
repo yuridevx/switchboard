@@ -16,7 +16,7 @@ export type Deed = { ready: Line[]; tasks: Task[]; answers: ReadonlyMap<string, 
 
 /** Ход: ждать часа; пришёл срок задачи; человек промолчал; дать работнику задачу — нужна рука; спросить строку; ждать ведущую; всё «да»; дело кончено. */
 export type Move =
-  | { do: "wait"; till: number } | { do: "due" | "lapse"; task: Task } | { do: "give"; kind: "plan" | "do"; line?: Line; words?: string }
+  | { do: "wait"; till: number } | { do: "due" | "lapse"; task: Task } | { do: "give"; kind: "plan" | "do"; line?: Line }
   | { do: "ask"; line: Line } | { do: "stuck" } | { do: "good" } | { do: "over" };
 /** Повод ведущей: задача молчит, вернулась без решения, вышли круги, ответа нет слишком долго. text — слова о нём. */
 export type Tell = { why: "silent" | "back" | "rounds" | "early"; text: string; line?: Line };
@@ -32,9 +32,9 @@ const isNumber = (l: Line) => askerOf(l.ask).kind === "number";
 export function next(d: Deed, now: number): Step {
   const { terms } = d, open = opened(d), plans = d.ready.filter((l) => l.plan), lines = d.ready.filter((l) => !l.plan);
   const stuck = (why: "back" | "rounds", text: string, line?: Line): Step => ({ move: { do: "stuck" }, tell: { why, text, ...(line ? { line } : {}) } });
-  const give = (kind: "plan" | "do", line?: Line, words?: string): Step => ({ move: { do: "give", kind, ...(line ? { line } : {}), ...(words ? { words } : {}) } });
-  /** «Нет»: новая задача с его словами, а вышли круги — решает ведущая. */
-  const round = (kind: "plan" | "do", line: Line, a: Answer): Step => (a.noes >= terms.rounds ? stuck("rounds", a.text, line) : give(kind, line, a.text));
+  const give = (kind: "plan" | "do", line?: Line): Step => ({ move: { do: "give", kind, ...(line ? { line } : {}) } });
+  /** «Нет»: новая задача, а вышли круги — решает ведущая. */
+  const round = (kind: "plan" | "do", line: Line, a: Answer): Step => (a.noes >= terms.rounds ? stuck("rounds", a.text, line) : give(kind, line));
   /** Первая строка без «да» после сдачи — ход о ней; все «да» — хода нет. */
   const asked = (of: Line[], sent: number, kind: "plan" | "do"): Step | undefined => {
     for (const line of of) {
@@ -71,10 +71,10 @@ export function next(d: Deed, now: number): Step {
   return asked(lines, last.over!, "do") ?? { move: { do: "good" } };
 }
 
-/** Новый ответ на строку поверх прежнего: «рано» помнит, с какого часа оно, а «нет» — сколько их было. sent — последняя сдача. */
+/** Новый ответ на строку поверх прежнего: «рано» помнит, с какого часа оно, а «нет» — сколько их было: одно на круг, сколько бы событий о том ни пришло. sent — последняя сдача. */
 export function answered(was: Answer | undefined, word: YardWord, text: string, now: number, sent: number): Answer {
-  const same = was?.word === "early" && was.since >= sent;
-  return { word, text, at: now, since: word === "early" && same ? was.since : now, noes: (was?.noes ?? 0) + (word === "no" ? 1 : 0) };
+  const early = was?.word === "early" && was.since >= sent, no = was?.word === "no" && was.at >= sent;
+  return { word, text, at: now, since: word === "early" && early ? was.since : now, noes: (was?.noes ?? 0) + (word === "no" && !no ? 1 : 0) };
 }
 
 /** Что с делом — человеку и сессиям: состояние, ступень и слова о том, что сейчас. */
