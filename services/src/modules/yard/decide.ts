@@ -109,7 +109,7 @@ function hands(w: World, p: Plan): void {
       const f = w.open.find((x) => x.c.n === s.want.n)!, { move } = next(deedOf(tree, f), now);
       if (move.do !== "give") continue;
       const t = { kind: move.kind, who: doerOf(w, f), by: YARD, text: wordsFor(tree, f, move.kind) };
-      put(p, f.c.n, { set: { bid: null }, ops: [taskOp(f.c.n, t, now), ...heardOps(f), ...(move.line ? roundOps(tree, f) : [])] }, now);
+      put(p, f.c.n, { set: { bid: null }, ops: [taskOp(f.c.n, t, now), ...heardOps(f, now), ...(move.line ? roundOps(tree, f) : [])] }, now);
       f.tasks.push(madeTask(f.c.n, t, now));
       p.log("hand", f.c.n, t.text, { tag: f.c.tag });
       continue;

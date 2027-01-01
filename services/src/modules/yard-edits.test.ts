@@ -2,7 +2,7 @@
 // чьё: 5 — дизайн, принятый словом «делай»; остальное — круги совета и случайная проба, названы у тестов.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { github, hook } from "../../test/coders.ts";
-import { atWrite, ciFailed, cut, MIN, moored, read, review, session, shut, type Site } from "../../test/yard.ts";
+import { atWrite, ciFailed, cut, MIN, moored, read, review, session, shut, type Site, YURI } from "../../test/yard.ts";
 
 afterEach(() => void vi.useRealTimers());
 const R = "root@laptop", W = "site-y1@laptop", J = "site-y1-judge@laptop";
@@ -333,6 +333,19 @@ describe("слова GitHub, ревью и CI", () => {
     else await x.does(R, { do: "drop", ticket: await x.does(R, { do: "case", title: "Ещё столб", in: "9h" }), into: id, line: "одно" });
     await x.run();
     expect([await hands(), await hands()]).toEqual(["go", "stuck"]);
+  });
+  // чьё: своя вычитка 1 янв. 2027
+  it("работница услышать об отказе не успела — её не стало, а хронология с тех пор выросла: следующая слышит его со своей задачей", async () => {
+    const x = await moored({ hook: "ci" }), id = await x.does(R, { do: "case", title: "Столб", ready: [MERGE] });
+    await x.run();
+    await x.does(W, { do: "say", ticket: id, line: "открыла", links: ["team/site#8"] });
+    await ciFailed(x, "team/site#8");
+    x.m.answer({ type: "session.remove", id: "d", to: W, from: YURI });
+    for (let i = 0; i < 14; i++) await x.does(R, { do: "edit", ticket: id, pace: { rounds: 2 + i } });
+    await x.run(Date.now() + 10 * MIN);
+    await x.does(R, { do: "task", ticket: id, title: "продолжай" });
+    await x.run();
+    expect([(await x.get(id)).who, read(x, W).split("упала сборка").length]).toEqual([W, 2]);
   });
   // чьё: одиннадцатый круг совета, B3
   it.each(["делают", "сдано"])("дубль, чью правку забраковали, влили в дело, которое %s: работница основного слышит отказ целиком", async (when) => {

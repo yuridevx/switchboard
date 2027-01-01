@@ -1,7 +1,7 @@
 // Правку или строку о ней на время сняли, а о ней пришло событие: вернули — сказанное при ней, а не сняли бы — его всё равно слышат.
 // чьё: десятый и одиннадцатый круги совета, случайная проба 1 янв. 2027.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ciFailed, MIN, moored, review, shut, type Site } from "../../test/yard.ts";
+import { ciFailed, MIN, moored, read, review, shut, type Site } from "../../test/yard.ts";
 
 afterEach(() => void vi.useRealTimers());
 const R = "root@laptop", W = "site-y1@laptop", J = "site-y1-judge@laptop", LINKS = ["team/site#7", "team/site#8"];
@@ -74,6 +74,30 @@ describe("о правке, которой у дела сейчас нет", () =
     await x.does(J, { do: "done", ticket: id, line: "хорошо" });
     await x.run();
     expect(heard(W)).toBe(1);
+  });
+  // чьё: случайная проба 1 янв. 2027, вторая — шаги часов по одному
+  it("отказ ждал строки о правках, правку сняли, дело сдали без неё, а потом её вернули: отказа не слышал никто, и сдача ему не ответ — работница слышит", async () => {
+    const x = await moored(), id = await x.does(R, { do: "case", title: "Столб", ready: [CLEAN, MERGE] });
+    x.prs.set(7, shut(true)); x.prs.set(8, shut(true));
+    await x.run();
+    await x.does(W, { do: "done", ticket: id, line: "вот", links: LINKS });
+    await x.run();
+    await review(x, 8, "changes", "криво");
+    await x.does(R, { do: "edit", ticket: id, links: ["team/site#7"] });
+    await x.does(R, { do: "task", ticket: id, title: "и рамку" });
+    await x.run();
+    await x.does(W, { do: "done", ticket: id, line: "вот рамка" });
+    await x.run();
+    await x.does(R, { do: "edit", ticket: id, links: LINKS });
+    await x.run();
+    await x.does(J, { do: "done", ticket: id, line: "хорошо" });
+    await x.run();
+    expect([(await x.get(id)).who, read(x, W).split("криво").length]).toEqual([W, 2]);
+    await x.does(W, { do: "done", ticket: id, line: "ровно" });
+    await x.run();
+    await x.does(J, { do: "done", ticket: id, line: "хорошо" });
+    await x.run();
+    expect((await x.get(id)).end).toBe("done");
   });
   it.each(["принимали", "делали"])("правку сняли, пока дело %s, её забраковали, и вернули её, когда дело делают: работница узнаёт об отказе сейчас, один раз", async (when) => {
     const x = await moored(), id = await x.does(R, { do: "case", title: "Столб", ready: [MERGE, CLEAN] }), heard = () => x.m.read.filter((r) => r.to === W && String(r.frame.text).includes("криво")).length, again = async () => { await x.does(R, { do: "task", ticket: id, title: "и рамку" }); await x.run(); };

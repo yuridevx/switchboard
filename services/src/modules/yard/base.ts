@@ -143,8 +143,8 @@ export const withMain = (project: string, seed: string): string => `WITH RECURSI
 const NOES = 12;
 /** Отказ о правке x — ревью или CI — лежит отдельно от того, что с нею: спрошенное у GitHub его не сотрёт, когда бы ни ответило. */
 export const spurn = (x: string): string => `✕ ${x}`;
-/** Отказы о правках names, что в силе после сдачи: записи и чьи они. */
-const spurned = (names: string[], answers: Full["answers"], sent: number): { x: string; a: Answer }[] => names.flatMap((x) => { const a = answers.get(spurn(x)); return a && a.at >= sent ? [{ x, a }] : []; });
+/** Отказы о правках names, что в силе: сказаны после сдачи или не слышал ещё никто — сдача им не ответ, и стоят они, как сказанные с нею. */
+const spurned = (names: string[], answers: Full["answers"], sent: number): { x: string; a: Answer }[] => names.flatMap((x) => { const a = answers.get(spurn(x)); return a && (a.at >= sent || a.since === 0) ? [{ x, a: { ...a, at: Math.max(a.at, sent) } }] : []; });
 const told = (all: { x: string; a: Answer }[]): string[] => all.flatMap(({ x, a }) => a.text.split("\n").map((t) => `${x}: ${t}`));
 /** Событие о правке x дела f: words — слова отказа, новые — вслед за прежними; end — слита («да») или закрыта («нет»), и отказ снят; ни того ни другого — открыли снова. Что с правкой на самом деле,
  *  скажет GitHub: его спросят сейчас, если об этом исходе ещё не знают. row — отказ скажет строка о правках: пока о нём не знает никто, since — 0. */
@@ -155,8 +155,8 @@ export function learntOps({ c: { n }, tasks, answers }: Full, x: string, { words
 }
 /** Отказы о правках дела, у которого строки о них сейчас нет: работнице их скажет сама задача. fresh — только те, о которых ещё не знает никто. */
 export const unsaidOf = ({ c, tasks, answers }: Full, ready: Line[], fresh = false): string[] => (ready.some((l) => l.ask === "pr") ? [] : told(spurned(editsOf(c.links), answers, sentAt({ tasks })).filter(({ a }) => !fresh || a.since === 0)));
-/** Об отказах, что в силе у правок дела, теперь знают. */
-export const heardOps = ({ c, tasks, answers }: Full): Op[] => { const all = spurned(editsOf(c.links), answers, sentAt({ tasks })).filter(({ a }) => a.since === 0); return all.length ? [["UPDATE answers SET since = at WHERE n = ? AND row IN (SELECT value FROM json_each(?))", c.n, JSON.stringify(all.map(({ x }) => spurn(x)))]] : []; };
+/** Об отказах, что в силе у правок дела, с этого мига знают. */
+export const heardOps = ({ c, tasks, answers }: Full, now: number): Op[] => { const all = spurned(editsOf(c.links), answers, sentAt({ tasks })).filter(({ a }) => a.since === 0); return all.length ? [["UPDATE answers SET at = ?1, since = ?1 WHERE n = ?2 AND row IN (SELECT value FROM json_each(?3))", now, c.n, JSON.stringify(all.map(({ x }) => spurn(x)))]] : []; };
 /** Отказы о правках дубля f — основному into, и с этого мига: в силе они и там, а не слышал их там никто. */
 export const broughtOps = (into: Full, f: Full, now: number): Op[] => spurned(editsOf(f.c.links), f.answers, sentAt(f)).flatMap(({ x, a }) => learntOps(into, x, { words: a.text.split("\n"), row: true }, now));
 /** Ответ строки pr — из записей самих правок: сказанное о правке одно, как бы ни менялись набор и слова строки. Забракована хоть одна — «нет» словами о каждой такой; о какой-то после сдачи ещё не
@@ -247,8 +247,9 @@ export const editOps = (n: number, e: Edit, now: number): Op[] => {
   const set = { ...e.set, moved: now, rev: newId("y") };
   return [...namedOps(e.set?.links ?? [], now, n), [`UPDATE cases SET ${Object.keys(set).map((k) => `${k} = ?`).join(", ")} WHERE n = ?`, ...Object.values(set).map(stored), n], ...lineOps(n, e.lines ?? [], now), ...(e.ops ?? [])];
 };
-/** Час правки прочитанного дела — позже каждой его задачи: сказанное о ней не должно выйти сказанным до неё, хотя бы проход и правку записали в один миг или по разным часам. */
-export const after = ({ tasks }: Pick<Full, "tasks">): number => Math.max(Date.now(), ...tasks.map((t) => t.at + 1));
+/** Час правки прочитанного дела — позже каждой его задачи и не раньше её конца: сказанное о ней или о сданном не должно выйти сказанным прежде, хотя бы проход и правку записали в один миг или по
+ *  разным часам. */
+export const after = ({ tasks }: Pick<Full, "tasks">): number => Math.max(Date.now(), ...tasks.map((t) => Math.max(t.at + 1, t.over ?? 0)));
 /** Записать правку прочитанного дела. Проверили и записали — одна операция, и всё, на чём стоит решение, сверяют здесь: дело — прежнее и на месте, also — и второе дело пачки, row — определение то же, stops —
  *  свои условия действия: вернули строки — решали по прежнему, и не пишется ничего. Ответ — прошла ли. */
 export async function edit({ d, row }: Pick<Place, "d"> & { row?: Saved }, c: Pick<Case, "n" | "rev">, e: Edit, now: number, { also = c, stops = [] }: { also?: Pick<Case, "n" | "rev">; stops?: Op[] } = {}): Promise<boolean> {

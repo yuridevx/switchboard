@@ -260,7 +260,7 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
       // прежний ответ отдать сейчас не вышло — дойдёт вестью: новый его не сотрёт
       const left = await report(y, f.c), unsaid = left !== null && f.c.asker ? [sayOp(f.c.n, f.c.asker, "news", `${id} «${f.c.title}», прежний ответ — ${left}`, now)] : [];
       const again: Fresh = ask ? asking(c, f, words, term) : { kind: "do", who, by: me.who, text: [onto(f, "do", words), i.machine].filter(Boolean).join("\n"), ...term, ...(i.when ? { cond: i.when } : {}) };
-      await write(c, f, { set: { over: null, end: null, answer: null, ...details(c, f) }, ops: [...unsaid, ...lift(c, f, null, `${id} «${f.c.title}»: поручение отдали другой, не доделывай`, { heir: who, instead: `${id} «${f.c.title}»: вместо него — ${words}` }), taskOp(f.c.n, again, now)], lines: [{ by: me.addr, text: words }] });
+      await write(c, f, { set: { over: null, end: null, answer: null, ...details(c, f) }, ops: [...unsaid, ...lift(c, f, null, `${id} «${f.c.title}»: поручение отдали другой, не доделывай`, { heir: who, instead: `${id} «${f.c.title}»: вместо него — ${words}` }), ...(ask ? [] : [settledOp(f.c.n)]), taskOp(f.c.n, again, now)], lines: [{ by: me.addr, text: words }] });
       watch(c, f.c.n);
       return done(c, f.c.n, ask ? undated(c, f) : {});
     }

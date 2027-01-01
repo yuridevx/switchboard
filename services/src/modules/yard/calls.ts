@@ -162,7 +162,7 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
     return {
       // пока спрашивали, сдали новую правку, сменили их набор, о спрошенной пришло событие, дело вернули в работу или ведущая начала круги заново: этот ответ — о прежнем
       unless: [`SELECT 1 FROM json_each(?1) k LEFT JOIN answers x ON x.n = ?2 AND x.row = json_extract(k.value, '$[0]') WHERE coalesce(x.word || '/' || x.at || '/' || x.since || '/' || x.noes, '') <> json_extract(k.value, '$[1]')
-        UNION ALL SELECT 1 FROM cases WHERE n = ?2 AND (links <> ?3 OR bid IS NOT NULL OR over IS NOT NULL) UNION ALL SELECT 1 FROM tasks WHERE n = ?2 AND over IS NULL AND kind IN ('plan', 'do') UNION ALL SELECT 1 WHERE coalesce((SELECT over FROM tasks WHERE n = ?2 AND kind IN ('plan', 'do') AND end = 'done' ORDER BY k DESC LIMIT 1), 0) <> ?4`, JSON.stringify(seen), f.c.n, JSON.stringify(f.c.links), sent],
+        UNION ALL SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM cases WHERE n = ?2 AND links = ?3 AND bid IS NULL AND over IS NULL) UNION ALL SELECT 1 FROM tasks WHERE n = ?2 AND over IS NULL AND kind IN ('plan', 'do') UNION ALL SELECT 1 WHERE coalesce((SELECT over FROM tasks WHERE n = ?2 AND kind IN ('plan', 'do') AND end = 'done' ORDER BY k DESC LIMIT 1), 0) <> ?4`, JSON.stringify(seen), f.c.n, JSON.stringify(f.c.links), sent],
       pass: true, ops: [...got.map(([k, x]) => answerOp(f.c.n, k, x)), ...lineOps(f.c.n, !says || says.word === "early" ? [] : [{ text: `${says.word === "yes" ? "✓" : "✕"} ${line.text}${says.text ? ` — ${says.text}` : ""}`, by: YARD, sys: true }], now)],
     };
   },

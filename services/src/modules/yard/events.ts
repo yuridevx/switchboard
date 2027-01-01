@@ -62,8 +62,8 @@ async function stir(y: Yard, edits: ReadonlySet<string>, text: string, by: strin
   const words = no && cut(no.trim().replace(/\s*\n\s*/g, " · "), 1_000), landed: number[] = [], hers = all.filter((f) => its(f).length), lead = hers.length ? await y.leads(await y.sessions()) : undefined;
   for (const { c: { n } } of all) if (await revise(y, n, (f, now) => {
     const mine = its(f), open = opened(f), busy = isWork(open);
-    // пока дело делают, о его правках говорят ей самой, а о снятой на время — запишут: вернут — скажет проход
-    const row = !busy && deedOf(y.tree, f).ready.some((l) => l.ask === "pr"), ops = f.c.over !== null ? [] : names.flatMap((x) => (f.answers.has(x) && !(busy && mine.includes(x)) ? learntOps(f, x, { ...(words ? { words: [words] } : {}), end, row: row || !mine.includes(x) }, now) : []));
+    // пока дело делают, отказ говорят и ей самой, а о правке, которую на время сняли, скажет проход, когда её вернут
+    const row = !busy && deedOf(y.tree, f).ready.some((l) => l.ask === "pr"), ops = f.c.over !== null ? [] : names.flatMap((x) => (f.answers.has(x) ? learntOps(f, x, { ...(words ? { words: [words] } : {}), end, row: row || !mine.includes(x) }, now) : []));
     if (!mine.length) return ops.length ? { ops } : undefined;
     const waits = f.c.tag === null && open?.who === f.c.asker && (end || !!no) ? [soonOp(open, text, now)] : [];
     return { lines: [{ text, by, sys: true }], ops: [...ops, ...waits, ...((words || (end && busy && open!.till !== null)) && !row && !waits.length ? wordOps(y, f, "word", `${caseId(y.project, n)}: ${words ? `${mine.join(", ")}: ${words}` : text}`, now, { lead: lead?.(goalOf(y.tree, f.c.tag))?.serial, later: !busy }) : [])] };
