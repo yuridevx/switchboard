@@ -151,7 +151,6 @@ function brief(w: World, p: Plan): void {
   const { say, keep } = due(news, (who) => told.get(who) ?? new Map(), (g) => termsOf(g).early, now), key = (x: { who: string; key: string }) => `${x.who} ${x.key}`, stays = new Set(keep.map(key)), had = new Set(w.told.map(key));
   // повод ушёл — забыт: вернётся — это новый. Сказанное за сутки помнится: по нему видна нагрузка ведущей
   p.ops.push(...w.told.filter((r) => !stays.has(key(r)) && now - r.first > DAY).map((r): Op => ["DELETE FROM told WHERE who = ? AND key = ?", r.who, r.key]), ...keep.filter((x) => !had.has(key(x))).map((x): Op => ["INSERT OR IGNORE INTO told (who, key, first, at) VALUES (?, ?, ?, 0)", x.who, x.key, x.first]));
-  for (const x of keep) if (x.at) p.soon(x.at + DAY);
   for (const { lead: g, news: mine } of say) {
     const who = g?.tag ?? "", from = Math.max(0, ...[...(told.get(who)?.values() ?? [])].map((x) => x.at)) + (g ? termsOf(g).beat : DAY), row = g && w.lead(g), human = row?.humanAt === undefined ? 0 : row.humanAt + termsOf(g!).quiet;
     // рано по такту, ведущей ещё нет, она стоит или с ней говорит человек — поводы ждут следующего прохода

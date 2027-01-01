@@ -584,6 +584,13 @@ describe("ведущие и человек", () => {
     await x.run(at + 28 * HOUR);
     const day = x.heard();
     expect(day.map((h) => h.to).sort()).toEqual(["road@laptop", "root@laptop"]);
+    // повторить пора, а ведущая стоит: проход ждёт своего такта, а не зовёт себя без конца; запустили — слышит
+    x.put("road@laptop", { state: "stopped", halt: { why: "stop", by: YURI } });
+    await x.run(at + 60 * HOUR);
+    expect(x.heard().map((h) => h.to)).toEqual(["root@laptop"]);
+    x.put("road@laptop", { state: "idle", halt: undefined });
+    await x.run(at + 61 * HOUR);
+    expect(x.heard().map((h) => h.to)).toEqual(["road@laptop"]);
   });
   it("эталон 11 · час после слова человека: на 59-й минуте сводки нет, после 60-й — есть", async () => {
     const x = await moored(), at = Date.now(), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" });
