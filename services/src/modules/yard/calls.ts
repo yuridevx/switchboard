@@ -157,8 +157,8 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
     const row = i.row as string, [f] = await casesBy(y, "n = ?", i.n as number), move = f && f.c.over === null ? next(deedOf(y.tree, f), Math.max(Date.now(), i.at as number)).move : undefined, line = move?.do === "ask" && keyOf(move.line) === row ? move.line : undefined, a = line && askerOf(line.ask);
     if (!f || !line || !a) return {};
     // о правках спрашивают порознь: сказанное о каждой — её записи
-    const of = a.kind === "pr" ? line.edits!.split(", ").filter((x) => !isCommit(x)) : [row], sent = sentAt(f), is = await Promise.all(of.map((x) => (a.kind === "check" ? checkSays(y, f, a.name) : prSays(y, x)))), now = Date.now();
-    const got = of.map((k, j) => [k, answered(f.answers, k, is[j]!.word, is[j]!.text, now, sent)] as const), says = deedOf(y.tree, { ...f, answers: new Map([...f.answers, ...got]) }).answers.get(row), seen = of.flatMap((k) => [k, spurn(k)]).map((k) => { const x = f.answers.get(k); return [k, x ? `${x.word}/${x.at}/${x.since}/${x.noes}` : ""]; });
+    const names = a.kind === "pr" ? line.edits!.split(", ") : [row], of = names.filter((x) => !isCommit(x)), sent = sentAt(f), is = await Promise.all(of.map((x) => (a.kind === "check" ? checkSays(y, f, a.name) : prSays(y, x)))), now = Date.now();
+    const got = of.map((k, j) => [k, answered(f.answers, k, is[j]!.word, is[j]!.text, now, sent)] as const), says = deedOf(y.tree, { ...f, answers: new Map([...f.answers, ...got]) }).answers.get(row), seen = names.flatMap((k) => [k, spurn(k)]).map((k) => { const x = f.answers.get(k); return [k, x ? `${x.word}/${x.at}/${x.since}/${x.noes}` : ""]; });
     return {
       // пока спрашивали, сдали новую правку, сменили их набор, о спрошенной пришло событие, дело вернули в работу или ведущая начала круги заново: этот ответ — о прежнем
       unless: [`SELECT 1 FROM json_each(?1) k LEFT JOIN answers x ON x.n = ?2 AND x.row = json_extract(k.value, '$[0]') WHERE coalesce(x.word || '/' || x.at || '/' || x.since || '/' || x.noes, '') <> json_extract(k.value, '$[1]')

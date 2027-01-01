@@ -99,9 +99,8 @@ const lift = (c: Call, f: Full, line: string | null, text: string, { heir, inste
     : t.who !== c.me.who && t.who !== heir ? [sayOp(f.c.n, t.who ?? seatName(c.y.project, f, t), "stop", text, c.now)] : [])]));
 /** Сдано: замысел или работа, и сейчас дела не делает никто — его принимают, о нём спросили, оно ждёт рук или стоит под присмотром. */
 const handed = (f: Full): boolean => !isWork(opened(f)) && lastWork(f)?.end === "done";
-/** Вернуть дело в работу словами words: открытое у него снято (off), круги считают заново; о чём ведущая спрашивала человека, решено и без него. who — кому: прежней названной больше нет —
- *  работнику. */
-const rework = (c: Call, f: Full, words: string, off: Op[], who = bySerial(c.sessions, f.c.who)?.serial ?? null): { set: NonNullable<Edit["set"]>; ops: Op[] } => ({ set: { decided: c.now, bid: onto(f, "do", words), who }, ops: [...off, ["UPDATE answers SET noes = 0 WHERE n = ?", f.c.n], ...(questionOf(f)?.row === null ? [settledOp(f.c.n)] : [])] });
+/** Вернуть дело в работу словами words: открытое у него снято (off), круги считают заново. who — кому: прежней названной больше нет — работнику. */
+const rework = (c: Call, f: Full, words: string, off: Op[], who = bySerial(c.sessions, f.c.who)?.serial ?? null): { set: NonNullable<Edit["set"]>; ops: Op[] } => ({ set: { decided: c.now, bid: onto(f, "do", words), who }, ops: [...off, ["UPDATE answers SET noes = 0 WHERE n = ?", f.c.n]] });
 /** Вопрос человеку поверх того, на который он не ответил: слова прежнего и, не названо своих, его варианты. О прежнем он говорил — срока нет и у нового: молчание не решит и его. */
 const asking = ({ i, me, y }: Call, f: Full, words: string, term: ReturnType<typeof termIn>): Fresh => {
   const options = i.options ?? questionOf(f)?.options;
@@ -273,9 +272,9 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     const named = i.to && !human ? doer(c, i.to) : bySerial(c.sessions, f.c.who)?.serial ?? null;
     if (named && f.tasks.some((t) => t.kind === "judge" && t.who === named)) throw new Refusal("not_given", `${i.to}: она принимает это дело, а кто принимает, тот не делает. Назови другую, а не назовёшь — сделает работница`);
     const heir = human ? undefined : named ?? f.tasks.findLast(isWork)?.who ?? null;
-    // спросила человека — тоже решила: прерванное ради вопроса после ответа продолжат само
+    // спросила человека — тоже решила: прерванное ради вопроса после ответа продолжат само. Велела делать — решила и то, о чём он говорил, да не ответил
     const off = lift(c, f, "дали другую", `${id} «${f.c.title}»: ${human ? `у человека спросили: «${words}». Остановись: дело ждёт ответа, дальше придёт новой задачей` : "задачу дали другую, эту не доделывай"}`, { heir, instead: `${id} «${f.c.title}»: вместо него — ${words}` });
-    const { set, ops } = human ? { set: { decided: now }, ops: [...off, ["UPDATE answers SET noes = 0 WHERE n = ?", f.c.n] as Op, taskOp(f.c.n, asking(c, f, words, term), now)] } : rework(c, f, words, off, named);
+    const { set, ops } = human ? { set: { decided: now }, ops: [...off, ["UPDATE answers SET noes = 0 WHERE n = ?", f.c.n] as Op, taskOp(f.c.n, asking(c, f, words, term), now)] } : rework(c, f, words, [...off, settledOp(f.c.n)], named);
     // велела делать — значит, сейчас, хотя бы и было отложено
     await write(c, f, { set: { ...set, ...(human ? {} : { after: null }), ...details(c, f) }, ops, lines: [{ by: me.addr, text: words }, ...spokenLine(c)] });
     log(c, f.c.n, "task", words, { to: i.to });

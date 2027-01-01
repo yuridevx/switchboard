@@ -1,13 +1,11 @@
 // Кто это — номер сессии, а не имя; отказ связи — не отказ сессии; проверили и записали — одной операцией; кольцо видно и через слитое.
 // чьё: предварительное чтение совета 1 янв. 2027, роды 4, 5, 6 и 9 — три модели независимо; пробы — prod163.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cut, HOUR, MIN, moored, number, session, type Site } from "../../test/yard.ts";
+import { cut, HOUR, later, MIN, moored, number, read, session, type Site } from "../../test/yard.ts";
 
 afterEach(() => void vi.useRealTimers());
 const R = "root@laptop", W = "site-y1@laptop", J = "site-y1-judge@laptop", A = "coder@laptop", B = "helper@laptop";
 const CLEAN = { text: "0 блокеров", ask: "session" }, N = { text: "число в цели", ask: "number:loops" };
-const read = (x: Site, who: string) => x.m.read.filter((r) => r.to === who).map((r) => (r.frame as { text?: string }).text).join("\n");
-const later = (x: Site, ms: number) => x.run(Date.now() + ms);
 const hands = async (x: Site, who: string, ticket: string, line = "готово") => { await x.does(who, { do: "done", ticket, line, links: [] }); await x.run(); };
 
 describe("кто это — номер, а не имя", () => {
