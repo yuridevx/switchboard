@@ -223,7 +223,7 @@ describe("дело с длинной историей", () => {
     x.need(await x.apply({ move: true }));
     const { id } = await x.get(open);
     await x.does(R, { do: "say", ticket: id, line: "дверь перекрасили", machine: "свежий замер" });
-    for (const [t, last, line] of [[id, `${machine}\nсвежий замер`, "дверь перекрасили"], [shut, machine, "не нужно"]] as const) {
+    for (const [t, last, line] of [[id, `${machine}\nсвежий замер`, "дверь перекрасили"], [shut, machine, "закрыл: снято"]] as const) {
       const a = await answer(x, t), whole = await answer(x, t, { full: true }), { machine: part = "", lines: some } = a.case;
       expect([whole.more, whole.case.machine, whole.case.lines.length > lines]).toEqual([undefined, last, true]);
       expect(JSON.stringify(a).length).toBeLessThanOrEqual(LONG);
