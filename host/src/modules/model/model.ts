@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { isReady, channelOf, CLAUDE, clock, effortCarry, effortFresh, effortPick, effortsOf, findModels, harnessOf, isAccount, KIMI, keysList, keysModels, providersOf, READ_MS, Refusal, say, sessionHistory, takesMessages, type Channel, type Model, type Offer, Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
 import { OUTER_MS, type HostApi, type Module, type QueryPart, type SessionApi } from "../../core/contract.ts";
 import { dictionaryOf } from "../work/contract.ts";
-import { cacheOf, hours, launchEnv, launchSig, namesOf, wireModel, type Cache, type Pair } from "./pair.ts";
+import { cacheOf, hours, isNarrow, launchEnv, launchSig, namesOf, wireModel, type Cache, type Pair } from "./pair.ts";
 
 export const MODEL_MODULE = "host-model";
 /** Место сессии на аккаунте, как его назвал посредник: at — час, когда аккаунт места сменился. */
@@ -393,7 +393,8 @@ export function make(): Module {
       if (live) {
         if (s.state !== "idle") swapped.add(s.callsign);
         try {
-          await swap(s, pair);
+          // широкое окно процессу запрещено окружением прежнего ключа — модель встаёт сейчас с обычным, своё окно получит с новым процессом
+          await swap(s, isNarrow(was?.ran) ? { model: pair.model } : pair);
         } catch (e) {
           back();
           throw new Refusal("model_refused", `${id}: ${say(e).replace(/^.*setModel — /, "")}`);

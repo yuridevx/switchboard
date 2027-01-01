@@ -31,13 +31,15 @@ const CATALOGS: Record<string, Array<Record<string, unknown>>> = {
   oai: [{ id: "grok-4.5", window: 200_000, protocol: "openai" }, { id: "grok-5", window: 200_000, protocol: "openai" }],
   // ключ со своим окружением сессии
   enved: [{ id: "m1", window: 200_000 }],
+  // ключ, чьё окружение запрещает процессу окно 1М
+  capped: [{ id: "glm-5.3", window: 200_000 }],
 };
 
-/** Флот на стенде: каталоги аккаунта Claude и трёх ключей провайдеров; посредник — поддельный. */
+/** Флот на стенде: каталоги аккаунта Claude и ключей провайдеров; посредник — поддельный. */
 async function fleet(o: { home?: string; holders?: Stand["holders"]; work?: true } = {}) {
   const home = o.home ?? mkdtempSync(join(tmpdir(), "sb2-host-"));
   st = await stand({ home, ...(o.holders ? { holders: o.holders } : {}), modules: [model(), ...(o.work ? [work()] : [])], start: false });
-  const KEYS: Record<string, Record<string, unknown>> = { orca: { protocol: "anthropic" }, oai: { protocol: "openai" }, enved: { protocol: "anthropic", env: { PROVIDER_REGION: "eu" } } };
+  const KEYS: Record<string, Record<string, unknown>> = { orca: { protocol: "anthropic" }, oai: { protocol: "openai" }, enved: { protocol: "anthropic", env: { PROVIDER_REGION: "eu" } }, capped: { protocol: "anthropic", env: { CLAUDE_CODE_DISABLE_1M_CONTEXT: "1" } } };
   st.services.handlers["keys.list"] = () => ({ keys: [{ name: A, protocol: "claude", at: 1, tail: "tail" }, ...Object.entries(KEYS).map(([name, k]) => ({ name, at: 1, tail: "tail", base: "https://provider.test", ...k }))] });
   st.services.handlers["keys.models"] = (f: any) => ({ models: CATALOGS[f.name] ?? [] });
   await st.kernel.start();
@@ -232,6 +234,25 @@ describe("смена на лету", () => {
     expect(await update({ key: "orca", model: "qwen-3.5-coder" })).toMatchObject({ ok: true, result: { later: ["model", "key"] } });
     expect(await update({ model: "glm-5.3" })).toMatchObject({ ok: true, result: { later: [] } });
     expect(s.rec.waits).toBeUndefined();
+  });
+
+  // чьё: факт 24 дек. 2026 (pmx6r0757-y52) — человек дважды выбрал Opus 4.8 у сессии на ключе с запретом окна 1М и дважды получил отказ;
+  // ответ программы — проба 1 янв. 2027 на настоящем Claude Code
+  it("процесс поднят ключом с запретом окна 1М: модель Claude с широким окном встаёт сразу, без отказа; новый процесс поднимается без запрета и с её окном", async () => {
+    await fleet();
+    const { s, q } = await st!.open("site", { key: "capped", model: "glm-5.3" });
+    const launched = () => st!.sdk.queries.at(-1)!.options as any;
+    expect(launched().env.CLAUDE_CODE_DISABLE_1M_CONTEXT).toBe("1");
+    const asked: string[] = [];
+    (q as any).setModel = async (name: string) => {
+      asked.push(name);
+      if (name.endsWith("[1m]")) throw new Error(`1M context is turned off here (CLAUDE_CODE_DISABLE_1M_CONTEXT is set), so '${name}' isn't available. Run /model ${name.slice(0, -4)} instead.`);
+    };
+    const queries = st!.sdk.queries.length;
+    expect(await update({ key: "claude", model: OPUS })).toMatchObject({ ok: true, result: { later: ["model", "key"] } });
+    expect([asked, s.rec.spec.model, snapped()?.model, st!.sdk.queries.length]).toEqual([[OPUS], OPUS, OPUS, queries]);
+    await s.restart("pult~yuri@example.com");
+    expect([launched().model, launched().env.CLAUDE_CODE_DISABLE_1M_CONTEXT, launched().env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, s.rec.waits]).toEqual([`${OPUS}[1m]`, undefined, "1000000", undefined]);
   });
 
   // эталон 9 — устав: после перезапуска Host модуль поднимает своё из хранилища
