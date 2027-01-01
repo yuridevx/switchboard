@@ -12,9 +12,10 @@ export const keyOf = ({ ask, text, plan, sense, edits }: Pick<Line, "ask" | "tex
 export const stemOf = (key: string): string => key.replace(/ ⟨[^⟩]*⟩$/, "");
 /** Ответы на то же условие, последний — в конце. */
 export const kinOf = (answers: ReadonlyMap<string, Answer>, key: string): Answer[] => [...answers].flatMap(([k, a]) => (stemOf(k) === stemOf(key) ? [a] : [])).sort((a, b) => a.at - b.at);
-/** Под этими именами у дела лежит — ответом «рано» — то, что человек сказал, когда его спросили, и чем вопроса не решил: о готовом (row) и о прочем — замысле, вопросе ведущей (own). */
+/** Под этими именами у дела лежит — ответом «рано» — то, что человек сказал, да не ответил: own — любое его слово, оно держит вопросы ведущей и замысел; row — сказанное о готовом, возражение:
+ *  о нём спросили или сделанное уже сдано. Оно держит каждую его строку о готовом. */
 export const SAID = { row: "human", own: "human?" };
-/** К чему относится сказанное при вопросе row (пусто — вопрос не о строке). */
+/** Какое из слов держит вопрос row (пусто — вопрос не о строке). */
 export const saidOf = (row: string | null): string => (row !== null && !row.startsWith(PLAN) ? SAID.row : SAID.own);
 /** Сколько раз дело уже возвращали из-за этого условия, о каких бы правках ни спрашивали. */
 export const turnsOf = (answers: ReadonlyMap<string, Answer>, key: string): number => Math.max(0, ...kinOf(answers, key).map((a) => a.noes));
@@ -29,18 +30,14 @@ export type Terms = { quiet: number; beat: number; early: number; watch: number;
  *  good — с какого часа всё «да». */
 export type Deed = { ready: Line[]; tasks: Task[]; answers: ReadonlyMap<string, Answer>; after: number | null; decided: number; bid: boolean; good: number | null; terms: Terms };
 
-/** Ответил ли человек сам — молчание не в счёт — после часа since: на строку row, какие бы правки под нею ни были, а не названа — на любую о готовом. */
-const replied = (tasks: Task[], since: number, row?: string): boolean => tasks.some((t) => t.kind === "ask" && t.row !== null && saidOf(t.row) === SAID.row && (row === undefined || stemOf(t.row) === stemOf(row)) && (t.end === "done" || t.end === "no") && t.who !== "human" && t.over! >= since);
-/** Возражение о готовом, что ещё в силе. К какой строке оно, неизвестно, поэтому держит каждую, пока человек сам не ответит на неё: осталась хоть одна такая — в силе и само. */
-export function objection({ ready, tasks, answers }: Pick<Deed, "ready" | "tasks" | "answers">): string | undefined {
-  const no = answers.get(SAID.row), rows = ready.filter((l) => l.ask === "human" && !l.plan).map(keyOf);
-  return no && (rows.length ? rows.some((row) => !replied(tasks, no.at, row)) : !replied(tasks, no.at)) ? no.text : undefined;
-}
-/** Слова, при которых молчание на вопрос row — не согласие; их нет — он молчал или уже ответил. Помнит их дело, а не вопрос: сколько бы раз и при каких условиях ни спросили снова. Сказанное о прочем —
- *  замысле, вопросе ведущей — держит только прочее. */
-export function unsettled(d: Pick<Deed, "ready" | "tasks" | "answers">, row: string | null): string | undefined {
-  const no = d.answers.get(SAID.row);
-  return saidOf(row) === SAID.row ? (no && !replied(d.tasks, no.at, row!) ? no.text : undefined) : [objection(d), d.answers.get(SAID.own)?.text].filter(Boolean).join(" · ") || undefined;
+/** Слова, при которых молчание на вопрос row — не согласие; их нет — он молчал или уже ответил. Помнит их дело, а не вопрос: сколько бы раз и при каких условиях ни спросили снова. К какой строке
+ *  возражение, неизвестно: держит каждую, пока человек сам — молчание не в счёт — не ответит после него на неё, какие бы правки под нею ни были. Последнее его слово о сданном — «нет», а новой сдачи
+ *  с тех пор не было: строку переписали, но спрашивают о том же. */
+export function unsettled({ tasks, answers }: Pick<Deed, "tasks" | "answers">, row: string | null): string | undefined {
+  const no = answers.get(saidOf(row));
+  if (saidOf(row) === SAID.own) return no?.text;
+  const sent = sentAt({ tasks }), his = tasks.filter((t) => t.kind === "ask" && t.row !== null && saidOf(t.row) === SAID.row && (t.end === "done" || t.end === "no") && t.who !== "human"), last = his.at(-1);
+  return [no && !his.some((t) => stemOf(t.row!) === stemOf(row!) && t.over! >= no.at) ? no.text : "", last?.end === "no" && last.over! >= sent ? last.line : ""].filter(Boolean).join(" · ") || undefined;
 }
 
 /** Ход: ждать часа; пришёл срок задачи; человек промолчал; дать работнику задачу — нужна рука; спросить строку; ждать ведущую; всё «да»; дело кончено. */
@@ -109,8 +106,8 @@ export function next(d: Deed, now: number): Step {
   return asked([...plans.filter((l) => d.answers.get(keyOf(l))?.word !== "yes"), ...lines], last.over!, "do") ?? { move: { do: "good" } };
 }
 
-/** Сделанное сдано, и само дело в работу не вернётся: ждёт ответов или стоит под присмотром. Слово о нём работой уже не станет — нужна ли она, решает ведущая. */
-export const rests = (d: Deed, now: number): boolean => { const last = lastWork(d); return last?.kind === "do" && last.end === "done" && !isWork(opened(d)) && next(d, now).move.do !== "give"; };
+/** Само дело в работу не вернётся: сделанное сдано и ждёт ответов или стоит под присмотром, или дело встало и ждёт ведущую. Слово о нём работой уже не станет — нужна ли она, решает она. */
+export const rests = (d: Deed, now: number): boolean => { const last = lastWork(d), { move } = next(d, now); return move.do === "stuck" || (last?.kind === "do" && last.end === "done" && !isWork(opened(d)) && move.do !== "give"); };
 
 /** Новый ответ на вопрос key поверх прежнего: «рано» помнит, с какого часа оно. Круг засчитывают не ответу, а возврату в работу (roundOps). sent — последняя сдача. */
 export function answered(answers: ReadonlyMap<string, Answer>, key: string, word: YardWord, text: string, now: number, sent: number): Answer {

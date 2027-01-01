@@ -7,7 +7,7 @@ import { digestText, due, type News } from "./digest.ts";
 import { isWork, next, opened, seen, unsettled } from "./flow.ts";
 import type { Slot } from "./pick.ts";
 import { type Goal, seatOf, termsOf, titleOf, underLead } from "./tree.ts";
-import { dueOp, madeTask, walk, wordsFor } from "./walk.ts";
+import { dueOp, hushed, madeTask, walk, wordsFor } from "./walk.ts";
 import { caseSays, doerOf, queueOf, shown, type World } from "./world.ts";
 
 const MIN = 60_000, DAY = 24 * 60 * MIN;
@@ -48,8 +48,8 @@ export function hearer(w: Pick<World, "sessions" | "project" | "now">, f: Full |
   // открытую только что картина узнаёт с опозданием: взглянуть снова, прождав ещё столько же
   const t = f && opened(f), look = (since: number): number => w.now + Math.max(1_000, w.now - since);
   if (s.kind === "word" || s.kind === "note") {
-    // поручение кончилось раньше, чем слово дошло, а давшая вправе вернуть его той же сессии: сутки оно ждёт
-    if (s.back && !s.who && w.now - s.at < DAY) return Infinity;
+    // поручение кончилось раньше, чем слово дошло, а давшая вправе вернуть его той же сессии: неделю оно ждёт
+    if (s.back && !s.who && w.now - s.at < 7 * DAY) return Infinity;
     // приёмщице — пока принимает она
     if (!f || (s.who && (t?.kind !== "judge" || (t.who !== s.who && seatName(w.project, f, t) !== s.who)))) return undefined;
     if (!t || t.sent === null || (!s.who && !isWork(t))) return Infinity;
@@ -84,11 +84,12 @@ function step(w: World, f: Full, p: Plan): void {
   }
   // остановила её не Верфь — поднимать не ей: решает ведущая
   if (!lost && row && held(row)) p.news.push({ goal: goalOf(w.tree, c.tag), key: `halt:${c.n}`, stands: true, text: `${id} «${c.title}»: ${row.callsign} остановлена не Верфью и сама не поднимется` });
+  put(p, c.n, { ops: hushed(w, f) }, now);
   if (c.tag === null) errand(w, f, p); else put(p, c.n, walk(w, f, p), now);
 }
 /** Поручение, вопрос человеку, ожидание себе: ответа ждёт та, кто дала. В свой час себе скажут, а вопрос решён названным умолчанием; ожидание дел из ссылок кончают и сами дела — раньше часа. */
 function errand(w: World, { c, tasks, answers }: Full, p: Plan): void {
-  const { now } = w, t = tasks.find((x) => x.over === null)!, mine = c.asker === t.who, human = t.kind === "ask", heard = unsettled({ ready: [], tasks, answers }, null), late = t.heard + termsOf(w.tree.top, c.pace).early;
+  const { now } = w, t = tasks.find((x) => x.over === null)!, mine = c.asker === t.who, human = t.kind === "ask", heard = unsettled({ tasks, answers }, null), late = t.heard + termsOf(w.tree.top, c.pace).early;
   const its = mine ? c.links.flatMap((id) => { const at = caseOf(id); return at && (at.project ?? w.project) === w.project ? [{ id, ...caseSays(w, id) }] : []; }) : [], came = its.length > 0 && its.every((x) => x.word !== "early"), due = t.till !== null && now >= t.till;
   if (t.till !== null && !due && !came) return p.soon(t.till);
   if (came || (due && (human || mine))) {

@@ -45,7 +45,8 @@ export function Asked({ on, a, more, here }: { on: YardOn; a: YardAsk; /** ск�
   // ответ — на тот вопрос, что на экране: его тем временем решили или сменили (changed), само дело кончили (closed) — он не уходит, и слова человека целы в отказе
   const late = (e: unknown, line: string) => (e instanceof Refusal && ["changed", "closed"].includes(e.word) ? `Ответ «${line}» не ушёл: ${e.why}` : undefined);
   const write = (v: string) => { set(v); if (v.trim()) typed.set(key, { text: v, about: a.text, id: a.id }); else typed.delete(key); };
-  const send = async (line: string, no?: true) => { wait(true); typed.delete(key); if (!(await act(yardDo, { do: "done", project: on.project, ticket: a.id, question: a.question, line, ...(no ? { no } : {}) }, (e) => late(e, line) ?? void write(text)))) wait(false); };
+  // «Принять» — ответ без слов: название кнопки ушло бы ведущей как его слова
+  const send = async (line: string, no?: true) => { wait(true); typed.delete(key); if (!(await act(yardDo, { do: "done", project: on.project, ticket: a.id, question: a.question, ...(no ? { line, no } : a.accept ? {} : { line }) }, (e) => late(e, line) ?? void write(text)))) wait(false); };
   return (
     <section className={here || a.accept ? "gl-ask gl-full" : "gl-ask"} aria-label="Вопрос вам">
       <p><Words text={a.accept ? `Принять: ${a.text}` : a.text} />{made && <span className="gl-made"><Words text={made} /></span>}{a.said && <span className="gl-said">Вы сказали: <Words text={a.said} /></span>}<small>{goal && <b>{goal}</b>}{a.title !== a.text && <Link to={`${on.home}?d=${a.id}`}>{a.title}</Link>}{a.till && <span>{dueWord(a.till, on.now)} — {a.or}</span>}</small></p>
