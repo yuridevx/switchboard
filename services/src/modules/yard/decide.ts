@@ -43,13 +43,13 @@ export function decide(w: World): Plan {
   return p;
 }
 /** Кто сейчас услышит слово: сессия; час — пока некому, и раньше него смотреть незачем (Infinity — пока не случится новое); пусто — уже некому или оно ей известно. Слово делу —
- *  той, чьей задачей оно занято: новой работнице хронология приходит вместе с задачей, а сказанное позже — следом. */
+ *  той, чьей задачей оно занято: пришедшей на дело хронология приходит вместе с задачей, а сказанное позже — следом. */
 export function hearer(w: Pick<World, "sessions" | "project" | "now">, f: Full | undefined, s: Say): SessionRow | number | undefined {
   // открытую только что картина узнаёт с опозданием: взглянуть снова, прождав ещё столько же
   const t = f && opened(f), look = (since: number): number => w.now + Math.max(1_000, w.now - since);
   if (!f && (s.kind === "word" || s.kind === "note")) return undefined;
   if (!s.who && (!t || !isWork(t) || t.sent === null)) return Infinity;
-  if (!s.who && f!.c.tag !== null && !isDue(t!) && !met(f!, t!, t!.who) && s.at <= t!.at) return undefined;
+  if (!s.who && !isDue(t!) && !met(f!, t!, t!.who) && s.at <= t!.at) return undefined;
   // приёмщице — пока принимает она
   if (s.who && (s.kind === "word" || s.kind === "note") && (t?.kind !== "judge" || (t.who !== s.who && seatName(w.project, f!, t) !== s.who))) return undefined;
   const who = s.who || t!.who, row = bySerial(w.sessions, who) ?? w.sessions.find((x) => x.by === YARD && ours(w, x) && sessionName(x.callsign) === who);

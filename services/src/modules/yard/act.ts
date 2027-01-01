@@ -5,7 +5,7 @@ import { type Bound, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { set } from "../clock/contract.ts";
 import { keyless, loop, notesOf, similar, spoken } from "../work/contract.ts";
-import { add, answerOp, callPass, type Case, casesBy, claim, cut, edit, type Edit, type Fresh, type Full, goalOf, held, history, lineOps, nameOf, OPEN, ours, overOp, said, sayOp, seatName, type Seated, type Task, taskOp, timers, WHEN, type Yard, yardIn } from "./base.ts";
+import { add, answerOp, callPass, type Case, casesBy, claim, cut, edit, type Edit, type Fresh, type Full, goalOf, held, history, lineOps, nameOf, OPEN, ours, overOp, said, sayOp, seatName, type Seated, type Task, taskOp, timers, WHEN, wordOps, type Yard, yardIn } from "./base.ts";
 import { caughtUp } from "./calls.ts";
 import { answered, isWork, opened } from "./flow.ts";
 import { rowOf } from "./read.ts";
@@ -189,9 +189,7 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     if (i.when && !term) throw bad("when — к сроку: in и or");
     const lines: NonNullable<Edit["lines"]> = [...(i.line && !c.spoke ? [{ by: me.addr, text: i.line }] : []), ...spokenLine(c), ...(term ? [{ by: me.addr, text: `ждёт до ${utcWord(term.till)}: ${term.or}` }] : [])];
     const ops: Op[] = t ? [["UPDATE tasks SET heard = ?, told = 0, line = coalesce(?, line) WHERE k = ?", now, i.line ?? null, t.k], ...(term ? [["UPDATE tasks SET till = ?, word = ?, cond = ? WHERE k = ?", term.till, term.or, i.when ? JSON.stringify(i.when) : null, t.k] as Op] : [])] : [];
-    // слово — делу: его прочтёт та, кто дело делает, сейчас или следующей. Идёт приёмка — слышит и она
-    const judge = f.tasks.find((x) => x.over === null && x.kind === "judge"), last = f.tasks.findLast(isWork)?.who;
-    for (const who of [...(me.who === last ? [] : [""]), ...(judge && judge.who !== me.who ? [judge.who ?? seatName(y.project, f, judge)] : [])]) if (i.line) ops.push(sayOp(f.c.n, who, leads(c, f.c) ? "word" : "note", `${id} «${f.c.title}»: ${c.spoke?.by ?? me.addr} — ${i.line}`, now));
+    if (i.line) ops.push(...wordOps(y, f, leads(c, f.c) ? "word" : "note", `${id} «${f.c.title}»: ${c.spoke?.by ?? me.addr} — ${i.line}`, now, me.who));
     // правка, названная до сдачи: с этого часа слова GitHub и CI о ней идут сюда
     if (!(await edit(y, f.c, { set: i.links?.length ? { links: [...new Set([...f.c.links, ...i.links])] } : {}, ops, lines }, now))) throw stale(id);
     if (term) watch(c, f.c.n);
@@ -212,8 +210,8 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     if (!Object.keys(set).length) throw bad("переписать нечего: title, gist, ready, tag, place, pace, links, in, urgent");
     // правка ведущей — её решение: строки спрашивают снова, круги считают заново
     const what = Object.keys(set).map((k) => ({ title: "заголовок", gist: "суть", ready: "«готово»", tag: "цель", place: "место", pace: "сроки", links: "ссылки", urgent: "срочность", after: "час" })[k]).join(", ");
-    // той, кто дело уже делает, прежние слова задачи врут; следующей придут новые
-    const word = i.line || (isWork(opened(f)) && (set.title ?? set.gist ?? set.ready ?? set.place) !== undefined) ? [sayOp(f.c.n, "", "word", `${id} «${f.c.title}»: ${me.addr} переписала — ${what}${i.line ? `: ${i.line}` : ""}. Как теперь — yard_get {ticket: "${id}"}`, now)] : [];
+    // у кого задача уже в руках, той прежние слова врут; следующей придут новые
+    const open = opened(f), word = i.line || (open && open.kind !== "ask" && (set.title ?? set.gist ?? set.ready ?? set.place) !== undefined) ? wordOps(y, f, "word", `${id} «${f.c.title}»: ${me.addr} переписала — ${what}${i.line ? `: ${i.line}` : ""}. Как теперь — yard_get {ticket: "${id}"}`, now, me.who) : [];
     if (!(await edit(y, f.c, { set: { ...set, decided: now }, ops: [["UPDATE answers SET noes = 0 WHERE n = ?", f.c.n], ...word], lines: [{ by: me.addr, text: `переписала: ${what}${i.line ? ` — ${i.line}` : ""}`, sys: !i.line }, ...spokenLine(c)] }, now))) throw stale(id);
     log(c, f.c.n, "edit", what, { tag: set.tag ?? f.c.tag });
     return done(c, f.c.n);

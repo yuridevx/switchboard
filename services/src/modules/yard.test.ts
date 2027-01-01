@@ -476,12 +476,19 @@ describe("сессии", () => {
       await x.run();
       expect([read(x).split("дверь не трогай").length, await x.db().all("SELECT n FROM says")]).toEqual([2, []]);
     });
-    it("ведущая переписала дело под рукой у работницы: та узнаёт и перечитывает", async () => {
-      const x = await moored(), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" });
+    // чьё: случайная проба 1 янв. 2027
+    it("дело вернулось к прежней работнице после другой: сказанное без неё приходит с задачей", async () => {
+      const x = await moored({}, [session("helper@laptop", 6)]), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" });
       await x.run();
-      await x.does("root@laptop", { do: "edit", ticket: id, gist: "столб — в воде" });
-      await x.run();
-      expect(read(x)).toContain("переписала — суть");
+      for (const f of [{ do: "task", to: "helper@laptop", title: "возьми ты" }, word(id), { do: "task", to: W, title: "доделай" }]) { await x.does("root@laptop", { ticket: id, ...f }); await x.run(); }
+      expect([read(x, "helper@laptop"), read(x)].map((t) => t.split("дверь не трогай").length)).toEqual([2, 2]);
+    });
+    it("ведущая переписала дело, пока задача в руках: узнают и работница, и приёмщица", async () => {
+      const x = await moored({ ready: [{ text: "0 блокеров", ask: "session" }] }), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" }), rewrites = async (gist: string) => { await x.run(); await x.does("root@laptop", { do: "edit", ticket: id, gist }); await x.run(); };
+      await rewrites("столб — в воде");
+      await x.does(W, { do: "done", ticket: id, line: "готово", links: [] });
+      await rewrites("столб — на берегу");
+      expect([read(x), read(x, "site-y1-judge@laptop")]).toEqual([expect.stringContaining("переписала — суть"), expect.stringContaining("переписала — суть")]);
     });
   });
   // чьё: правило третьего круга — итог обращения пишут, только если везли ещё то, что в записях

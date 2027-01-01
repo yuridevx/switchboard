@@ -9,7 +9,7 @@ import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { set, soon } from "../clock/contract.ts";
 import { active, type Saved, savedIn } from "../work/contract.ts";
-import type { Answer, Deed, Task as Flow } from "./flow.ts";
+import { type Answer, type Deed, isWork, type Task as Flow } from "./flow.ts";
 import { type Goal, leadOf, readyOf, termsOf, type Tree, treeOf } from "./tree.ts";
 
 export const NAME = "yard";
@@ -138,8 +138,8 @@ export function seatName(project: string, { c, tasks }: Pick<Full, "c" | "tasks"
 }
 /** Эту ли сессию открыла Верфь на задачу t: пока ответ машины в пути или потерялся, её выдаёт имя. */
 export const seats = (p: Pick<Place, "project">, f: Pick<Full, "c" | "tasks">, t: Pick<Task, "kind" | "row">, s: SessionRow): s is Seated => s.by === YARD && ours(p, s) && sessionName(s.callsign) === seatName(p.project, f, t);
-/** Была ли у сессии who в деле задача до этой: нет — дела она ещё не видела. */
-export const met = ({ tasks }: Pick<Full, "tasks">, t: Pick<Task, "k">, who: string | null): boolean => tasks.some((x) => x.k !== t.k && x.who === who && x.sent !== null);
+/** Ведёт ли who дело без перерыва: прежняя отвезённая задача того же рода — её. Нет — дела она не видела или с тех пор его вела другая: «Что было» приходит вместе с задачей. */
+export const met = ({ tasks }: Pick<Full, "tasks">, t: Pick<Task, "k" | "kind" | "row">, who: string | null): boolean => tasks.findLast((x) => x.k !== t.k && x.sent !== null && isWork(x) === isWork(t) && x.row === t.row)?.who === who;
 const DUE = "Срок пришёл: ";
 export const dueText = (or: string | null): string => `${DUE}${or ?? ""}`;
 export const isDue = (t: Pick<Task, "text">): boolean => t.text.startsWith(DUE);
@@ -211,6 +211,12 @@ export async function add({ d }: Pick<Place, "d">, c: Parameters<typeof addOps>[
 export type Say = { id: number; n: number; who: string; kind: "word" | "note" | "stop" | "news"; text: string; at: number };
 /** Везёт их проход; who — не сессия: говорить некому, и строку он снимет. */
 export const sayOp = (n: number, who: string, kind: Say["kind"], text: string, now: number): Op => ["INSERT INTO says (n, who, kind, text, at) VALUES (?, ?, ?, ?, ?)", n, who, kind, text, now];
+
+/** Слово делу: той, кто его делает, — сейчас или следующей, а идёт приёмка — и приёмщице. by — кто говорит: себе самой слова не шлют. */
+export function wordOps(p: Pick<Place, "project">, f: Full, kind: "word" | "note", text: string, now: number, by?: string): Op[] {
+  const judge = f.tasks.find((t) => t.over === null && t.kind === "judge"), last = f.tasks.findLast(isWork)?.who;
+  return [...(by && by === last ? [] : [""]), ...(judge && judge.who !== by ? [judge.who ?? seatName(p.project, f, judge)] : [])].map((who) => sayOp(f.c.n, who, kind, text, now));
+}
 
 /* ===== Люди и сессии ===== */
 

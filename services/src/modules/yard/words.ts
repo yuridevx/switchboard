@@ -24,12 +24,17 @@ export type Past = { by: string; text: string; sys: number };
 /** Сколько последних строк службы несёт задача новому работнику; сказанное людьми и сессиями он получает всё: слово ведущей доходит до той, кто делает дело. */
 const PAST = 12, SAID = 1_000;
 
+function was(past: Past[]): string {
+  const last = new Set(past.filter((l) => l.sys).slice(-PAST)), rows = past.filter((l) => !l.sys || last.has(l)).map((l) => `— ${l.by === YARD ? "" : `${l.by}: `}${cut(l.text, l.sys ? undefined : SAID)}`);
+  return rows.length ? `Что было:\n${rows.join("\n")}` : "";
+}
+
 /** Задача работнику: дело целиком, что сейчас сделать, по чему примут. past — хронология, когда он дела ещё не видел; old — часть для машин прежнего тикета. */
 export const workText = (id: string, c: Case, goal: string, what: string, ready: Line[], past: Past[], old = ""): string => [
   `${id} «${c.title}» — цель «${goal}»`, c.gist, old, c.machine, `Сейчас: ${what}`,
   ready.length && `Готово, когда:\n${ready.map((l) => `— ${l.text} (${askerWord(l.ask)})`).join("\n")}`,
   c.links.length && `Уже названо: ${c.links.join(", ")}`,
-  past.length && `Что было:\n${past.filter((l, i) => !l.sys || i >= past.length - PAST).map((l) => `— ${l.by === YARD ? "" : `${l.by}: `}${cut(l.text, l.sys ? undefined : SAID)}`).join("\n")}`,
+  was(past),
   WAYS(id),
 ].filter(Boolean).join("\n\n");
 /** Приёмка строки. before — что эта же сессия сказала в прошлый раз. */
@@ -44,8 +49,8 @@ export const leadText = (goal: string): string => [
   "Решаешь три вещи: порядок целей и дел, сколько рук ветке, что делать со вставшим. Сводка придёт сама, когда есть повод.",
   "Сейчас: yard_get {tag} — где мы и что держит число; не хватает дел — заведи: yard_do {do: \"case\"}. Порядок и сроки — в yard.json, поля — fleet://guide/yard.",
 ].join("\n");
-/** Поручение другой сессии. */
-export const errandText = (id: string, title: string, gist: string, machine: string): string => [`${id} «${title}»`, gist, machine, `Ответ вернётся той, кто дала: ${WAYS(id)}`].filter(Boolean).join("\n\n");
+/** Поручение другой сессии; past — если его уже делала не она. */
+export const errandText = (id: string, { title, gist, machine }: Case, past: Past[]): string => [`${id} «${title}»`, gist, machine, was(past), `Ответ вернётся той, кто дала: ${WAYS(id)}`].filter(Boolean).join("\n\n");
 
 /** Слова сессии, чей ход кончается, а задача в её руках без решения. */
 export const turnWords = (id: (n: number) => string, held: { n: number; title: string; from: string }[]): string => [
