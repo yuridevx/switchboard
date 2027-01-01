@@ -230,9 +230,9 @@ export async function edit({ d, row }: Pick<Place, "d"> & { row?: Saved }, c: Pi
   return "rows" in (await d.batchUnless([all.map(([sql]) => `SELECT 1 WHERE EXISTS (${sql})`).join(" UNION ALL "), ...all.flatMap(([, ...params]) => params)], [...editOps(c.n, e, now), BUMP]));
 }
 /** Правка дела n по событию: второй раз его не пришлют, поэтому дело, которое сменилось с чтения, читают и решают снова. change вернул пусто — править нечего. Ответ — легла ли. */
-export async function revise(p: Place, n: number, change: (f: Full, now: number) => Edit | undefined): Promise<boolean> {
+export async function revise(p: Place, n: number, change: (f: Full, now: number) => Edit | undefined | Promise<Edit | undefined>): Promise<boolean> {
   for (let i = 0; i < 9; i++) {
-    const [f] = await casesBy(p, "n = ?", n), now = f ? after(f) : 0, e = f && change(f, now);
+    const [f] = await casesBy(p, "n = ?", n), now = f ? after(f) : 0, e = f && (await change(f, now));
     if (!e || (await edit({ d: p.d }, f.c, e, now))) return !!e;
   }
   p.w.log.warn("событие в дело не легло: его всё время правят", { module: NAME, fleet: p.fleet, project: p.project, case: caseId(p.project, n) });

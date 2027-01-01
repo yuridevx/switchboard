@@ -6,7 +6,7 @@ import type { Op } from "../../records.ts";
 import { drop, on } from "../clock/contract.ts";
 import type { PrEvent } from "../github/contract.ts";
 import { type HookEvent, sameMachine, type ServiceEvent, spoken } from "../work/contract.ts";
-import { acting, add, addOps, answerOp, BUMP, callPass, casesBy, claim, COMING, cut, deedOf, edit, type Edit, type Full, goalOf, history, NAME, nameOf, noOps, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, revise, sayOp, sooner, UNREAD, WHEN, withHuman, withMain, wordOps, type Yard, yardOf } from "./base.ts";
+import { acting, addOps, answerOp, BUMP, callPass, casesBy, claim, COMING, cut, deedOf, edit, type Edit, type Full, goalOf, history, NAME, nameOf, noOps, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, revise, sayOp, sooner, UNREAD, WHEN, withHuman, withMain, wordOps, type Yard, yardOf } from "./base.ts";
 import { settle } from "./calls.ts";
 import { isWork, keyOf, opened, sentAt } from "./flow.ts";
 import { editsOf, isEdit, termsOf, wantsEdit } from "./tree.ts";
@@ -20,13 +20,14 @@ export const onward = (machine: string, text: string): string => [machine, `Сн
  *  с другими словами, а после сдачи и с теми же, — новое о деле: они целиком в части для машин, и их слышит та, кто дело делает, а сдано оно — приёмщица и ведущая. Проект ещё переезжает —
  *  переехавшее дело не трогают: повтор переезда положит его заново, а событие соединят с ним в конце (move.ts, joined). */
 export async function landed(p: Place, tag: string, e: { key: string; title: string; gist?: string; ready?: string; text: string; links?: string[]; by: string }): Promise<{ id: string; note: boolean }> {
-  const now = Date.now(), made = await add(p, { tag, title: cut(e.title, WS_TITLE_MAX - 1), gist: e.gist ?? "", machine: e.text, links: e.links?.filter((l) => prOf(l)) ?? [], key: e.key, by: e.by, ready: e.ready ? [{ text: e.ready, ask: "session" }] : [] }, { stop: [`${withMain(p.project, "SELECT n FROM cases WHERE key = ?")} SELECT n FROM cases WHERE n IN (SELECT n FROM at) AND ${OPEN} AND good IS NULL AND (was IS NULL OR EXISTS (SELECT 1 FROM def))`, e.key] }, now);
-  const fresh = "n" in made, n = fresh ? made.n : made.was, id = caseId(p.project, n);
-  if (fresh) await p.d.run(...spokeOp(e.key, e.text, now));
-  else {
-    const y = await yardOf(p), lead = y && await y.leads(await y.sessions()), last = await p.d.first<{ text: string; at: number }>("SELECT text, at FROM events WHERE key = ?", e.key), same = last?.text === e.text;
-    const again = (f: Full, at: number): Edit | undefined => {
-      const { c } = f, news = !same || last!.at < sentAt(f);
+  const now = Date.now(), made = await p.d.batchUnless([`${withMain(p.project, "SELECT n FROM cases WHERE key = ?")} SELECT n FROM cases WHERE n IN (SELECT n FROM at) AND ${OPEN} AND good IS NULL AND (was IS NULL OR EXISTS (SELECT 1 FROM def))`, e.key],
+    [...addOps({ tag, title: cut(e.title, WS_TITLE_MAX - 1), gist: e.gist ?? "", machine: e.text, links: e.links?.filter((l) => prOf(l)) ?? [], key: e.key, by: e.by, ready: e.ready ? [{ text: e.ready, ask: "session" }] : [] }, {}, now), spokeOp(e.key, e.text, now), BUMP]);
+  const fresh = "rows" in made, n = Number((fresh ? made.rows[0]! : made.stopped)[0]!.n), id = caseId(p.project, n);
+  if (!fresh) {
+    const y = await yardOf(p), lead = y && await y.leads(await y.sessions());
+    // прежнее слово читают после дела: два повтора рядом оба меняют дело, и опоздавший решает заново — уже по слову первого
+    const again = async (f: Full, at: number): Promise<Edit | undefined> => {
+      const { c } = f, last = await p.d.first<{ text: string; at: number }>("SELECT text, at FROM events WHERE key = ?", e.key), same = last?.text === e.text, news = !same || last.at < sentAt(f);
       if (c.over !== null || c.good !== null) return undefined;
       return { lines: [{ text: `снова — ${cut(e.text.split("\n")[0]!)}`, by: e.by, sys: true }], ...(same ? {} : { set: { machine: onward(c.machine, e.text) } }), ops: news ? [spokeOp(e.key, e.text, at), ...(y && lead ? wordOps(y, f, "word", `${id}: снова — ${e.text}`, at, { lead: lead(goalOf(y.tree, c.tag))?.serial }) : [])] : [] };
     };
