@@ -35,7 +35,7 @@ describe("дело от начала до конца", () => {
     x.prs.set(7, () => ({ state: "open", merged: false }));
     await x.does(W, { do: "done", ticket: id, line: "готово", links: ["team/site#7"] });
     await x.run();
-    expect(await x.get(id)).toMatchObject({ state: "wait", stage: "judge", ready: [{ text: "в стволе", word: "early", note: "открыт team/site#7" }, { text: "0 блокеров" }] });
+    expect(await x.get(id)).toMatchObject({ state: "wait", stage: "judge", ready: [{ text: "в стволе", word: "early", note: "team/site#7: открыт" }, { text: "0 блокеров" }] });
     expect(x.sent("role.wake").some((f) => f.name!.includes("judge"))).toBe(false);
     x.prs.set(7, () => ({ state: "closed", merged: true, merged_at: new Date().toISOString() }));
     await x.run(Date.now() + 31 * MIN);
@@ -189,7 +189,7 @@ describe("ведущие и человек", () => {
     const mine = x.need<{ id: string }>(await x.s.ask("yard.do", { project: "site", do: "case", title: "Моё" })).id;
     await x.run();
     expect(x.sent("role.wake").map((f) => f.name).filter((n) => n !== "root")).toEqual([mine]);
-    x.need(await x.s.ask("yard.do", { project: "site", do: "done", ticket: mine, line: "вижу, хорошо" }));
+    x.need(await x.answers(mine, "вижу, хорошо", { all: true }));
     expect(await x.get(mine)).toMatchObject({ end: "done" });
   });
 });
@@ -201,7 +201,7 @@ describe("дело кончено, а работница ещё нужна", () 
     const x = await moored({}, sessions), at = Date.now(), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" });
     await x.run();
     const got = await before(x);
-    x.need(await x.s.ask("yard.do", { project: "site", do: "done", ticket: id, line: "ок" }));
+    x.need(await x.answers(id, "ок", { all: true }));
     await x.run(at + 20 * MIN);
     return { x, at, got: got as string };
   }

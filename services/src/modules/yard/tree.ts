@@ -1,14 +1,17 @@
 // Дерево целей: кто над кем, кто отвечает, что наследуется. Поля родства у цели нет: выше стоит та, чьё место на карте ближайшее сверху, а цель без места —
 // прямо под проектом. Соседи — по порядку тегов определения. Чистые функции: те же ответы у прохода, у чтения и у страницы.
 import { askerOf, type SessionDef, isAbove, PACE, type Pace, type ReadyLine, SIZE, SIZE_ALL, type Spec, termMs, TOP, type YardDef, type YardNumber, type YardTag } from "@sb/protocol";
-import { keyOf, type Line, type Terms } from "./flow.ts";
+import type { Line, Terms } from "./flow.ts";
 
 /** Цель. own — что названо у неё самой; main — имя её главного числа; cells — имена прочих её чисел, по порядку определения. */
 export type Goal = { tag: string; own: Pick<YardTag, "title" | "about" | "place" | "lead" | "worker" | "judge" | "ready" | "pace" | "hook">; up?: Goal; kids: Goal[]; main?: string; cells: string[] };
-export type Tree = { top: Goal; of: ReadonlyMap<string, Goal> };
+/** sense — что именно спрашивают у проверки и числа: знак команды, меры и цели. Сменили их при том же имени — прежний ответ не о них (keyOf). */
+export type Tree = { top: Goal; of: ReadonlyMap<string, Goal>; sense: ReadonlyMap<string, string> };
 
 /** Тег — цель, когда у него есть что-то, кроме имени и слов о нём, или его назвало число; иначе он просто метка памяти. */
 const isGoal = (t: YardTag, named: ReadonlySet<string>) => !!(t.place ?? t.lead ?? t.worker ?? t.judge ?? t.ready ?? t.pace ?? t.hook) || named.has(t.name);
+/** Короткий знак содержимого. */
+const sign = (...what: unknown[]): string => [...JSON.stringify(what)].reduce((h, ch) => (Math.imul(h, 33) ^ ch.codePointAt(0)!) >>> 0, 5381).toString(36);
 export function treeOf(def: YardDef): Tree {
   const named = new Set(Object.values(def.numbers).flatMap((x) => x.tag ?? []));
   const top: Goal = { tag: TOP, own: { worker: def.worker, judge: def.judge, ready: def.ready, pace: def.pace, hook: def.hook }, kids: [], cells: [] };
@@ -19,7 +22,7 @@ export function treeOf(def: YardDef): Tree {
     g.up.kids.push(g);
   }
   for (const [name, x] of Object.entries(def.numbers)) { const g = x.tag && of.get(x.tag); if (g) { if (x.main) g.main ??= name; else g.cells.push(name); } }
-  return { top, of };
+  return { top, of, sense: new Map([...Object.entries(def.checks).map(([name, x]) => [`check:${name}`, sign(x.at, x.cwd, x.run, x.for)] as const), ...Object.entries(def.numbers).map(([name, x]) => [`number:${name}`, sign(x.check, x.from, x.query, x.params, x.each, x.goal)] as const)]) };
 }
 
 /** Имя цели для людей: своё, иначе имя тега; верхняя — весь проект. */
@@ -58,16 +61,24 @@ export function handFor(g: Goal, who: "worker" | "judge" | "lead", root: Pick<Sp
 /** Темы памяти сессии: названные темы, теги цели и места; тем не назвал никто — вся память. */
 export const tagsFor = (hand: SessionDef, ...goals: (Goal | undefined)[]): string[] | undefined => (hand.tags ? [...new Set([...hand.tags, ...goals.flatMap((g) => (g && g.up ? g.tag : []))])] : undefined);
 
-/** Строки «готово» дела: проект, цели сверху вниз, цель места правки, свои. Одна и та же пара «условие и ответчик» — одна строка. Строка о правке действует, когда правка названа.
- *  Строки замысла — первыми: их спрашивают раньше работы. */
-export function readyOf(tree: Tree, c: { tag: string; place?: string; ready: ReadyLine[]; links: string[] }): Line[] {
-  const g = tree.of.get(c.tag) ?? tree.top, seat = seatOf(tree, c.place), changed = c.links.some(isEdit), seen = new Set<string>();
-  const from = (x: Goal): Line[] => (x.own.ready ?? []).map((l) => ({ ...l, from: x.tag }));
-  const all = [...upward(g).reverse().flatMap(from), ...(seat && !upward(g).includes(seat) ? from(seat) : []), ...c.ready].filter((l) => (changed || !l.code) && !seen.has(keyOf(l)) && seen.add(keyOf(l)));
-  return [...all.filter((l) => l.plan), ...all.filter((l) => !l.plan)];
+type Rows = { tag: string; place?: string | null; ready: ReadyLine[] };
+/** Строки «готово» дела, действуют они сейчас или нет: проект, цели сверху вниз, цель места правки, свои. */
+export function rowsOf(tree: Tree, c: Rows): Line[] {
+  const g = tree.of.get(c.tag) ?? tree.top, seat = seatOf(tree, c.place ?? undefined), from = (x: Goal): Line[] => (x.own.ready ?? []).map((l) => ({ ...l, from: x.tag }));
+  return [...upward(g).reverse().flatMap(from), ...(seat && !upward(g).includes(seat) ? from(seat) : []), ...c.ready];
+}
+/** Действующие строки: строка о правке — когда правка названа. То же условие у того же ответчика — одна строка, и из двух строгостей действует строже: замысел принимают словом, а
+ *  принятое до новой правки спрашивают снова. Строки замысла — первыми: их спрашивают раньше работы. */
+export function readyOf(tree: Tree, c: Rows & { links: string[] }): Line[] {
+  const changed = c.links.some(isEdit), by = new Map<string, Line>();
+  for (const l of rowsOf(tree, c)) {
+    const same = `${l.ask} · ${l.text}`, was = by.get(same), sense = tree.sense.get(l.ask.split("/")[0]!);
+    if (changed || !l.code) by.set(same, was ? { ...was, ...(l.plan && { plan: l.plan }), ...(l.code && { code: l.code }) } : { ...l, ...(sense && { sense }) });
+  }
+  return [...by.values()].sort((a, b) => Number(!!b.plan) - Number(!!a.plan));
 }
 /** Есть ли у дела строки, которым нужна названная правка. */
-export const wantsEdit = (tree: Tree, c: { tag: string; place?: string; ready: ReadyLine[] }): boolean => readyOf(tree, { ...c, links: ["a/b@0000000"] }).some((l) => l.code);
+export const wantsEdit = (tree: Tree, c: Rows): boolean => rowsOf(tree, c).some((l) => l.code);
 
 const PR = /^(?:[A-Za-z0-9-]+\/[\w.-]+#[1-9]\d*|https:\/\/github\.com\/[A-Za-z0-9-]+\/[\w.-]+\/pull\/[1-9]\d*(?:[/?#].*)?)$/, COMMIT = /^[A-Za-z0-9-]+\/[\w.-]+@[0-9a-f]{7,40}$/;
 /** Ссылка — правка: запрос на слияние или коммит. */

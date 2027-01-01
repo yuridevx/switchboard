@@ -1,14 +1,14 @@
 // Решение прохода — чистое: мир на входе, на выходе записи одной пачкой, обращения наружу и ближайший час. Чем проход занят, выводится из записей, а не помнится:
 // задача без часа отправки — везти, ответа нет — спросить, ведущей нет — открыть. Поэтому Worker, умерший посреди, ничего не теряет: следующий проход решит то же.
-import { awake, bySerial, caseId, isUp, numberLink, sessionName, type SessionRow, WORKSHOP, YARD } from "@sb/protocol";
+import { awake, bySerial, caseId, caseOf, isUp, numberLink, sessionName, type SessionRow, WORKSHOP, YARD } from "@sb/protocol";
 import type { Op } from "../../records.ts";
-import { addOps, BARE, deedOf, down, editOps, type Full, goalOf, held, isDue, met, nameOf, newCase, ours, overOp, type Say, seatName, seats, sendId, taskOp, unsent, withHuman } from "./base.ts";
+import { addOps, BARE, deedOf, down, editOps, type Full, goalOf, held, isDue, met, nameOf, newCase, ours, overOp, type Say, seatName, seats, sendId, sooner, taskOp, unsent, withHuman } from "./base.ts";
 import { digestText, due, type News } from "./digest.ts";
 import { isWork, next, opened, seen } from "./flow.ts";
 import type { Slot } from "./pick.ts";
 import { type Goal, seatOf, termsOf, titleOf, underLead } from "./tree.ts";
 import { dueOp, madeTask, walk, wordsFor } from "./walk.ts";
-import { doerOf, queueOf, shown, type World } from "./world.ts";
+import { caseSays, doerOf, queueOf, shown, type World } from "./world.ts";
 
 const MIN = 60_000, DAY = 24 * 60 * MIN;
 /** Столько ждут ответа обращения: три предела запроса. Дольше — Worker умер посреди, и обращаются снова: ввод несёт номер задачи, второго не будет. */
@@ -84,15 +84,17 @@ function step(w: World, f: Full, p: Plan): void {
   if (!lost && row && held(row)) p.news.push({ goal: goalOf(w.tree, c.tag), key: `halt:${c.n}`, stands: true, text: `${id} «${c.title}»: ${row.callsign} остановлена не Верфью и сама не поднимется` });
   if (c.tag === null) errand(w, f, p); else put(p, c.n, walk(w, f, p), now);
 }
-/** Поручение, вопрос человеку, ожидание себе: ответа ждёт та, кто дала. В свой час себе скажут, а вопрос решён названным умолчанием. */
+/** Поручение, вопрос человеку, ожидание себе: ответа ждёт та, кто дала. В свой час себе скажут, а вопрос решён названным умолчанием; ожидание дел из ссылок кончают и сами дела — раньше часа. */
 function errand(w: World, { c, tasks }: Full, p: Plan): void {
   const { now } = w, t = tasks.find((x) => x.over === null)!, mine = c.asker === t.who, human = t.kind === "ask", late = t.heard + termsOf(w.tree.top, c.pace).early;
-  if (t.till !== null && now < t.till) return p.soon(t.till);
-  if (t.till !== null && (human || mine)) {
+  const its = mine ? c.links.flatMap((id) => (caseOf(id) ? [{ id, ...caseSays(w, id) }] : [])) : [], came = its.length > 0 && its.every((x) => x.word !== "early"), due = t.till !== null && now >= t.till;
+  if (t.till !== null && !due && !came) return p.soon(t.till);
+  if (came || (due && (human || mine))) {
+    const said = came ? sooner(`дождалась: ${its.map((x) => `${x.id} — ${x.word === "no" ? "снято" : x.text}`).join(", ")}`, t.or) : human ? `человек не возразил — делай, как сказала: ${t.or}` : `час пришёл: ${t.or}`;
     c.over = now;
-    put(p, c.n, { set: { over: now, end: "done", answer: human ? `человек не возразил — делай, как сказала: ${t.or}` : `час пришёл: ${t.or}` }, ops: [overOp(t.k, "done", t.or, now)], lines: [{ text: `${human ? "возражений нет" : "час пришёл"}: ${t.or}`, by: YARD, sys: true }] }, now);
+    put(p, c.n, { set: { over: now, end: "done", answer: said }, ops: [overOp(t.k, "done", came ? said : t.or, now)], lines: [{ text: human ? `возражений нет: ${t.or}` : said, by: YARD, sys: true }] }, now);
     p.soon(now);
-  } else if (t.till !== null) put(p, c.n, { ops: [dueOp(t, now)] }, now);
+  } else if (due) put(p, c.n, { ops: [dueOp(t, now)] }, now);
   else if (!human && !mine) { if (now < late) p.soon(late); else p.news.push({ goal: w.tree.top, key: `silent:${c.n}`, stands: true, text: `${caseId(w.project, c.n)} «${c.title}»: ${nameOf(t.who!, w.sessions)} молчит по поручению от ${nameOf(c.asker ?? "", w.sessions)}` }); }
 }
 

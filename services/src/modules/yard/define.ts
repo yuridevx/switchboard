@@ -53,10 +53,11 @@ async function taken(y: Yard): Promise<Note[]> {
     return other ? [{ sign: "имя занято", text: `ведущую цели ${g.tag} открыть нельзя: ${other.callsign} — сессия ${other.spec.project ? `проекта ${other.spec.project}` : "без проекта"}. Назови тег иначе или освободи имя` }] : [];
   });
 }
-/** Модели сессий словами — в точные имена по каталогу: слова негодны — определение не принято; каталог не ответил — принято, сессию откроет её первая задача. */
+/** Модели сессий словами — в точные имена по каталогу: слова негодны — определение не принято; каталог не ответил — принято, сессию откроет её первая задача. Чего у сессии не названо, берут
+ *  там же, где возьмут и открывая её, — у цели выше. */
 async function models(ctx: Ctx, def: YardDef): Promise<void> {
-  const all: [string, SessionDef | undefined][] = [["worker", def.worker], ["judge", def.judge], ...def.tags.flatMap((t): [string, SessionDef | undefined][] => [[`tags.${t.name}.worker`, t.worker], [`tags.${t.name}.judge`, t.judge], [`tags.${t.name}.lead`, t.lead]])], asked = new Map<string, Promise<Model[]>>();
-  const wrong = await Promise.all(all.map(async ([at, x]) => { const key = x?.key ?? def.worker?.key; if (!x?.model || !key) return ""; const is = await exact({ env: ctx.env, w: ctx, fleet: ctx.fleet, models: asked }, { key, model: x.model, ...(x.effort ? { effort: x.effort } : {}) }); return "bad" in is ? `${at}.${is.bad}: ${is.why}` : ""; }));
+  const all = [...treeOf(def).of.values()].flatMap((g) => (["worker", "judge", "lead"] as const).flatMap((who) => (g.own[who]?.model ? [{ at: `${g.up ? `tags.${g.tag}.` : ""}${who}`, hand: handFor(g, who, { at: "", cwd: "" }) }] : []))), asked = new Map<string, Promise<Model[]>>();
+  const wrong = await Promise.all(all.map(async ({ at, hand: { key, model, effort } }) => { if (!model || !key) return ""; const is = await exact({ env: ctx.env, w: ctx, fleet: ctx.fleet, models: asked }, { key, model, ...(effort ? { effort } : {}) }); return "bad" in is ? `${at}.${is.bad}: ${is.why}` : ""; }));
   if (wrong.some(Boolean)) throw new Refusal("bad_yard", wrong.filter(Boolean).join("; "));
 }
 

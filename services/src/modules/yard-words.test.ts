@@ -96,7 +96,7 @@ describe("слово о деле — той, кто его делает, кто 
     await x.does("root@laptop", { do: "say", ticket: wait, line: "выложено, смотри" });
     await man({ do: "edit", ticket: wait, gist: "теперь на втором флоте" });
     await x.does("other@laptop", { do: "say", ticket: ask, line: "на нём держится отчёт" });
-    await man({ do: "done", ticket: ask, line: "не стирай" });
+    x.need(await x.answers(ask, "не стирай"));
     await x.run();
     for (const said of ["выложено, смотри", "переписала — суть", "на нём держится отчёт", "не стирай"]) expect(read(x, H).split(said), said).toHaveLength(2);
   });
@@ -193,7 +193,7 @@ describe("дело сделано или сдано: добавленная ра
     await later(1);
     if (how !== "task") {
       expect((await x.get(id)).state).toBe("you");
-      x.need(await x.s.ask("yard.do", { project: "site", do: "done", ticket: id, line: "да" }));
+      x.need(await x.answers(id, "да"));
       await x.run();
     }
     await later(80);
@@ -251,7 +251,7 @@ describe("дело сделано или сдано: добавленная ра
   it("названной сессии задача не дошла, а ведущая вернула дело правкой: слова её прежние, а не «сделай дело»", async () => {
     const H = "helper@laptop", x = await moored({}, [session(H, 6)]), id = await x.does("root@laptop", { do: "case", title: "Вход сломан", to: H });
     await x.run();
-    x.broken.set("notice", "Host обновляется");
+    x.broken.set("notice", "sdk_error: ввод не принят");
     await x.does("root@laptop", { do: "task", ticket: id, title: "петлю не трогай" });
     await x.run();
     x.broken.clear();
@@ -266,7 +266,7 @@ describe("дело сделано или сдано: добавленная ра
     await x.run();
     cut.before = () => x.does(W, { do: "say", ticket: id, line: "начала", links: ["team/site#7"] });
     expect((await x.act("root@laptop", merge)).error).toBe("changed");
-    cut.before = async () => x.need(await x.s.ask("yard.do", { project: "site", do: "done", ticket: id, line: "принято" }));
+    cut.before = async () => x.need(await x.answers(id, "принято", { all: true }));
     expect((await x.act("root@laptop", merge)).error).toBe("changed");
     expect([(await x.get(id)).links, (await x.get(id)).end, (await x.get(dup)).state]).toEqual([["team/site#7"], "done", "wait"]);
   });

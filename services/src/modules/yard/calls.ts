@@ -8,12 +8,12 @@ import { on } from "../clock/contract.ts";
 import { prOutcome } from "../github/contract.ts";
 import { exact } from "../keys/contract.ts";
 import { former, summon } from "../work/contract.ts";
-import { answerOp, BUMP, CALL, type Case, callPass, casesBy, cut, deedOf, type Full, given, goalOf, held, history, isDue, lineOps, met, NAME, nameOf, overOp, placeOf, type Say, seatName, sendId, type Task, UNREAD, unsent, type Yard, yardOf } from "./base.ts";
+import { answerOp, BUMP, CALL, type Case, callPass, casesBy, cut, deedOf, editOps, type Full, given, goalOf, held, history, isDue, lineOps, met, NAME, nameOf, overOp, placeOf, type Say, seatName, seats, sendId, type Task, UNREAD, unsent, type Yard, yardOf } from "./base.ts";
 import { hearer, rest } from "./decide.ts";
-import { answered, keyOf, opened } from "./flow.ts";
+import { answered, keyOf, opened, sentAt } from "./flow.ts";
 import { type Goal, handFor, isCommit, seatOf, tagsFor, titleOf } from "./tree.ts";
 import { errandText, judgeText, leadText, type Past, sentBy, workText } from "./words.ts";
-import { sentAt, worldOf } from "./world.ts";
+import { worldOf } from "./world.ts";
 
 /** Удалось: записи итога; pass — итог меняет решения: проход нужен сейчас. Не удалось — почему: отметка «в пути» стоит; стоит она и у слова, которое взяли, а ещё не прочли (hold).
  *  unless вернул строки — везли уже не то, что в записях: итога не пишут. */
@@ -41,7 +41,7 @@ async function reach(y: Yard, s: SessionRow, from: string, frame: Record<string,
   return up.ok ? toMachine(y.w, y.fleet, y.trace, from, { ...frame, uuid: await uuidOf(y, key) }) : up;
 }
 /** Взяла, а ход ввода ещё не прочёл. На повтор номера машина отвечает о прежнем вводе: так узнают, прочла ли его сессия. */
-const unread = (r: { result?: unknown }): boolean => !!(r.result as { queued?: boolean } | undefined)?.queued;
+const unread = (r: { result?: unknown }): number => ((r.result as { queued?: boolean } | undefined)?.queued ? UNREAD : 0);
 /** Чьими словами говорят с той, у кого задача: поручение и дело названной — словами давшей, ей же машина отдаст и вопросы о нём; прочее — Верфи. */
 const voice = (f: Full, t: Task, sessions: SessionRow[]): string => (given(f, t) ? nameOf(t.by, sessions) : YARD);
 /** Задача и ответ на поручение — от имени той, кто дала или ответила; человека и ушедшую машина не знает — от Верфи. */
@@ -52,9 +52,9 @@ const wake = async (y: Yard, s: SessionRow, text: string, key: string) => heard(
 const open = async (y: Yard, made: { to: string; spec: object }, name: string, text: string, key: string, ticket?: string) =>
   heard(y, `${name}${made.to}`, text, await toMachine(y.w, y.fleet, y.trace, YARD, { type: "role.wake", to: made.to, name, text, spec: made.spec, uuid: await uuidOf(y, key), ...(ticket ? { ticket } : {}) }), ticket);
 /** Дошёл ли ввод — строкой истории. */
-async function heard(y: Yard, who: string, text: string, r: Awaited<ReturnType<typeof toMachine>>, ticket?: string): Promise<{ serial?: string; callsign: string } | { why: string }> {
+async function heard(y: Yard, who: string, text: string, r: Awaited<ReturnType<typeof toMachine>>, ticket?: string): Promise<{ serial?: string; callsign: string; queued?: boolean } | { why: string }> {
   await history(y, { msg: "wake", kind: r.ok ? (ticket ? "task" : "digest") : "failed", who, text: r.ok ? text : r.why, ...(ticket ? { data: { case: ticket } } : {}) });
-  return r.ok ? (r.result as { serial?: string; callsign: string }) : { why: r.why };
+  return r.ok ? (r.result as { serial?: string; callsign: string; queued?: boolean }) : { why: r.why };
 }
 
 /** Слова задачи — сессии, у которой она в руках. */
@@ -70,7 +70,7 @@ async function send(y: Yard, f: Full, t: Task, key: string): Promise<Done> {
   // не дошло: почему — у задачи; отметка «в пути» стоит, и обратятся снова. Проход — сейчас: сессию могли открыть, а потерялся один ответ
   const late = (why: string): Done => ({ why, pass: true, ops: [["UPDATE tasks SET line = ? WHERE k = ?", why, t.k]] });
   // взяла: за задачей идут слова, которые её ждали
-  const { c } = f, id = caseId(y.project, c.n), now = Date.now(), gone = (who = t.who, told = 0): Done => ({ pass: true, ops: [["UPDATE tasks SET who = ?, sent = ?, heard = ?, told = ?, line = NULL WHERE k = ?", who, now, now, told, t.k]] });
+  const { c } = f, id = caseId(y.project, c.n), now = Date.now(), gone = (who = t.who, told = 0): Done => ({ pass: true, ops: [["UPDATE tasks SET who = ?, sent = ?, heard = ?, told = ?, line = iif(kind = 'ask', line, NULL) WHERE k = ?", who, now, now, told, t.k]] });
   if (t.kind === "ask") {
     const text = [t.text === c.title ? "" : c.title, t.row ? "" : c.gist, t.till ? `Ответа не будет — ${t.or}` : ""].filter(Boolean).join("\n");
     await summon(y, y.def.call, { title: t.text, text: text || id, kind: "ask", subject: id, path: casePath(id) }, t.by);
@@ -79,19 +79,21 @@ async function send(y: Yard, f: Full, t: Task, key: string): Promise<Done> {
   // названной сессии — от имени той, кто дала; прочее — от Верфи
   const sessions = await y.sessions(), had = t.who ? bySerial(sessions, t.who) : undefined, g = goalOf(y.tree, c.tag), judge = t.kind === "judge", named = given(f, t), text = await wordsOf(y, f, t, sessions);
   if (had || named || t.sent !== null) {
-    const r = had ? await hand(y, had, voice(f, t, sessions), { kind: "task", ticket: id, text }, key) : { ok: false as const, why: "сессии нет", unsure: undefined };
+    const r = had ? await hand(y, had, voice(f, t, sessions), { kind: "task", ticket: id, text }, key) : { ok: false as const, why: "сессии нет", away: undefined };
     // отвезена прежде: спрашивали, прочла ли
-    if (t.sent !== null) return r.ok ? { ops: [["UPDATE tasks SET told = ? WHERE k = ?", unread(r) ? UNREAD : 0, t.k]] } : { why: r.why };
-    if (r.ok) return gone(t.who, unread(r) ? UNREAD : 0);
-    // дошли ли слова, неизвестно — повторят с тем же номером; кончают задачу только по отказу. Машина её не знает, а в картине она есть — её переименовали: картина отстала
-    if (had && (r.unsure || r.why.startsWith("not_found") || (had.state !== "failed" && (!named || isDue(t))))) return late(r.why);
+    if (t.sent !== null) return r.ok ? { ops: [["UPDATE tasks SET told = ? WHERE k = ?", unread(r), t.k]] } : { why: r.why };
+    if (r.ok) return gone(t.who, unread(r));
+    // не ответила машина, а не сессия, — повторят с тем же номером; кончает задачу только отказ. Машина сессии не знает, а в картине она есть — её переименовали: картина отстала
+    if (had && (r.away || r.why.startsWith("not_found") || (had.state !== "failed" && (!named || isDue(t))))) return late(r.why);
     // не взяла и держать её некому либо упала и не поднялась: та, кто дала, узнаёт сразу; дело — у ведущей
-    return { pass: true, ops: [overOp(t.k, "lost", `не дошло: ${r.why}`, now), ...lineOps(c.n, [{ text: `не дошло до ${nameOf(t.who!, sessions)}: ${r.why}`, by: YARD, sys: true }], now), ...(c.tag === null ? [["UPDATE cases SET over = ?, end = 'dropped', answer = ? WHERE n = ?", now, `задача не дошла: ${r.why}`, c.n] as Op] : [])] };
+    return { pass: true, ops: editOps(c.n, { ...(c.tag === null ? { set: { over: now, end: "dropped", answer: `задача не дошла: ${r.why}` } } : {}), ops: [overOp(t.k, "lost", `не дошло: ${r.why}`, now)], lines: [{ text: `не дошло до ${nameOf(t.who!, sessions)}: ${r.why}`, by: YARD, sys: true }] }, now) };
   }
   const name = seatName(y.project, f, t), line = judge ? deedOf(y.tree, f).ready.find((l) => keyOf(l) === t.row) : undefined, a = line && askerOf(line.ask);
   const made = await specFor(y, sessions, { g, who: judge ? "judge" : "worker", name, title: `${judge ? "приёмка" : "работник"}: ${titleOf(g)}`, ...(a?.kind === "session" && a.key ? { first: { key: a.key, model: a.model! } } : {}), seat: seatOf(y.tree, c.place ?? undefined) });
-  const got = "why" in made ? made : await open(y, made, name, text, key, id), serial = "why" in got ? undefined : got.serial ?? (await y.sessions()).find((s) => s.callsign === got.callsign)?.serial;
-  if (serial) return gone(serial);
+  // под этим именем стоит другая: машина отдала бы задачу ей
+  const other = "to" in made ? sessions.find((s) => s.callsign === `${name}${made.to}` && !seats(y, f, t, s)) : undefined;
+  const got = "why" in made ? made : other ? { why: `имя ${other.callsign} занято` } : await open(y, made, name, text, key, id), serial = "why" in got ? undefined : got.serial ?? (await y.sessions()).find((s) => s.callsign === got.callsign)?.serial;
+  if (serial) return gone(serial, unread({ result: got }));
   return late("why" in got ? got.why : "машина не назвала номера сессии");
 }
 /** Что было с делом до часа at — новому работнику: у переехавшего и то, что писали в тикете. Сказанное позже дойдёт своим вводом: слова задачи у всех попыток одни. */
@@ -107,8 +109,12 @@ async function tell(y: Yard, s: Say, row: SessionRow, sessions: SessionRow[]): P
   const r = await hand(y, row, t ? voice(f!, t, sessions) : YARD, { kind: "task", ticket: caseId(y.project, s.n), text: s.text }, key);
   return r.ok && s.kind === "word" && unread(r) ? { hold: true } : done(r, gone);
 }
-/** Ответ, которого давшая ещё не получила, отдать сейчас: она возвращает поручение, и следующий лёг бы поверх него. */
-export async function report(y: Yard, { n, over, answer }: Case): Promise<void> { if (answer !== null) await call(y, { project: y.project, id: `report/${n}/${over}`, n, over }); }
+/** Ответ, которого давшая ещё не получила, отдать сейчас: она возвращает поручение, и следующий лёг бы поверх него. Вернёт то, что отдать не вышло. */
+export async function report(y: Yard, { n, over, answer }: Case): Promise<string | null> {
+  if (answer === null) return null;
+  await call(y, { project: y.project, id: `report/${n}/${over}`, n, over });
+  return (await y.d.first<Pick<Case, "answer">>("SELECT answer FROM cases WHERE n = ?", n))!.answer;
+}
 /** Узнать о задаче дела у машины: чего она не брала — отвезти сейчас, взяла — спросить, прочли ли. */
 export async function settle(y: Yard, f: Full): Promise<void> { const t = opened(f); if (t && (unsent(f) || t.told === UNREAD)) await call(y, { project: y.project, id: sendId(t), n: f.c.n, k: t.k, at: t.at }); }
 /** Прочла ли сессия me всё новое о деле: слова своей задачи и слова делу. Знает это машина; чего она ещё не брала, везут сейчас же и разом: прочтёт одним шагом, и второго отказа
@@ -133,7 +139,8 @@ async function checkSays(y: Yard, f: Full, name: string): Promise<Says> {
   if ("why" in r) return { word: "early", text: `не запустилась: ${r.why}` };
   return { word: r.word === "pass" ? "yes" : r.word === "early" ? "early" : "no", text: cut([r.word === "fail" ? r.end : "", told(r.out)].filter(Boolean).join(": ")) };
 }
-/** Правка: слит хоть один запрос и открытых нет — «да» с именем каждого, о ком спрошено; коммит слит уже; открыт — «рано»; закрыт без слияния — «нет». GitHub молчит — «рано» с причиной. */
+/** Правка: слит хоть один запрос и открытых нет — «да» с именем каждого, о ком спрошено; коммит слит уже; открыт — «рано»; закрыт без слияния — «нет». GitHub молчит — «рано» с причиной. О каком
+ *  запросе ответ, сказано в его начале (aboutOf). */
 async function prSays(y: Yard, links: string[]): Promise<Says> {
   const prs = [...new Set(links.flatMap((l) => prOf(l) ?? []))], said = await Promise.all(prs.map(async (pr) => {
     const [repo, n] = pr.split("#") as [string, string];
@@ -141,8 +148,8 @@ async function prSays(y: Yard, links: string[]): Promise<Says> {
   }));
   const mute = said.find((x) => x.why), open = said.filter((x) => !x.end).map((x) => x.pr), merged = said.filter((x) => x.end?.word === "merged").map((x) => x.pr);
   if (mute) return { word: "early", text: `${mute.pr}: ${mute.why}` };
-  if (open.length) return { word: "early", text: `открыт ${open.join(", ")}` };
-  return merged.length || links.some(isCommit) ? { word: "yes", text: prs.join(", ") } : { word: "no", text: prs.length ? `закрыт без слияния: ${prs.join(", ")}. Назови новый запрос, а не нужна правка — сдай «не выходит»` : "правка не названа" };
+  if (open.length) return { word: "early", text: `${open.join(", ")}: открыт` };
+  return merged.length || links.some(isCommit) ? { word: "yes", text: prs.join(", ") } : { word: "no", text: prs.length ? `${prs.join(", ")}: закрыт без слияния. Назови новый запрос, а не нужна правка — сдай «не выходит»` : "правка не названа" };
 }
 
 const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
@@ -156,8 +163,8 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
     if (!f || f.c.over !== null || !line || !a) return {};
     const was = f.answers.get(row), sent = sentAt(f), is = a.kind === "check" ? await checkSays(y, f, a.name) : await prSays(y, f.c.links), now = Date.now();
     return {
-      // пока спрашивали, сдали новую правку или строке ответило событие: этот ответ — о прежнем
-      unless: ["SELECT 1 WHERE (SELECT at FROM answers WHERE n = ?1 AND row = ?2) IS NOT ?3 OR coalesce((SELECT over FROM tasks WHERE n = ?1 AND kind IN ('plan', 'do') AND end = 'done' ORDER BY k DESC LIMIT 1), 0) <> ?4", f.c.n, row, was?.at ?? null, sent],
+      // пока спрашивали, сдали новую правку, строке ответило событие или ведущая начала круги заново: этот ответ — о прежнем
+      unless: ["SELECT 1 WHERE (SELECT at || '/' || noes FROM answers WHERE n = ?1 AND row = ?2) IS NOT ?3 OR coalesce((SELECT over FROM tasks WHERE n = ?1 AND kind IN ('plan', 'do') AND end = 'done' ORDER BY k DESC LIMIT 1), 0) <> ?4", f.c.n, row, was ? `${was.at}/${was.noes}` : null, sent],
       pass: true, ops: [answerOp(f.c.n, row, answered(was, is.word, is.text, now, sent)), ...lineOps(f.c.n, is.word === "early" ? [] : [{ text: `${is.word === "yes" ? "✓" : "✕"} ${line.text}${is.text ? ` — ${is.text}` : ""}`, by: YARD, sys: true }], now)],
     };
   },

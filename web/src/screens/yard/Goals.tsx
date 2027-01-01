@@ -1,10 +1,10 @@
 // Цели проекта: где мы, что чинят, что ждёт человека. Экран один на любую глубину — цель и те, что прямо под ней: сколько бы их ни было, на виду те, которыми заняты, и пять
 // следующих по очереди; остальные ждущие и взятые — счётом. Нажал на цель — такой же экран о ней и её дела; на дело — по чему его примут и кто что сделал.
-import { caseOf, HUMAN, type YardAsk, type YardCase, type YardCell, yardDo, yardGet, type YardRow, type YardWord } from "@sb/protocol";
+import { caseOf, HUMAN, Refusal, type YardAsk, type YardCase, type YardCell, yardDo, yardGet, type YardRow, type YardWord } from "@sb/protocol";
 import { IconArrowUp, IconCheck, IconChevronLeft, IconMap2, IconMessage, IconX } from "@tabler/icons-react";
 import { type ReactNode, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { act } from "../../api.ts";
+import { act, sayError } from "../../api.ts";
 import { Failed, useCall } from "../../common.tsx";
 import { mapPath } from "../../lib/map.ts";
 import { confirmDanger } from "../../lib/Page.tsx";
@@ -40,7 +40,9 @@ const Talk = ({ on, g }: { on: YardOn; g: Goal }) => <>{useWords(on, g)}</>;
 /** Вопрос человеку: что нужно, варианты и что будет без ответа. Ответ уходит спросившей; приёмка — «да» или «нет» со словами, что исправить. */
 export function Asked({ on, a, more, here }: { on: YardOn; a: YardAsk; /** сколько вопросов стоит за этим */ more?: number; /** на странице самой цели её имя лишнее */ here?: boolean }) {
   const [text, set] = useState(""), [busy, wait] = useState(false), goal = a.tag && !here ? on.y.of.get(a.tag)?.title : undefined, words = text.trim();
-  const send = async (line: string, no?: true) => { wait(true); if (!(await act(yardDo, { do: "done", project: on.project, ticket: a.id, line, ...(no ? { no } : {}) }))) wait(false); };
+  // ответ — на тот вопрос, что на экране: его тем временем решили или сменили — он не уходит, и слова человека целы в отказе
+  const late = (e: unknown, line: string) => (e instanceof Refusal && e.word === "changed" ? `Ответ «${line}» не ушёл: ${sayError(e)}` : undefined);
+  const send = async (line: string, no?: true) => { wait(true); if (!(await act(yardDo, { do: "done", project: on.project, ticket: a.id, question: a.question, line, ...(no ? { no } : {}) }, (e) => late(e, line)))) wait(false); };
   return (
     <section className={here ? "gl-ask gl-full" : "gl-ask"} aria-label="Вопрос вам">
       <p><Words text={a.accept ? `Принять: ${a.text}` : a.text} /><small>{goal && <b>{goal}</b>}{a.title !== a.text && <Link to={`${on.home}?d=${a.id}`}>{a.title}</Link>}{a.till && <span>{dueWord(a.till, on.now)} — {a.or}</span>}</small></p>
@@ -63,7 +65,8 @@ function Steps({ d }: { d: YardRow }) {
 const TASK = { plan: "замысел", do: "работа", judge: "приёмка", ask: "вопрос вам" };
 /** Дело целиком: по чему его примут, кто что сделал и что о нём сказали. */
 function More({ on, c, me }: { on: YardOn; c: YardCase; me: YardRow }) {
-  const doer = me.who && me.who !== HUMAN ? me.who : c.tasks.findLast((t) => t.who && t.who !== HUMAN)?.who, said = c.lines.filter((l) => !l.sys).slice(-6), drop = () => confirmDanger({ title: `Снять «${c.title}»?`, confirm: "Снять", body: "Делать его больше не будут; кто делает — остановится. Вернуть дело нельзя — только завести новое.", onConfirm: () => act(yardDo, { do: "drop", project: on.project, ticket: c.id, line: "не нужно" }) });
+  const doer = me.who && me.who !== HUMAN ? me.who : c.tasks.findLast((t) => t.who && t.who !== HUMAN)?.who, said = c.lines.filter((l) => !l.sys).slice(-6);
+  const take = () => confirmDanger({ title: `Принять «${c.title}»?`, confirm: "Принять", body: "Дело станет сделанным как есть: проверять его больше не будут, а кто делает — остановится.", onConfirm: () => act(yardDo, { do: "done", project: on.project, ticket: c.id, all: true, line: "принято" }) }), drop = () => confirmDanger({ title: `Снять «${c.title}»?`, confirm: "Снять", body: "Делать его больше не будут; кто делает — остановится. Вернуть дело нельзя — только завести новое.", onConfirm: () => act(yardDo, { do: "drop", project: on.project, ticket: c.id, line: "не нужно" }) });
   return (
     <div className="gl-more">
       {c.gist && <p className="gl-gist"><Words text={c.gist} /></p>}
@@ -73,6 +76,7 @@ function More({ on, c, me }: { on: YardOn; c: YardCase; me: YardRow }) {
       {me.state !== "over" && <footer>
         {doer && <Link to={`/work/${doer}`} data-session={doer}><IconMessage size={16} stroke={1.8} />{nameOf(doer)}</Link>}
         {me.state === "next" && !me.urgent && <button type="button" onClick={() => void act(yardDo, { do: "edit", project: on.project, ticket: c.id, urgent: true })}><IconArrowUp size={16} stroke={2} />Сначала это</button>}
+        <button type="button" onClick={take}><IconCheck size={16} stroke={2} />Принять</button>
         <button type="button" onClick={drop}><IconX size={16} stroke={2} />Не нужно</button>
       </footer>}
     </div>
@@ -160,7 +164,7 @@ function One({ on, g, map }: { on: YardOn; g: Goal; /** корень карты;
       {g.parts && <Strip on={on} g={g} />}
       <p className={`gl-word ${g.state}`}><Talk on={on} g={g} /></p>
       {hears && <Say to={hears} at={`${on.project}/goal/${g.tag}`} ask={lead && lead !== g ? `Сказать ведущей «${lead.title}»` : "Сказать ведущей"} head={`Цель: ${g.title} · ${g.tag}`} />}
-      {on.y.asks.filter((a) => a.tag === g.tag).map((a) => <Asked key={a.id} on={on} a={a} here />)}
+      {on.y.asks.filter((a) => a.tag === g.tag).map((a) => <Asked key={a.question} on={on} a={a} here />)}
       <Parts on={on} g={g} />
       <Kids on={on} of={g} />
       <Deeds on={on} g={g} all={all} />
@@ -184,7 +188,7 @@ export function Goals({ on, map }: { on: YardOn; map?: string }) {
   return (
     <div className="gl">
       {y.goals.length > 12 && <Search on={on} />}
-      {y.asks.map((a) => <Asked key={a.id} on={on} a={a} />)}
+      {y.asks.map((a) => <Asked key={a.question} on={on} a={a} />)}
       <Kids on={on} of={y.top} head={<Row on={on} g={y.top} top />} />
       <Deeds on={on} g={y.top} all={y.top.own.map((d) => ({ d })).sort((a, b) => byRank(a.d, b.d))} />
     </div>

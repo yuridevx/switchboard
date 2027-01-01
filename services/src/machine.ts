@@ -50,10 +50,12 @@ export async function standing(w: To, fleet: string, circle: readonly string[], 
   return `@${m.name}`;
 }
 
-/** Запрос машине от имени службы from. Исходов три: взяла, отказала словом, неизвестно (unsure). */
-export async function ask(w: To, fleet: string, trace: string, from: string, frame: Record<string, unknown> & { type: string; to: string }): Promise<{ ok: true; result?: unknown } | { ok: false; why: string; unsure?: true }> {
+/** Слова о самой машине, а не отказ тому, о чём просили: её нет на связи, она спит или останавливается, молчит, на ней нет посредника. Просьба цела — её повторяют, с тем же номером. */
+const AWAY = new Set(["offline", "timeout", "asleep", "shutting_down", "no_proxy"]);
+/** Запрос машине от имени службы from. Исходов три: взяла, отказала словом, ответа о самой просьбе нет (away). */
+export async function ask(w: To, fleet: string, trace: string, from: string, frame: Record<string, unknown> & { type: string; to: string }): Promise<{ ok: true; result?: unknown } | { ok: false; why: string; away?: true }> {
   const id = newId("r"), r = await send(w, fleet, { ...frame, id, trace, from }).catch((e: unknown): Reply => (e instanceof Refusal ? fail(id, e.word, e.why) : fail(id, "timeout", errFields(e).why ?? String(e))));
-  return !r || r.ok ? { ok: true, result: r?.result } : { ok: false, why: `${r.error}${r.why ? `: ${r.why}` : ""}`, ...(unsure(r) ? { unsure: true } : {}) };
+  return !r || r.ok ? { ok: true, result: r?.result } : { ok: false, why: `${r.error}${r.why ? `: ${r.why}` : ""}`, ...(AWAY.has(r.error ?? "") ? { away: true } : {}) };
 }
 
 /** Команда определения на её машине от имени from: проверка проекта, мера числа, команда срока. Ответ — итог запуска, чем он кончился словами (end) и непустые

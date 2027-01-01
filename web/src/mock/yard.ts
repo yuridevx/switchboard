@@ -61,12 +61,12 @@ function casesOf(T: number): Full[] {
   return [
     c(14, "couriers", "Курьер не находит подъезд", "go", "делает", { stage: "work", who: `${P}y14${AT}`, place: `${TOP}/stock`, also: ["delivery"], gist: "Адрес есть, а подъезда на карте нет: звонит покупателю.", ready: [ready("правка слита", "pr"), ready("проба заказа дошла", "session"), ready("Подъезд на карте: ≥ 95 %", "number:yard-map")], tasks: [did("do", `${P}y14${AT}`, "сделай дело: верни число в цель")], lines: [{ at: T - 2 * HOUR, by: `delivery${AT}`, text: "Начни с новостроек: там подъездов нет чаще всего." }] }),
     c(15, "search", "Поиск не знает синонимов", "go", "принимает: 0 замечаний чужой сессии", { stage: "judge", plan: true, who: `${P}y15-judge${AT}`, gist: "«Кроссовки» и «кеды» — разные полки.", links: ["acme/lavka#118"], ready: [ready("правка слита", "pr", "yes", "acme/lavka#118"), ready("0 замечаний чужой сессии", "session")], tasks: [did("do", `${P}y15${AT}`, "сделай дело", over("done", "словарь на 400 пар, выдача не хуже", 1)), did("judge", `${P}y15-judge${AT}`, "0 замечаний чужой сессии")] }),
-    c(16, "search", "Опечатка прячет товар", "wait", "правка слита — «рано»: открыт acme/lavka#121", { stage: "judge", ready: [ready("правка слита", "pr", "early", "открыт acme/lavka#121")], tasks: [did("do", `${P}y16${AT}`, "сделай дело", over("done", "готово", 0.5))] }),
+    c(16, "search", "Опечатка прячет товар", "wait", "правка слита — «рано»: acme/lavka#121: открыт", { stage: "judge", ready: [ready("правка слита", "pr", "early", "acme/lavka#121: открыт")], tasks: [did("do", `${P}y16${AT}`, "сделай дело", over("done", "готово", 0.5))] }),
     c(17, "pay", "Банк отвечает через раз", "stuck", "круги вышли — проба оплаты: 2 из 20 не прошли", { stage: "judge", ready: [ready("проба оплаты", "check:pay", "no", "2 из 20 не прошли")], tasks: [did("do", `${P}y17${AT}`, "сделай дело", over("done", "повтор через минуту", 9))] }),
-    c(18, "pay", "Второй банк на случай отказа", "you", "ждёт вас: Подключать второй банк?", { stage: "judge", asker: `pay${AT}`, tasks: [did("ask", HUMAN, "Подключать второй банк?")], ask: { text: "Подключать второй банк? Он берёт на 0,3 % больше, а отказов станет втрое меньше.", options: ["Подключать", "Пока нет"], or: "подключаю на время отказов" }, till: T + 5 * HOUR }),
+    c(18, "pay", "Второй банк на случай отказа", "you", "ждёт вас: Подключать второй банк?", { stage: "judge", asker: `pay${AT}`, tasks: [did("ask", HUMAN, "Подключать второй банк?")], ask: { question: 31, text: "Подключать второй банк? Он берёт на 0,3 % больше, а отказов станет втрое меньше.", options: ["Подключать", "Пока нет"], or: "подключаю на время отказов" }, till: T + 5 * HOUR }),
     c(19, "delivery", "Час доставки обещают наугад", "next", "ждёт рук", { stage: "work", queue: 4, gist: "Обещание не смотрит на пробки." }), c(20, "delivery", "Письмо о задержке приходит после курьера", "next", "«нет» — письмо раньше курьера: пришло позже в 3 из 10", { stage: "work", queue: 1, ready: [ready("письмо раньше курьера", "session", "no", "пришло позже в 3 из 10")] }),
     c(21, "cities", "Вовремя · Тверь", "go", "делает", { stage: "work", who: `${P}y21${AT}`, ready: [ready("Вовремя · Тверь: ≥ 90 %", "number:cities/Тверь")] }),
-    c(22, "project", "Новая главная", "you", "ждёт вас: главная нравится", { stage: "judge", ready: [ready("главная нравится", "human")], tasks: [did("ask", HUMAN, "главная нравится")], ask: { text: "главная нравится", accept: true } }),
+    c(22, "project", "Новая главная", "you", "ждёт вас: главная нравится", { stage: "judge", ready: [ready("главная нравится", "human")], tasks: [did("ask", HUMAN, "главная нравится")], ask: { question: 32, text: "главная нравится", accept: true } }),
     c(23, "delivery", "Ночью заказ терялся между сменами", "watch", "под присмотром", { stage: "watch", till: T + 2 * DAY }), c(24, "delivery", "Курьер ждал оплату у двери", "over", "сделано", { end: "done", moved: T - 4 * HOUR }), c(25, "search", "Пустая выдача без подсказки", "over", "сделано", { end: "done", moved: T - 6 * HOUR }), c(26, "project", "Кнопка «Купить» на телефоне", "over", "сделано", { end: "done", moved: T - 9 * HOUR }),
     c(27, undefined, "Посчитай возвраты за неделю", "go", "у исполнителя", { asker: `delivery${AT}`, who: `pay${AT}` }),
   ];
@@ -87,11 +87,13 @@ export function yardHandlers(T: number, was: H): H {
       if (f.full) return { page: { goals: counted(), cells, cases: cases.filter((c) => c.tag).map(row), asks: asks(), at: T - DAY, commit: "083fb20" } };
       return { mine: asks().map(({ id, title, state, step }) => ({ id, title, state, step })), goals: counted().filter((g) => !g.up || g.up === "project").map(({ tag, title, state }) => ({ tag, title, state, ...(tag === "project" ? { number: "412 при цели ≥ 600", day: 3, cases: open().length } : {}) })) };
     },
-    "yard.do": (f: { do: string; ticket: string; line?: string; no?: boolean; urgent?: boolean }): OutputOf<typeof yardDo> => {
+    "yard.do": (f: { do: string; ticket: string; line?: string; no?: boolean; urgent?: boolean; question?: number; all?: boolean }): OutputOf<typeof yardDo> => {
       const c = find(f.ticket), now = Date.now();
+      if (f.do === "done" && !f.all && f.question !== c.ask?.question) throw new Refusal("changed", "вопрос уже решён: возражений нет");
       if (f.do === "edit") { c.urgent = f.urgent; c.queue = 1; }
       else if (f.do === "say") c.lines.push({ at: now, by: "~yuri@example.com", text: f.line! });
       else if (f.do === "drop") Object.assign(c, { state: "over", step: "снято", end: "dropped", queue: undefined });
+      else if (f.all) Object.assign(c, { state: "over", step: "сделано", end: "done", queue: undefined, ask: undefined });
       else {
         const t = c.tasks.findLast((x) => x.kind === "ask");
         if (t) Object.assign(t, { end: f.no ? "no" : "done", over: now, line: f.line });

@@ -118,7 +118,7 @@ describe("переезд", () => {
     x.need(await x.apply({ move: true }));
     await x.run(Date.now() + 26 * HOUR);
     expect(await x.get(id)).toMatchObject({ state: "you", asker: "root@laptop" });
-    x.need(await x.s.ask("yard.do", { project: "site", do: "done", ticket: (await x.get(id)).id, line: "подписал" }));
+    x.need(await x.answers((await x.get(id)).id, "подписал"));
     x.heard();
     await x.run();
     const c = await x.get(id);
@@ -149,7 +149,7 @@ describe("переезд", () => {
     x.need(await x.apply({ move: true }));
     const main = await x.does("root@laptop", { do: "case", title: "Дверь не открывается", machine: "проба 7" }), dup = (await x.get(t.free)).id;
     x.need(await x.act("root@laptop", { do: "drop", ticket: dup, into: main, line: "то же" }));
-    expect((await x.get(main)).machine).toBe("проба 7\nrun 41");
+    expect((await x.get(main)).machine).toMatch(/^проба 7\n[^]*run 41$/);
   });
 
   it("эталон 21 · модель у проекта одна: доски отказывают с новым номером, такт и число мастерской молчат, прежний закрытый тикет читается", async () => {

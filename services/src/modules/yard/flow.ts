@@ -2,12 +2,13 @@
 // а уходит один ход и, когда пора, слово ведущей. Тупика у правила нет: у каждого состояния есть ход или названный час — их перебирает yard-flow.test.ts.
 import { askerOf, type ReadyLine, type YardStage, type YardState, type YardWord } from "@sb/protocol";
 
-/** Строка «готово»; from — тег цели, чья она: у своей строки дела его нет. */
-export type Line = ReadyLine & { from?: string };
-/** Чей это ответ: строка — пара «условие и кто на него отвечает». Сменился ответчик — она другая: прежний ответ не о ней, и спросят заново. */
-export const keyOf = ({ ask, text }: Pick<Line, "ask" | "text">): string => `${ask} · ${text}`;
+/** Строка «готово»; from — тег цели, чья она: у своей строки дела его нет; sense — знак того, что именно спрашивают у проверки и числа: команды, меры и цели. */
+export type Line = ReadyLine & { from?: string; sense?: string };
+/** Чей это ответ: условие целиком — слова, кто отвечает и что у него спрашивают, замысел ли это. Сменилось любое — строка другая: прежний ответ не о ней, и спросят заново. */
+export const keyOf = ({ ask, text, plan, sense }: Pick<Line, "ask" | "text" | "plan" | "sense">): string => `${plan ? "замысел · " : ""}${ask}${sense ? `#${sense}` : ""} · ${text}`;
 /** Задача: замысел, работа, приёмка строки row (keyOf) чужой сессией, вопрос человеку. who — номер сессии или адрес человека, null — сессия ещё открывается; heard — когда
- *  о задаче последний раз что-то сказали; till и or — её срок; over и end — когда и чем кончилась: сделано, «нет», без решения. */
+ *  о задаче последний раз что-то сказали; till и or — её срок; over и end — когда и чем кончилась: сделано, «нет», без решения; line — слова о ней: у открытого вопроса — что человек
+ *  сказал, на него не ответив. */
 export type Task = { k: number; kind: "plan" | "do" | "judge" | "ask"; row: string | null; who: string | null; at: number; heard: number; till: number | null; or: string | null; over: number | null; end: "done" | "no" | "lost" | null; line: string | null };
 /** Ответ на строку: at — когда спрошена, 0 — спросить сейчас: есть чему измениться; since — с какого часа «рано»; noes — сколько «нет» после решения ведущей. */
 export type Answer = { word: YardWord; text: string; at: number; since: number; noes: number };
@@ -21,8 +22,8 @@ export type Deed = { ready: Line[]; tasks: Task[]; answers: ReadonlyMap<string, 
 export type Move =
   | { do: "wait"; till: number } | { do: "due" | "lapse"; task: Task } | { do: "give"; kind: "plan" | "do"; line?: Line }
   | { do: "ask"; line: Line } | { do: "stuck" } | { do: "good" } | { do: "over" };
-/** Повод ведущей: задача молчит, вернулась без решения, вышли круги, дело, которого ждут, сняли, ответа нет слишком долго. text — слова о нём. */
-export type Tell = { why: "silent" | "back" | "rounds" | "gone" | "early"; text: string; line?: Line };
+/** Повод ведущей: задача молчит, человек не ответил, вернулась без решения, вышли круги, дело, которого ждут, сняли, ответа нет слишком долго. text — слова о нём. */
+export type Tell = { why: "silent" | "asked" | "back" | "rounds" | "gone" | "early"; text: string; line?: Line };
 export type Step = { move: Move; tell?: Tell };
 
 /** Задача работника: замысел или само дело. */
@@ -30,6 +31,8 @@ export const isWork = (t: Pick<Task, "kind"> | undefined): boolean => t?.kind ==
 export const opened = <T extends Task>(d: { tasks: T[] }): T | undefined => d.tasks.find((t) => t.over === null);
 /** Последняя задача работника. */
 export const lastWork = <T extends Task>(d: { tasks: T[] }): T | undefined => d.tasks.findLast(isWork);
+/** Час последней сдачи работника: ответы раньше неё не в счёт, а позже — держатся до следующей, сколько бы задач между ними ни сняли. */
+export const sentAt = (d: { tasks: Task[] }): number => d.tasks.findLast((t) => isWork(t) && t.end === "done")?.over ?? 0;
 const isNumber = (l: Line) => askerOf(l.ask).kind === "number", isCase = (l: Line) => askerOf(l.ask).kind === "case";
 
 export function next(d: Deed, now: number): Step {
@@ -56,9 +59,9 @@ export function next(d: Deed, now: number): Step {
     if (open.till !== null) return { move: now >= open.till ? { do: "due", task: open } : { do: "wait", till: open.till } };
     const late = open.heard + terms.early, row = d.ready.find((l) => keyOf(l) === open.row);
     if (now < late) return { move: { do: "wait", till: late } };
-    // молчание человека — согласие с готовым: вето у него и потом. Замысел оно не принимает: в нём спрашивают то, чего не вернуть
-    if (open.kind === "ask" && !row?.plan) return { move: { do: "lapse", task: open } };
-    return { move: { do: "wait", till: now + terms.early }, tell: { why: "silent", text: open.line ?? "", ...(row ? { line: row } : {}) } };
+    // молчание человека — согласие с готовым: вето у него и потом. Сказал о нём хоть слово — это не молчание. Замысел оно не принимает и так: в нём спрашивают то, чего не вернуть
+    if (open.kind === "ask" && !row?.plan && open.line === null) return { move: { do: "lapse", task: open } };
+    return { move: { do: "wait", till: now + terms.early }, tell: { why: open.kind === "ask" ? "asked" : "silent", text: open.line ?? "", ...(row ? { line: row } : {}) } };
   }
   if (d.good !== null) {
     const gone = lines.find((l) => isNumber(l) && d.answers.get(keyOf(l))?.word === "no"), till = d.good + terms.watch;
@@ -73,6 +76,9 @@ export function next(d: Deed, now: number): Step {
     if (now >= again) return { move: { do: "ask", line } };
     if (a!.word !== "yes") return a!.word === "no" ? round("do", line, a!) : { move: { do: "wait", till: again } };
   }
+  // человека спросили, и он не ответил — дальше решает ведущая
+  const question = d.tasks.at(-1);
+  if (!d.bid && question?.kind === "ask" && !question.row && question.end === "lost" && question.over! > d.decided) return stuck("back", question.line ?? "");
   if (!last) return give(plans.length ? "plan" : "do");
   // ведущая велела делать дальше — строки подождут новой сдачи: ответили бы все «да», и слова её пропали бы
   if (d.bid || last.end !== "done") return !d.bid && last.over! > d.decided ? stuck("back", last.line ?? "") : give(last.kind === "plan" && (last.end !== "done" || asked(plans, last.over!, "plan")) ? "plan" : "do");

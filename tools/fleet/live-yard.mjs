@@ -73,7 +73,7 @@ await check(async (t) => {
     await t.wait(`работница ${id} остановлена`, async () => (row = (await t.must("fleet.list", { q: id, full: true })).sessions.find((s) => s.callsign === `${id}@${t.machine}`))?.state === "stopped", () => JSON.stringify(row ?? "ещё не пришла").slice(0, 200));
     const question = (await all()).asks.find((a) => a.title === title);
     if (row.halt?.by !== ".yard" || !question) throw new Failed(`остановила не Верфь или вопроса нет: ${JSON.stringify({ halt: row.halt, question })}`);
-    await t.must("yard.do", { project: P, do: "done", ticket: question.id, line: "делай", machine: script(TOOLS.fleet("yard_do", { do: "done", ticket: id, line: "ответ получен", links: [] }), say("готово")) });
+    await t.must("yard.do", { project: P, do: "done", ticket: question.id, question: question.question, line: "делай", machine: script(TOOLS.fleet("yard_do", { do: "done", ticket: id, line: "ответ получен", links: [] }), say("готово")) });
     const { tasks } = await over(id);
     if (!tasks.some((x) => x.line === "ответ получен")) throw new Failed(`сдача не та: ${JSON.stringify(tasks)}`);
     return id;

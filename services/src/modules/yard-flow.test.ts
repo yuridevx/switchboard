@@ -107,7 +107,7 @@ describe("ход дела", () => {
   it("эталон 14 · человек молчит дольше early: готовое принято, замысел — нет", () => {
     const P = line("замысел", "human", { plan: true }), H = line("посмотрел", "human");
     expect(next(deed({ ready: [H], tasks: [done(5), task({ kind: "ask", row: keyOf(H), who: "~a@b.c" })] }), DAY).move.do).toBe("lapse");
-    expect(next(deed({ ready: [P], tasks: [done(5, { kind: "plan" }), task({ kind: "ask", row: keyOf(P), who: "~a@b.c" })] }), DAY)).toMatchObject({ move: { do: "wait" }, tell: { why: "silent", line: P } });
+    expect(next(deed({ ready: [P], tasks: [done(5, { kind: "plan" }), task({ kind: "ask", row: keyOf(P), who: "~a@b.c" })] }), DAY)).toMatchObject({ move: { do: "wait" }, tell: { why: "asked", line: P } });
   });
   it("словами: кто сейчас занят делом и чего оно ждёт", () => {
     const of = (o: Parameters<typeof deed>[0], now = 200) => { const x = seen(deed(o), now); return [x.state, x.stage, x.line?.text]; };
