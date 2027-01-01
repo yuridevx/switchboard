@@ -77,6 +77,8 @@ describe("кто держит руку", () => {
     await x.run(at + 50 * MIN);
     expect([x.row(w(1))!.state, x.row(w(2))]).toEqual(["idle", undefined]);
     await x.run(at + 90 * MIN);
+    // уложили её проходом, рука — со следующим
+    await x.run(at + 101 * MIN);
     expect([x.row(w(1))!.state, x.row(w(2))!.state, (await x.page()).goals[0]!.hands]).toEqual(["stopped", "idle", 1]);
     await x.does("helper@laptop", { do: "done", ticket: errand, line: "42 прогона" });
     await x.run();
@@ -111,7 +113,7 @@ describe("кто принимает", () => {
     expect([judges(x), (await x.get(id)).who]).toEqual([["site-y1-judge", "site-y1-judge-2"], "site-y1-judge-2@laptop"]);
     await x.does("site-y1-judge-2@laptop", { do: "done", ticket: id, line: "согласна" });
     await x.run();
-    expect([(await x.get(id)).end, x.m.read.filter((r) => r.to === w(1) && (r.frame as { text: string }).text.includes("Прими"))]).toEqual(["done", []]);
+    expect([(await x.get(id)).end, read(x, w(1)).includes("Прими")]).toEqual(["done", false]);
   });
   it("«нет» по второй строке возвращается к той же: смотрит только исправленное, а первую после правки — заново", async () => {
     const x = await moored({ ready: [A] }), id = await x.does(R, { do: "case", title: "Кнопка", ready: [B] });
