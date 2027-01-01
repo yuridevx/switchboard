@@ -5,7 +5,7 @@ import { MEMORY_WRITERS, type Reply, type YardMove } from "@sb/protocol";
 import { act, DEF } from "../../test/coders.ts";
 import { cut, HOUR, MIN, number, session, site, type Site } from "../../test/yard.ts";
 import { list } from "./clock/contract.ts";
-import { event } from "./work/contract.ts";
+import { event, hooked, prEvent } from "./work/contract.ts";
 
 afterEach(() => { vi.useRealTimers(); cut.after = Infinity; });
 const DEATHS = { title: "Смертей в час", goal: "≤ 7.7 в час", every: "1h", check: { at: "@laptop", run: "deaths", for: "30s" } };
@@ -228,6 +228,31 @@ describe("переезд", () => {
       await x.run();
       const heard = x.m.read.filter((q) => q.to === "coder@laptop").map((q) => (q.frame as { text?: string }).text).join(), c = await x.get(id);
       expect([(await x.page()).cases.length, JSON.stringify([c.machine, c.lines]).includes("звонок в 8"), heard.includes("звонок в 8")], `запись ${at}`).toEqual([1, true, true]);
+    }
+  }, 120_000);
+  // чьё: таблица «что хранится × что делают с делом», 1 янв. 2027 (w1760) — посреди переезда слова ревью пропадали молча, а CI получал отказ
+  it.each(["ревью", "CI", "Закрывает"])("%s говорит о правке в любой миг переезда: держательница слышит это, и новых дел нет", async (who) => {
+    let hit = true;
+    for (let at = 0; hit; at++) {
+      const x = await shop({ ...YARD, tags: [{ ...YARD.tags[0]!, hook: "ci" }, YARD.tags[1]!] }), id = await post(x, "root@laptop", { title: "Обойти столб" });
+      x.need(await act(x.s, "coder@laptop", { do: "take", ticket: id, ...(who === "Закрывает" ? {} : { links: ["team/site#7"] }) }));
+      let n = 0;
+      hit = false;
+      const arm = () => void (cut.before = async () => {
+        if (n++ < at) return arm();
+        hit = true;
+        if (who === "CI") await hooked(x.s.env, x.outside, x.s.fleet, { project: "site", name: "ci", links: ["team/site#7"], by: ".hook", text: "дыра в крыше", trace: "t9" });
+        else await prEvent(x.s.env, x.outside, x.s.fleet, ["site"], { pr: "team/site#7", by: "rev", ...(who === "ревью" ? { outcome: "changes", text: "дыра в крыше" } : { outcome: "merged", text: "", body: `Закрывает: ${id}` }) }, "t9");
+      });
+      arm();
+      const r = await x.apply({ move: true });
+      cut.before = undefined;
+      x.need(r);
+      if (!hit) break;
+      await x.run();
+      await x.run(Date.now() + 2 * MIN);
+      const c = await x.get(id), heard = x.m.read.filter((q) => q.to === "coder@laptop").map((q) => (q.frame as { text?: string }).text).join();
+      expect([(await x.page()).cases.length, c.links, who === "Закрывает" || heard.includes("дыра в крыше"), (await list(x.s.env, x.s.fleet, "yard/site/later/")).length], `запись ${at}`).toEqual([1, ["team/site#7"], true, 0]);
     }
   }, 120_000);
   // чьё: одиннадцатый круг совета, 1 янв. 2027, 121 — запись поверх снятого дела проходила молча, а слово ключа оставалось
