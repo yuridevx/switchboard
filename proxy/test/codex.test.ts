@@ -52,7 +52,7 @@ describe("дверь Codex", () => {
       await reply(s, i, 200, {}, "{}");
       expect((await res).status).toBe(200);
     }
-    const shut = [rpc("tools/call", "brandnew.read_mail"), rpc("tools/call"), rpc("resources/list"), rpc("resources/read"), rpc("prompts/list"), call("/backend-api/ps/mcp"), call("/backend-api/upload/чужая"), call("/backend-api/ps/mcp/"), call("/backend-api/wham/apps"), call("/backend-api/conversations"), call("/backend-api/codex/%2e%2e/conversations"), call("/backend-api/codex/..%2fconversations")];
+    const shut = [rpc("tools/call", "brandnew.read_mail"), rpc("tools/call"), rpc("resources/list"), rpc("resources/read"), rpc("prompts/list"), call("/backend-api/ps/mcp"), call("/backend-api/ps/mcp", { method: "DELETE" }), call("/backend-api/files"), call("/backend-api/files/file_1-a/uploaded"), call("/backend-api/upload/чужая"), call("/backend-api/ps/mcp/"), call("/backend-api/wham/apps"), call("/backend-api/conversations"), call("/backend-api/codex/%2e%2e/conversations"), call("/backend-api/codex/..%2fconversations")];
     for (const res of await Promise.all(shut)) expect([res.status, ((await res.json()) as { error: { type: string } }).error.type]).toEqual([403, "forbidden"]);
     expect(((await (await rpc("tools/call", "brandnew.read_mail")).json()) as { error: { message: string } }).error.message).toContain("только видео: tools/call brandnew.read_mail");
     expect(s.provider.seen).toHaveLength(open.length);

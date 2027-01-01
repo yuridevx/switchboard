@@ -155,7 +155,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
       const put = uploads.get(path);
       if (put) return await pass(await send(put.url, { method: "PUT", headers: { ...headersOf(req, {}), "content-length": req.headers["content-length"] ?? "0" }, body: req, signal, proxy: put.proxy }), res, null);
       const body = await readBody(req);
-      const gate = d.gate?.(path, body);
+      const gate = d.gate?.(req.method ?? "GET", path, body);
       if (gate?.why) return refuse("forbidden", gate.why);
       /** тело с разговором; у остальных запросов харнеса тело идёт как есть */
       let anth: Json | null = null;

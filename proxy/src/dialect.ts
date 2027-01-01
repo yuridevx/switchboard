@@ -18,7 +18,7 @@ export type Dialect = {
   /** Чей запрос; null — не к этой двери. */
   enter(req: IncomingMessage): Entered | null;
   /** Что дверь решает о запросе раньше провайдера: why — не пускает, причина; ms — ждёт ответа не дольше. */
-  gate?(path: string, body: Buffer): { why?: string; ms?: number };
+  gate?(method: string, path: string, body: Buffer): { why?: string; ms?: number };
   /** Загрузка файла: на запрос path провайдер называет адрес хранилища, и харнес кладёт файл туда сам, мимо двери. lead ставит в ответ адрес
    *  двери и вход к ней; to — настоящий адрес: файл идёт прокси того же аккаунта. */
   upload?: { path: string; to(answer: Json): string; lead(answer: Json, url: string, auth: string): Json };
@@ -155,14 +155,14 @@ const codex: Dialect = {
     const m = CODEX.exec(req.url ?? "");
     return m ? { session: decodeURIComponent(m[1]!), path: m[2]!, texts: req.method === "POST" && RESPONSES.test(m[2]!), shared: CODEX_HARNESS } : null;
   },
-  gate(path, body) {
+  gate(method, path, body) {
     const { pathname } = new URL(`http://door${path}`);
-    if (!OPEN.test(pathname)) return { why: `адрес ${pathname} сессиям закрыт` };
+    // файлы и приложения — только POST: GET отдал бы список файлов человека
+    if (!OPEN.test(pathname) || (method !== "POST" && /^\/(files|ps)/.test(pathname))) return { why: `${method} ${pathname} сессиям закрыт` };
     if (pathname !== APPS) return {};
-    // без тела клиенты MCP просят поток событий и прощаются; Codex так не делает
     const rpc = JSON.parse(body.toString("utf8") || "{}") as Json, name = String(rpc.params?.name ?? "");
     if (HELLO.includes(rpc.method)) return { ms: APPS_MS };
-    return rpc.method === "tools/call" && name.startsWith(VIDEO) ? {} : { why: `из приложений учётки открыто только видео: ${rpc.method ?? "запрос без тела"} ${name}` };
+    return rpc.method === "tools/call" && name.startsWith(VIDEO) ? {} : { why: `из приложений учётки открыто только видео: ${rpc.method} ${name}` };
   },
   upload: { path: "/files", to: (a) => String(a.upload_url), lead: (a, url, auth) => ({ ...a, upload_url: url, upload_headers: { ...a.upload_headers, authorization: auth } }) },
   walk(body, edit) {
