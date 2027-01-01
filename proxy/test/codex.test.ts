@@ -5,7 +5,7 @@ import http from "node:http";
 import { describe, expect, it } from "vitest";
 import { AGY_ENTRY, proxySecret } from "@sb/protocol";
 import { T0, until } from "../stand/index.ts";
-import { A, asked, B, codex, frames, GPT, gpt, reply, S1, TALK, token } from "./kit.ts";
+import { A, asked, B, codex, frames, GPT, gpt, reply, S1, sent, TALK, token } from "./kit.ts";
 
 describe("дверь Codex", () => {
   it("вызов модели уходит в бэкенд подписки проходом: настоящий токен и номер его аккаунта вместо заглушки, тело распаковано; окна лимита из ответа — службе", async () => {
@@ -52,10 +52,28 @@ describe("дверь Codex", () => {
       await reply(s, i, 200, {}, "{}");
       expect((await res).status).toBe(200);
     }
-    const shut = [rpc("tools/call", "brandnew.read_mail"), rpc("tools/call"), rpc("resources/list"), rpc("resources/read"), rpc("prompts/list"), call("/backend-api/ps/mcp/"), call("/backend-api/wham/apps"), call("/backend-api/conversations"), call("/backend-api/codex/%2e%2e/conversations"), call("/backend-api/codex/..%2fconversations")];
+    const shut = [rpc("tools/call", "brandnew.read_mail"), rpc("tools/call"), rpc("resources/list"), rpc("resources/read"), rpc("prompts/list"), call("/backend-api/ps/mcp"), call("/backend-api/upload/чужая"), call("/backend-api/ps/mcp/"), call("/backend-api/wham/apps"), call("/backend-api/conversations"), call("/backend-api/codex/%2e%2e/conversations"), call("/backend-api/codex/..%2fconversations")];
     for (const res of await Promise.all(shut)) expect([res.status, ((await res.json()) as { error: { type: string } }).error.type]).toEqual([403, "forbidden"]);
     expect(((await (await rpc("tools/call", "brandnew.read_mail")).json()) as { error: { message: string } }).error.message).toContain("только видео: tools/call brandnew.read_mail");
     expect(s.provider.seen).toHaveLength(open.length);
+  });
+
+  // чьё: решение vizmem-lead 1 янв. 2027; факт пробы — срок Codex 30 с, на 503 он повторяет знакомство, на 403 сразу начинает ход без приложений
+  it("сервер приложений молчит: через 3 с дверь отказывает сама, запрос к нему снят; вызов видео ждёт сколько нужно", async () => {
+    const { s, call } = await codex([gpt(A), gpt(B)]);
+    const rpc = (method: string, name?: string) => call("/backend-api/ps/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { name } }) });
+    const res = rpc("initialize");
+    const q = await sent(s, 0);
+    await until(() => s.clock.pending().includes(3000), "срок поставлен");
+    s.clock.advance(3000);
+    expect([(await res).status, ((await (await res).json()) as { error: { message: string } }).error.message]).toEqual([403, expect.stringContaining("нет ответа за 3 с")]);
+    await until(() => q.res.destroyed || q.req.destroyed, "запрос снят");
+    const view = rpc("tools/call", "video_understanding.video_view");
+    await sent(s, 1);
+    expect(s.clock.pending()).not.toContain(3000);
+    await reply(s, 1, 200, {}, "{}");
+    expect((await view).status).toBe(200);
+    expect(s.provider.seen).toHaveLength(2);
   });
 
   it("статуса 401 Codex от двери не получает: негодный вход аккаунта — вызов уходит на следующий; сбой сервера входа провайдера — временный отказ", async () => {

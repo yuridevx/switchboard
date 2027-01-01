@@ -12,7 +12,7 @@ import { AGY, FETCH_MS, keysValue, proxyFetch } from "@sb/protocol";
 import { fakeServer, signal, T0, until, type Seen } from "../stand/index.ts";
 import { ROUND_MS } from "../src/probe.ts";
 import { send, textOf } from "../src/upstream.ts";
-import { A, ask, asked, B, by, changed, fleetOf, frames, live, model, rung, S1, S2, session } from "./kit.ts";
+import { A, ask, asked, B, by, changed, codex, fleetOf, frames, live, model, rung, S1, S2, session } from "./kit.ts";
 
 const open: Array<{ close(): void }> = [];
 afterEach(() => {
@@ -69,6 +69,29 @@ describe("статический прокси аккаунта", () => {
     // прокси получает имя хоста провайдера как есть: адрес узнаёт он
     expect([p.asked, q.req.url, by(q)]).toEqual([[hop(s)], "/v1/messages", A]);
     expect(s.provider.seen).toHaveLength(0);
+  });
+
+  // чьё: правило владельца «у каждого аккаунта обязательный свой прокси»; факт пробы 1 янв. 2027 — файл Codex кладёт по адресу и с заголовками из ответа /files
+  it("файл Codex идёт в хранилище прокси того же аккаунта: адрес загрузки в ответе — дверь, настоящего входа хранилище не видит", async () => {
+    const { s, call, stub } = await codex();
+    const p = await proxy();
+    s.fleet.values[A]!.proxy = p.url;
+    const made = call("/backend-api/files", { method: "POST", body: "{}" });
+    (await via(p)).res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ file_id: "file_1", upload_url: "http://store.test/blob?sig=1", upload_headers: { "x-ms-version": "1" } }));
+    const file = (await (await made).json()) as { file_id: string; upload_url: string; upload_headers: Record<string, string> };
+    expect([file.file_id, file.upload_url.startsWith(`${s.proxy.door}/codex/${S1}/backend-api/upload/`)]).toEqual(["file_1", true]);
+    const bytes = "кадр".repeat(300_000);
+    const put = fetch(file.upload_url, { method: "PUT", headers: { ...file.upload_headers, "x-ms-blob-type": "BlockBlob" }, body: bytes });
+    const q = await via(p, 1);
+    q.res.writeHead(201).end();
+    expect((await put).status).toBe(201);
+    expect([p.asked.map((a) => a.to).at(-1), q.req.method, q.req.url, q.req.headers["content-length"], q.req.headers["x-ms-version"], q.req.headers["x-ms-blob-type"]]).toEqual(["store.test:80", "PUT", "/blob?sig=1", String(Buffer.byteLength(bytes)), "1", "BlockBlob"]);
+    expect([q.body === bytes, q.req.headers.authorization, JSON.stringify(q.req.headers).includes(stub)]).toEqual([true, undefined, false]);
+    // без входа двери адрес загрузки не открыт; через пять минут забыт
+    expect((await fetch(file.upload_url, { method: "PUT", body: "x" })).status).toBe(403);
+    s.clock.advance(300_000);
+    expect((await fetch(file.upload_url, { method: "PUT", headers: file.upload_headers, body: "x" })).status).toBe(403);
+    expect([p.seen.length, s.provider.seen.length]).toEqual([2, 0]);
   });
 
   it("у каждого аккаунта свой прокси: вызовы двух сессий на разных аккаунтах приходят каждый на свой", async () => {

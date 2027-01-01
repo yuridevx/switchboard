@@ -139,11 +139,12 @@ function usageOf(u: Record<string, number | undefined>): Usage {
   const cached = Number(u.cachedInputTokens ?? 0);
   return { in: Math.max(0, Number(u.inputTokens ?? 0) - cached), out: Number(u.outputTokens ?? 0), ...(typeof u.reasoningOutputTokens === "number" ? { think: u.reasoningOutputTokens } : {}), ...(cached ? { cached } : {}), ...(u.cacheWriteInputTokens ? { written: Number(u.cacheWriteInputTokens) } : {}) };
 }
-/** Текст итога вызова. Картинку внутри текста (так порой отвечает видео) разговор не хранит: это мегабайты base64. */
+/** Текст итога вызова. Картинку внутри текста — так порой отвечает видео — разговор не хранит: это мегабайты base64. */
 function outputOf(it: Item): string {
   if (typeof it.aggregatedOutput === "string") return it.aggregatedOutput;
   if (it.error?.message) return String(it.error.message);
-  const text = ((it.result?.content ?? it.contentItems ?? []) as Array<{ text?: string }>).map((c) => c?.text ?? "").filter(Boolean).join("\n").replace(/[\w+/]{4000,}=*/g, "‹картинка›");
+  const text = ((it.result?.content ?? it.contentItems ?? []) as Array<{ text?: string }>).map((c) => c?.text ?? "").filter(Boolean).join("\n");
+  if (it.server === "codex_apps") return text.replace(/[\w+/]{4000,}=*/g, "‹картинка›");
   return text || (it.type === "fileChange" ? ((it.changes ?? []) as Array<{ path?: string }>).map((c) => c.path).join("\n") : "");
 }
 /** Вызов не удался: статус элемента или код выхода команды. */

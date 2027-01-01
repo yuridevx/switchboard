@@ -182,17 +182,19 @@ describe("движок Codex", () => {
   });
 
   // чьё: факт пробы 1 янв. 2027, 0.179.0-2 — video_view порой отвечает не картинками, а текстом, внутри которого они в base64
-  it("видео ответило картинкой внутри текста: в разговоре слова остаются, base64 — нет", async () => {
+  it("видео ответило картинкой внутри текста: в разговоре слова остаются, base64 — нет; длинный ответ другого сервера цел", async () => {
     await fleet();
     const { s } = await st!.open("site", CHATGPT);
     const cx = st!.codex(CS);
     await say("посмотри ролик", 1);
     await cx.settle();
     cx.mcp("m1", "codex_apps", "video_understanding.video_view", { start: 1 }, `{"text":"Frame at 1 seconds."},{"data":"${"iVBOR/0+".repeat(5000)}=="}`);
+    cx.mcp("m2", "fleet", "site_get", {}, "a1".repeat(3000));
     cx.say("вижу");
     cx.end();
     await until(() => s.state === "idle", "ход кончился");
-    expect(st!.talk().find((r) => r.kind === "tool")).toMatchObject({ id: "m1", text: '{"text":"Frame at 1 seconds."},{"data":"‹картинка›"}' });
+    expect(st!.talk().find((r) => r.kind === "tool" && r.id === "m2")).toMatchObject({ text: "a1".repeat(3000) });
+    expect(st!.talk().find((r) => r.kind === "tool" && r.id === "m1")).toMatchObject({ text: '{"text":"Frame at 1 seconds."},{"data":"‹картинка›"}' });
   });
 
   // чьё: факт пробы 15–16 дек. — порядок уведомлений хода с командой: элемент команды, его итог, счёт токенов вызова, сообщение, счёт, конец
