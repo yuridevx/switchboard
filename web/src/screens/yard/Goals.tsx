@@ -2,7 +2,7 @@
 // следующих по очереди; остальные ждущие и взятые — счётом. Нажал на цель — такой же экран о ней и её дела; на дело — по чему его примут и кто что сделал.
 import { caseOf, HUMAN, Refusal, type YardAsk, type YardCase, type YardCell, yardDo, yardGet, type YardRow, type YardWord } from "@sb/protocol";
 import { IconArrowUp, IconCheck, IconChevronLeft, IconMap2, IconMessage, IconX } from "@tabler/icons-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { act } from "../../api.ts";
 import { Failed, useCall } from "../../common.tsx";
@@ -15,7 +15,7 @@ import { dueWord, nameOf } from "../shop/words.ts";
 import { Words } from "../shop/Words.tsx";
 import { onMap, seatOf } from "./marks.ts";
 import { type Goal, goalWord, handsIn, heldWord, holding, leadOf, nthOf, numberWord, pathOf, RANK, share, valueWord, type Yard } from "./model.ts";
-import { goalPath, hearsOf, useWords, type YardOn } from "./useYard.ts";
+import { askKey, goalPath, hearsOf, typed, useWords, type YardOn } from "./useYard.ts";
 
 const DAY = 86_400_000;
 export const STAGES = [["plan", "замысел"], ["work", "работа"], ["judge", "приёмка"], ["watch", "присмотр"]] as const;
@@ -39,16 +39,17 @@ const Talk = ({ on, g }: { on: YardOn; g: Goal }) => <>{useWords(on, g)}</>;
 
 /** Вопрос человеку: что нужно, варианты и что будет без ответа. Ответ уходит спросившей; приёмка — «да» или «нет» со словами, что исправить. */
 export function Asked({ on, a, more, here }: { on: YardOn; a: YardAsk; /** сколько вопросов стоит за этим */ more?: number; /** на странице самой цели её имя лишнее */ here?: boolean }) {
-  const [text, set] = useState(""), [busy, wait] = useState(false), goal = a.tag && !here ? on.y.of.get(a.tag)?.title : undefined, words = text.trim();
+  const key = askKey(on.project, a), [text, set] = useState(() => typed.get(key)?.text ?? ""), [busy, wait] = useState(false), goal = a.tag && !here ? on.y.of.get(a.tag)?.title : undefined, words = text.trim();
   // ответ — на тот вопрос, что на экране: его тем временем решили или сменили — он не уходит, и слова человека целы в отказе
   const late = (e: unknown, line: string) => (e instanceof Refusal && e.word === "changed" ? `Ответ «${line}» не ушёл: ${e.why}` : undefined);
-  const send = async (line: string, no?: true) => { wait(true); if (!(await act(yardDo, { do: "done", project: on.project, ticket: a.id, question: a.question, line, ...(no ? { no } : {}) }, (e) => late(e, line)))) wait(false); };
+  const write = (v: string) => { set(v); if (v.trim()) typed.set(key, { text: v, about: a.text }); else typed.delete(key); };
+  const send = async (line: string, no?: true) => { wait(true); typed.delete(key); if (!(await act(yardDo, { do: "done", project: on.project, ticket: a.id, question: a.question, line, ...(no ? { no } : {}) }, (e) => late(e, line) ?? void write(text)))) wait(false); };
   return (
-    <section className={here ? "gl-ask gl-full" : "gl-ask"} aria-label="Вопрос вам">
+    <section className={here || a.accept ? "gl-ask gl-full" : "gl-ask"} aria-label="Вопрос вам">
       <p><Words text={a.accept ? `Принять: ${a.text}` : a.text} /><small>{goal && <b>{goal}</b>}{a.title !== a.text && <Link to={`${on.home}?d=${a.id}`}>{a.title}</Link>}{a.till && <span>{dueWord(a.till, on.now)} — {a.or}</span>}</small></p>
       <div>
         {(a.accept ? ["Принять"] : a.options ?? []).map((o) => <button type="button" key={o} disabled={busy} onClick={() => void send(o)}>{o}</button>)}
-        <form onSubmit={(e) => { e.preventDefault(); if (words && !busy) void send(words, a.accept); }}><input value={text} onChange={(e) => set(e.currentTarget.value)} placeholder={a.accept ? "Нет: что исправить" : "Ответить словами"} aria-label={a.accept ? "Нет: что исправить" : "Ответить словами"} enterKeyHint="send" /><button type="submit" aria-label="Отправить" disabled={!words || busy}><IconArrowUp size={17} stroke={2.2} /></button></form>
+        <form onSubmit={(e) => { e.preventDefault(); if (words && !busy) void send(words, a.accept); }}><input value={text} onChange={(e) => write(e.currentTarget.value)} placeholder={a.accept ? "Нет: что исправить" : "Ответить словами"} aria-label={a.accept ? "Нет: что исправить" : "Ответить словами"} enterKeyHint="send" /><button type="submit" aria-label="Отправить" disabled={!words || busy}><IconArrowUp size={17} stroke={2.2} /></button></form>
         {!!more && <Link to={on.home} className="gl-rest">ещё {more}</Link>}
       </div>
     </section>
@@ -83,9 +84,11 @@ function More({ on, c, me }: { on: YardOn; c: YardCase; me: YardRow }) {
   );
 }
 function DeedRow({ on, d, open, flip, far }: { on: YardOn; d: YardRow; open: boolean; flip: () => void; /** дело другой цели, а эта его ждёт */ far?: string }) {
-  const got = useCall(yardGet, open ? { project: on.project, ticket: d.id } : null), c = got.data?.case;
+  const got = useCall(yardGet, open ? { project: on.project, ticket: d.id } : null), c = got.data?.case, box = useRef<HTMLDivElement>(null);
+  // раскрыто адресом — перед глазами, даже когда над ним длинная цель
+  useEffect(() => { if (open) box.current!.scrollIntoView({ block: "center" }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <div className={`gl-deed${open ? " open" : ""}`} data-deed={d.id}>
+    <div ref={box} className={`gl-deed${open ? " open" : ""}`} data-deed={d.id}>
       <button type="button" className="gl-line" aria-expanded={open} onClick={flip}><span className="gl-title">{d.title}{far && <mark>{far}</mark>}</span><Steps d={d} /><span className={`gl-step ${d.state}`}>{d.step}</span><span className="gl-who">{d.who && d.who !== HUMAN ? nameOf(d.who) : ""}</span><span className="gl-when">{ago(d.moved, on.now)}</span></button>
       {open && (c ? <More on={on} c={c} me={d} /> : got.error ? <Failed error={got.error} retry={() => void got.refetch()} /> : <div className="gl-more" />)}
     </div>
