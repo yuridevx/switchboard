@@ -59,6 +59,26 @@ describe("Верфь зовёт сессию", () => {
     expect((await st.request("session.stop", { to: CS, ...mine }, YARD)).ok).toBe(true);
     expect((await st.request("session.start", { to: CS }, YARD)).ok).toBe(true);
   });
+  // чьё: девятый круг совета, 1 янв. 2027, 86 и 87 — удаление ушедшей в другой проект не вернуть
+  it("сессия та же, а проект уже другой: кадр прежнего проекта её не трогает, и тот, что ждал, пока она уходила, — тоже", async () => {
+    const { open, row, task } = await yard(), site = () => ({ serial: row().serial, project: "site" }), move = (project: string) => st.request("session.update", { to: CS, patch: { project } }, PULT);
+    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }, { id: "other", name: "Другой", members: [] }] });
+    await open();
+    await until(() => st.proc(CS).inputs.length === 1, "задача во вводе");
+    await st.turn(CS);
+    await st.settle(CS);
+    const { roots } = st.kernel, keep = roots.keep.bind(roots);
+    for (const type of ["session.stop", "session.remove"]) {
+      roots.keep = async (...a) => { roots.keep = keep; await move("other"); return keep(...a); };
+      expect(await st.request(type, { to: CS, calm: true, ...site() }, YARD), type).toMatchObject({ ok: false, error: "not_found", why: expect.stringContaining("не в проекте site") });
+      expect((await move("site")).ok).toBe(true);
+    }
+    await move("other");
+    const note = { to: CS, text: "не тебе", uuid: uuid(8), ...site() };
+    for (const r of [await task(7, "не тебе", site()), await task(7, "не тебе", { ...site(), ticket: undefined }), await st.request("notice", { ...note, kind: "task", ticket: "site-y1" }, YARD), await st.request("message", { ...note, priority: "quiet" }, YARD), ...(await Promise.all(["session.start", "session.stop", "session.remove"].map((t) => st.request(t, { to: CS, ...site() }, YARD))))])
+      expect(r).toMatchObject({ ok: false, error: "not_found" });
+    expect([row().state, st.proc(CS).inputs.length]).toEqual(["idle", 1]);
+  });
   it("эталон 12 · остановленной ввода не дать, кто бы её ни остановил; Верфь запустила её по имени — задача приходит в тот же разговор", async () => {
     const { open, task, row } = await yard();
     await open();

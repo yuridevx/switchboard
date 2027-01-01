@@ -25,7 +25,7 @@ describe("цель словами", () => {
   });
   it("проект строкой: пока кто-то работает — идёт; иначе — что с верхней целью; сделанное за сутки и вопросы — рядом", () => {
     expect(briefOf(answer({}), true)).toEqual({ word: { word: "идёт", tone: "go" }, done: 3, asks: [expect.objectContaining({ id: "lavka-y18" }), expect.objectContaining({ id: "lavka-y22" })] });
-    expect(briefOf(answer({}), false)!.word).toEqual({ word: "ждёт ответа", tone: "ok" });
+    expect(briefOf(answer({}), false)!.word).toEqual({ word: "в работе", tone: "ok" });
     expect(briefOf({ goals: [{ tag: "project", title: "весь проект", state: "blank" }] }, false)).toBeUndefined();
   });
 });

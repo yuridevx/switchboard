@@ -1,7 +1,7 @@
 // Разговор с сессией: ввод человека и других сессий, лента зрителям — записи разговора и живые куски, — «прочитано» и вопросы человеку.
 // Историю разговора отдаёт служба истории флота; модуль ведёт подписку зрителей, очередь ввода и то, что видно, только пока идёт.
 import { randomUUID } from "node:crypto";
-import { isBusy, isHuman, isReady, isRecord, isUp, namedModels, NOW_LONG, personOf, reachSend, Refusal, say, sealed, secretPut, sessionUpdate, takesMessages, toolLine, wordOf, type Ask, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
+import { isBusy, isHuman, isReady, isRecord, isUp, namedModels, NOW_LONG, personOf, reachSend, Refusal, say, sealed, secretPut, sessionUpdate, takesMessages, toolLine, wordOf, type Ask, type FeedEvent, type FileIn, type FileNote, type Frame, type Meant, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
 import { type Broken, type Ctx, goes, type HostApi, KILLED, meant, type Module, type SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
@@ -267,7 +267,8 @@ export function make(): Module {
       return { ask: ask.first(s.callsign) ?? gone(s), unread, ...(result ? { result } : {}), ...(step ? { doing: step } : {}), ...(now ? { now } : {}), ...(humanAt ? { humanAt } : {}), ...(compacting.has(s.callsign) ? { compacting: true } : {}) };
     },
     requests: {
-      async message({ to, text: said, files: attached, priority = "next", voice, uuid }: { to: string; text: string; files?: FileIn[]; priority?: Priority; voice?: Voice; uuid?: string }, ctx: Ctx) {
+      async message({ to, text: said, files: attached, priority = "next", voice, uuid, ...whom }: { to: string; text: string; files?: FileIn[]; priority?: Priority; voice?: Voice; uuid?: string } & Meant, ctx: Ctx) {
+        meant(host.session(to), to, whom);
         const command = MODEL_COMMAND.exec(said.trim());
         if (command) return setModel(to, (command[1] ?? "").trim(), ctx);
         const s = session(to);
@@ -295,8 +296,8 @@ export function make(): Module {
 
       /** Задача, ответ на неё и весть: шлёт служба или машина — вид называет она, а не модель. ticket — дело или поручение, с которым они пришли. Номер ввода даёт служба, а имя —
        *  той, чьими словами говорит: та могла с тех пор переехать или уйти, и повтор остаётся повтором. */
-      notice({ to, kind, text, ticket, uuid, serial }: { to: string; kind: "task" | "result" | "news"; text: string; ticket?: string; uuid?: string; serial?: string }, ctx: Ctx) {
-        const s = meant(session(to), to, serial), first = uuid === undefined ? undefined : s.got(uuid)?.from;
+      notice({ to, kind, text, ticket, uuid, ...whom }: { to: string; kind: "task" | "result" | "news"; text: string; ticket?: string; uuid?: string } & Meant, ctx: Ctx) {
+        const s = meant(session(to), to, whom), first = uuid === undefined ? undefined : s.got(uuid)?.from;
         return admit(s, first || ctx.from, uuid) ?? accept(s, ctx.from, kind, text, { ticket, uuid });
       },
 

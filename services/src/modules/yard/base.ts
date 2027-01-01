@@ -9,7 +9,7 @@ import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { set, soon } from "../clock/contract.ts";
 import { active, type Saved, savedIn } from "../work/contract.ts";
-import { type Answer, answered, type Deed, isWork, keyOf, rests, sentAt, stemOf, type Task as Flow } from "./flow.ts";
+import { type Answer, answered, type Deed, isWork, keyOf, rests, SAID, sentAt, stemOf, type Task as Flow } from "./flow.ts";
 import { editsOf, type Goal, leadOf, readyOf, termsOf, type Tree, treeOf } from "./tree.ts";
 
 export const NAME = "yard";
@@ -33,7 +33,8 @@ const SCHEMA = [
     till INTEGER, word TEXT, cond TEXT, told INTEGER NOT NULL DEFAULT 0, over INTEGER, end TEXT, line TEXT)`,
   "CREATE INDEX IF NOT EXISTS tasks_n ON tasks (n)",
   "CREATE INDEX IF NOT EXISTS tasks_open ON tasks (who) WHERE over IS NULL",
-  // ответ на строку «готово»: row — вопрос целиком (keyOf), с набором правок; «нет» событий о самих правках лежит под условием без набора (stemOf). at — 0: спросить сейчас
+  // ответ на строку «готово»: row — вопрос целиком (keyOf), с набором правок; «нет» событий о самих правках лежит под условием без набора (stemOf), а слова человека, которыми он вопроса не
+  // решил, — под SAID. at — 0: спросить сейчас
   "CREATE TABLE IF NOT EXISTS answers (n INTEGER NOT NULL, row TEXT NOT NULL, word TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, since INTEGER NOT NULL, noes INTEGER NOT NULL, PRIMARY KEY (n, row))",
   // хронология: sys — строку написала служба
   "CREATE TABLE IF NOT EXISTS lines (n INTEGER NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL, text TEXT NOT NULL, sys INTEGER NOT NULL)",
@@ -138,19 +139,20 @@ export const withMain = (project: string, seed: string): string => `WITH RECURSI
 /** О какой правке строка «нет»: её имя стоит впереди, до двоеточия, — чужое имя в самих словах ничего не значит. */
 export const aboutOf = (said: string): string => said.split(": ")[0]!;
 /** «Нет» о правках its — словами события, по строке на каждую; слов нет — сказанное о них снято. Лежит оно у самого условия (stemOf), а не у набора правок: набор сменят, а ревью о той, что
- *  осталась, всё так же ждёт ответа. */
-export function noOp({ c: { n }, tasks, answers }: Full, key: string, its: string[], words: string | undefined, now: number): Op {
-  const stem = stemOf(key), sent = sentAt({ tasks }), was = answers.get(stem), had = was && was.at >= sent ? was.text.split("\n") : [], said = words === undefined ? [] : its.map((x) => `${x}: ${words}`);
-  const left = [...had.filter((x) => !(words === undefined ? its.includes(aboutOf(x)) : said.includes(x))), ...said].slice(-NOES);
-  return left.length ? answerOp(n, stem, words === undefined ? { ...was!, text: left.join("\n") } : answered(answers, stem, "no", left.join("\n"), now, sent)) : ["DELETE FROM answers WHERE n = ? AND row = ?", n, stem];
+ *  осталась, всё так же ждёт ответа. Память у каждой правки своя: сколько бы ни сказали об одной, сказанного о другой это не вытеснит. Сняли последнее — круга не было, а прежние круги помнят. */
+export function noOps({ c: { n }, tasks, answers }: Full, key: string, its: string[], words: string | undefined, now: number): Op[] {
+  const stem = stemOf(key), sent = sentAt({ tasks }), was = answers.get(stem), had = was?.word === "no" && was.at >= sent ? was.text.split("\n") : [], said = words === undefined ? [] : its.map((x) => `${x}: ${words}`);
+  const all = [...had.filter((x) => !(words === undefined ? its.includes(aboutOf(x)) : said.includes(x))), ...said], left = all.filter((x, i) => all.slice(i).filter((y) => aboutOf(y) === aboutOf(x)).length <= NOES).join("\n");
+  if (said.length) return [answerOp(n, stem, answered(answers, stem, "no", left, now, sent))];
+  return !had.length ? [] : [answerOp(n, stem, left ? { ...was!, text: left } : { ...was!, word: "early", text: "", noes: Math.max(0, was!.noes - 1) })];
 }
-/** Столько последних «нет» держит строка о правках: больше за один круг не прочесть. */
+/** Столько последних «нет» помнит строка о каждой правке: больше за один круг не прочесть. */
 const NOES = 12;
 /** Действующие ответы. Вопрос узнают целиком (keyOf), с набором правок: о другом наборе ответа просто нет. «Нет» о самих правках говорят события, и каждое живёт, пока его правка у дела. */
 function liveOf(ready: Deed["ready"], answers: Full["answers"], sent: number): Full["answers"] {
   const live = new Map(answers);
   for (const l of ready) if (l.ask === "pr") {
-    const no = answers.get(stemOf(keyOf(l))), its = (l.edits ?? "").split(", "), left = no && no.at >= sent ? no.text.split("\n").filter((x) => its.includes(aboutOf(x))) : [];
+    const no = answers.get(stemOf(keyOf(l))), its = (l.edits ?? "").split(", "), left = no?.word === "no" && no.at >= sent ? no.text.split("\n").filter((x) => its.includes(aboutOf(x))) : [];
     if (left.length) live.set(keyOf(l), { ...no!, text: left.join("\n") });
   }
   return live;
@@ -240,6 +242,10 @@ export const taskOp = (n: number, t: Fresh, now: number): Op => ["INSERT INTO ta
 /** Задача кончена. */
 export const overOp = (k: number, end: NonNullable<Task["end"]>, line: string | null, now: number): Op => ["UPDATE tasks SET over = ?, end = ?, line = coalesce(?, line), told = 0 WHERE k = ? AND over IS NULL", now, end, line, k];
 export const answerOp = (n: number, row: string, a: Answer): Op => ["INSERT OR REPLACE INTO answers (n, row, word, text, at, since, noes) VALUES (?, ?, ?, ?, ?, ?, ?)", n, row, a.word, a.text, a.at, a.since, a.noes];
+/** Человека спросили о деле f — о чём, говорит key (SAID), — а он сказал words и вопроса не решил: срока у открытого больше нет, а слова, вслед за прежними, помнит дело (unsettled). */
+export const saidOps = ({ c: { n }, answers }: Pick<Full, "c" | "answers">, key: string, words: string, now: number): Op[] => [["UPDATE tasks SET till = NULL, word = NULL, heard = ? WHERE n = ? AND kind = 'ask' AND over IS NULL", now, n], answerOp(n, key, { word: "early", text: [answers.get(key)?.text, words].filter(Boolean).join(" · "), at: now, since: now, noes: 0 })];
+/** Он ответил: о готовом — решено всё, что он говорил; на вопрос о своём — только сказанное о своём: приёмку, где он возразил, такой ответ не решает. */
+export const settledOp = (n: number, row: string | null): Op => ["DELETE FROM answers WHERE n = ? AND row IN (?, ?)", n, SAID.own, row === null ? SAID.own : SAID.row];
 /** Дело, каким оно заводится; номер ему дадут записи. */
 export const newCase = (c: Partial<Case> & Pick<Case, "title" | "by">, now: number): Omit<Case, "n"> => ({
   tag: null, gist: "", machine: "", ready: [], pace: {}, place: null, links: [], who: null, asker: null, key: null, was: null, bid: null, answer: null, human: false, urgent: false, after: null, decided: 0, good: null, over: null, end: null,
@@ -264,7 +270,7 @@ export async function add({ d }: Pick<Place, "d">, c: Parameters<typeof addOps>[
 
 /** Слова о деле. Той, кто его делает: word — ведущей, человека и GitHub, его читают раньше, чем действуют; note — соседа, к сведению. stop — той, чью задачу сняли. news — вести
  *  самой сессии: ведущей, спросившей, ждущей; они дойдут и после конца дела. */
-export type Say = { id: number; n: number; who: string; kind: "word" | "note" | "stop" | "news"; text: string; at: number };
+export type Say = { id: number; n: number; who: string; kind: "word" | "note" | "stop" | "news"; text: string; at: number; /** поручение n кончено, и его ещё могут вернуть */ back?: number };
 /** Везёт их проход; who — не сессия: говорить некому, и строку он снимет. */
 export const sayOp = (n: number, who: string, kind: Say["kind"], text: string, now: number): Op => ["INSERT INTO says (n, who, kind, text, at) VALUES (?, ?, ?, ?, ?)", n, who, kind, text, now];
 

@@ -1,26 +1,32 @@
 // Что приходит Верфи со стороны: событие службы и адреса с секретом — делом цели, исход запроса на слияние — вопросом тем, кто его ждёт; конец хода сессии.
-import { bySerial, caseId, caseOf, type InputOf, machineOf, prOf, Refusal, TOP, type workGive, type WsWhen, WS_TITLE_MAX, YARD } from "@sb/protocol";
+import { bySerial, caseId, caseOf, type InputOf, machineOf, prOf, Refusal, TOP, type workGive, utcWord, type WsWhen, WS_TITLE_MAX, YARD } from "@sb/protocol";
 import type { Ctx, Env, Outside } from "../../env.ts";
 import { ran, told } from "../../machine.ts";
 import type { Op } from "../../records.ts";
 import { drop, on } from "../clock/contract.ts";
 import type { PrEvent } from "../github/contract.ts";
 import { type HookEvent, sameMachine, type ServiceEvent, spoken } from "../work/contract.ts";
-import { acting, add, addOps, BUMP, callPass, casesBy, claim, COMING, cut, deedOf, edit, type Edit, type Full, goalOf, history, NAME, nameOf, noOp, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, revise, sayOp, sooner, UNREAD, WHEN, withHuman, withMain, wordOps, type Yard, yardOf } from "./base.ts";
+import { acting, add, addOps, answerOp, BUMP, callPass, type Case, casesBy, claim, COMING, cut, deedOf, edit, type Edit, type Full, goalOf, history, NAME, nameOf, noOps, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, revise, sayOp, sooner, UNREAD, WHEN, withHuman, withMain, wordOps, type Yard, yardOf } from "./base.ts";
 import { settle } from "./calls.ts";
 import { isWork, keyOf, opened, sentAt } from "./flow.ts";
 import { editsOf, isEdit, termsOf, wantsEdit } from "./tree.ts";
 import { turnWords } from "./words.ts";
 
+/** Повтор события в части для машин дела c: слова целиком под своим заголовком. Сказано то же, что в прошлый раз под этим ключом, — нового нет. */
+export function repeated(c: Pick<Case, "machine" | "key">, { key, text }: { key: string; text: string }): string | undefined {
+  const all = c.machine.split(/\n\n(?=Снова · )/), last = all.findLast((x) => x.startsWith(`Снова · ${key} · `)), was = last ? last.slice(last.indexOf("\n") + 1) : c.key === key ? all[0] : undefined;
+  return was === text ? undefined : [c.machine, `Снова · ${key} · ${utcWord(Date.now())}:\n${text}`].filter(Boolean).join("\n\n");
+}
 /** Событие по ключу: пока его дело — или то, с которым его слили, — не сделано, повтор — строка в нём; сделали тем временем — беда вернулась, и событие новое. tag — чья цель. Повтор
- *  с другими словами — новое о деле: они целиком в части для машин, и их слышит та, кто дело делает, а сдано оно — приёмщица и ведущая. */
+ *  с другими словами — новое о деле: они целиком в части для машин, и их слышит та, кто дело делает, а сдано оно — приёмщица и ведущая. Проект ещё переезжает — переехавшее дело не трогают: повтор
+ *  переезда положит его заново, а событие соединят с ним в конце (move.ts, joined). */
 export async function landed(p: Place, tag: string, e: { key: string; title: string; gist?: string; ready?: string; text: string; links?: string[]; by: string }): Promise<{ id: string; note: boolean }> {
-  const now = Date.now(), made = await add(p, { tag, title: cut(e.title, WS_TITLE_MAX - 1), gist: e.gist ?? "", machine: e.text, links: e.links?.filter((l) => prOf(l)) ?? [], key: e.key, by: e.by, ready: e.ready ? [{ text: e.ready, ask: "session" }] : [] }, { stop: [`${withMain(p.project, "SELECT n FROM cases WHERE key = ?")} SELECT n FROM cases WHERE n IN (SELECT n FROM at) AND ${OPEN} AND good IS NULL`, e.key] }, now);
-  const fresh = "n" in made, n = fresh ? made.n : made.was, id = caseId(p.project, n), y = fresh ? null : await yardOf(p), lead = y && await y.leads(await y.sessions());
+  const now = Date.now(), y = await yardOf(p), made = await add(p, { tag, title: cut(e.title, WS_TITLE_MAX - 1), gist: e.gist ?? "", machine: e.text, links: e.links?.filter((l) => prOf(l)) ?? [], key: e.key, by: e.by, ready: e.ready ? [{ text: e.ready, ask: "session" }] : [] }, { stop: [`${withMain(p.project, "SELECT n FROM cases WHERE key = ?")} SELECT n FROM cases WHERE n IN (SELECT n FROM at) AND ${OPEN} AND good IS NULL${y ? "" : " AND was IS NULL"}`, e.key] }, now);
+  const fresh = "n" in made, n = fresh ? made.n : made.was, id = caseId(p.project, n), lead = y && !fresh && await y.leads(await y.sessions());
   const again = (f: Full, at: number): Edit | undefined => {
-    const { c } = f, news = !c.machine.includes(e.text);
+    const { c } = f, machine = repeated(c, e);
     if (c.over !== null || c.good !== null) return undefined;
-    return { lines: [{ text: `снова — ${cut(e.text.split("\n")[0]!)}`, by: e.by, sys: true }], ...(news ? { set: { machine: [c.machine, e.text].filter(Boolean).join("\n\n") } } : {}), ops: news && y && lead ? wordOps(y, f, "word", `${id}: снова — ${e.text}`, at, { lead: lead(goalOf(y.tree, c.tag))?.serial }) : [] };
+    return { lines: [{ text: `снова — ${cut(e.text.split("\n")[0]!)}`, by: e.by, sys: true }], ...(machine ? { set: { machine } } : {}), ops: machine && y && lead ? wordOps(y, f, "word", `${id}: снова — ${e.text}`, at, { lead: lead(goalOf(y.tree, c.tag))?.serial }) : [] };
   };
   if (!fresh && !(await revise(p, n, again))) return landed(p, tag, e);
   await p.after(history(p, { msg: "case", kind: fresh ? "case" : "again", n, who: e.by, text: e.title, data: { tag, key: e.key } }).then(() => callPass(p, now)));
@@ -45,17 +51,18 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: HookEvent):
   return { id: (await landed(y, tag, { key: e.key ?? [`hook/${e.name}`, ...its].join("/"), title: first, text: e.text, links: e.links, by: e.by })).id };
 }
 /** Дела с этими правками: строка в хронологию; строку «готово» о них спрашивают сейчас, а названо no — она отвечает «нет» этими словами о каждой, хотя бы до неё ещё не дошли: идёт приёмка или
- *  проверка. Строки нет или работник ещё не сдал — слово делу. Кто ждёт саму правку, поставив себе час, — будят раньше него: решилось (over) или сломалось. */
+ *  проверка. Решилось (over) — прежнее «да» уже о том; открыли снова или забраковали — оно больше не в счёт, и летящий ответ GitHub — тоже: о них говорит since. Строки нет или работник ещё не
+ *  сдал — слово делу. Кто ждёт саму правку, поставив себе час, — будят раньше него: решилось или сломалось. */
 async function stir(y: Yard, edits: ReadonlySet<string>, text: string, by: string, { no, over }: { no?: string; over?: boolean }): Promise<number[]> {
   const its = ({ c }: Full) => (c.over === null ? editsOf(c.links).filter((x) => edits.has(x)) : []), all = (await casesBy(y, `${OPEN} AND links <> '[]'`)).filter((f) => its(f).length);
   const words = no && cut(no.trim().replace(/\s*\n\s*/g, " · "), 1_000), landed: number[] = [], lead = all.length ? await y.leads(await y.sessions()) : undefined;
   for (const { c: { n } } of all) if (await revise(y, n, (f, now) => {
     const mine = its(f), sent = sentAt(f), open = opened(f), { ready, answers } = deedOf(y.tree, f);
     if (!mine.length) return undefined;
-    const keys = isWork(open) ? [] : ready.flatMap((l) => { const a = answers.get(keyOf(l)); return l.ask !== "pr" || (a?.word === "yes" && a.at >= sent) ? [] : [keyOf(l)]; });
+    const keys = isWork(open) ? [] : ready.flatMap((l) => { const a = answers.get(keyOf(l)); return l.ask !== "pr" || (over && a?.word === "yes" && a.at >= sent) ? [] : [keyOf(l)]; });
     const waits = f.c.tag === null && open?.who === f.c.asker && (over || !!no) ? [soonOp(open, text, now)] : [];
     return { lines: [{ text, by, sys: true }], ops: [
-      ...keys.flatMap((key): Op[] => [noOp(f, key, mine, words, now), ...(words ? [] : [["UPDATE answers SET at = 0 WHERE n = ? AND row = ?", n, key] as Op])]), ...waits,
+      ...keys.flatMap((key): Op[] => [...(words || over ? noOps(f, key, mine, words, now) : []), ...(words ? [] : [answerOp(n, key, { word: "early", text, at: 0, since: now, noes: f.answers.get(key)?.noes ?? 0 })])]), ...waits,
       ...(words && !keys.length && !waits.length ? wordOps(y, f, "word", `${caseId(y.project, n)}: ${mine.join(", ")}: ${words}`, now, { lead: lead?.(goalOf(y.tree, f.c.tag))?.serial }) : []),
     ] };
   })) landed.push(n);
