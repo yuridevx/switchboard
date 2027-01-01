@@ -478,7 +478,8 @@ describe("«да» и готовность — о нынешних услови�
     expect((await x.get(id)).who).toBe(J);
     await x.does(R, { do: "edit", ticket: id, links: [...links] });
     await x.run();
-    expect((await x.get(id)).ready[0]).not.toHaveProperty("word");
+    // о каждой правке известно своё: что осталось, о том и ответ, спрашивать GitHub снова незачем
+    expect((await x.get(id)).ready[0]!.word).toBe(links.length ? word : undefined);
     await x.does(J, { do: "done", ticket: id, line: "чисто" });
     await x.run();
     expect([(await x.get(id)).ready[0]!.word, (await x.get(id)).end]).toEqual([word, word === "yes" ? "done" : undefined]);
