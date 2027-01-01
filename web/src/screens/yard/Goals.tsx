@@ -10,11 +10,11 @@ import { mapPath } from "../../lib/map.ts";
 import { confirmDanger } from "../../lib/Page.tsx";
 import { ago, back } from "../../lib/time.ts";
 import { Say } from "../shop/Say.tsx";
-import { Spark } from "../shop/Spark.tsx";
+import { Spark, valueWord } from "../shop/Spark.tsx";
 import { dueWord, nameOf } from "../shop/words.ts";
 import { Words } from "../shop/Words.tsx";
 import { onMap, seatOf } from "./marks.ts";
-import { type Goal, goalWord, handsIn, heldWord, holding, leadOf, nthOf, numberWord, pathOf, RANK, share, valueWord, type Yard } from "./model.ts";
+import { type Goal, goalWord, handsIn, heldWord, holding, leadOf, nearWord, nthOf, numberWord, pathOf, RANK, share, type Yard } from "./model.ts";
 import { askKey, goalPath, hearsOf, typed, useWords, type YardOn } from "./useYard.ts";
 
 const DAY = 86_400_000;
@@ -115,7 +115,7 @@ function Parts({ on, g }: { on: YardOn; g: Goal }) {
   const to = (c: YardCell) => (out ? of.get(c.tag) : c.from ? of.get(c.from) : goals.find((x) => x.place && x.place === c.place)) ?? g;
   return cells.length ? (
     <div className="gl-parts">
-      {shown.map((c) => { const at = to(c); return <Link key={c.number} to={c.case ? `${on.home}?d=${c.case}` : goalPath(on, at.tag)} className={c.out ? c.case ? "go" : "red" : "ok"}><span>{at === g ? c.title : at.title}</span><b>{c.value === undefined ? "—" : valueWord(c.value, c.goal)}{c.out && <i> → {goalWord(c.goal)}</i>}</b>{at !== g && <small>{c.title}</small>}</Link>; })}
+      {shown.map((c) => { const at = to(c); return <Link key={c.number} to={c.case ? `${on.home}?d=${c.case}` : goalPath(on, at.tag)} className={c.out ? c.case ? "go" : "red" : "ok"}><span>{at === g ? c.title : at.title}</span><b>{c.value === undefined ? "—" : c.out ? <>{nearWord(c.value, c.goal)}<i> → {goalWord(c.goal)}</i></> : valueWord(c)}</b>{at !== g && <small>{c.title}</small>}</Link>; })}
       {!all && good.length > 0 && <button type="button" className="ok" onClick={() => open(true)}><IconCheck size={17} stroke={2.4} />в порядке {good.length}</button>}
     </div>
   ) : null;
@@ -124,8 +124,8 @@ function Parts({ on, g }: { on: YardOn; g: Goal }) {
 function Strip({ on, g }: { on: YardOn; g: Goal }) {
   const parts = g.parts!, [key, pick] = useState(parts[0]?.key), p = parts.find((x) => x.key === key) ?? parts[0];
   return p ? (
-    <div className="gl-strip"><div>{parts.map((x) => <button type="button" key={x.key} className={partState(x)} aria-pressed={x === p} aria-label={`${x.key}: ${valueWord(x.value, g.goal!)}`} title={x.key} onClick={() => pick(x.key)} />)}</div>
-      <p><b>{p.key}</b><span>{valueWord(p.value, g.goal!)}{p.out && ` → ${goalWord(g.goal!)}`}</span>{p.case && <Link to={`${on.home}?d=${p.case}`}>дело {p.case.split("-").at(-1)}</Link>}</p></div>
+    <div className="gl-strip"><div>{parts.map((x) => <button type="button" key={x.key} className={partState(x)} aria-pressed={x === p} aria-label={`${x.key}: ${valueWord({ value: x.value, goal: g.goal! })}`} title={x.key} onClick={() => pick(x.key)} />)}</div>
+      <p><b>{p.key}</b><span>{p.out ? `${nearWord(p.value, g.goal!)} → ${goalWord(g.goal!)}` : valueWord({ value: p.value, goal: g.goal! })}</span>{p.case && <Link to={`${on.home}?d=${p.case}`}>дело {p.case.split("-").at(-1)}</Link>}</p></div>
   ) : null;
 }
 
