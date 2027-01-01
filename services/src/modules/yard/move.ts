@@ -84,13 +84,13 @@ async function joined(y: Yard): Promise<void> {
 /** Дела прежнего круга и оборванного переезда. Закрытое самим переездом второй раз не прочесть: его дело остаётся. */
 const STALE = `n IN (SELECT n FROM cases WHERE was IS NOT NULL AND ${OPEN} AND was NOT IN (SELECT value FROM json_each(?)))`;
 /** Взять открытое делами — одной пачкой, на место положенных раньше. Кто держит — та и делает: дело названо ей, хода это не прерывает. Задача в чьих-то руках без часа не едет, кроме
- *  вопроса человеку. Свободное отложено на час тишины: ведущая поправит строки и порядок раньше первой руки; слова его срока — в сути: начинать дело они не велят, оно вправе ждать и другого. Ответ — новый номер каждого прежнего. */
+ *  вопроса человеку. Свободное отложено на час тишины: ведущая поправит строки и порядок раньше первой руки; слова его срока — в части для машин: начинать дело они не велят, оно вправе ждать и другого. Ответ — новый номер каждого прежнего. */
 async function take(y: Yard, { open, gone }: Leaving, boards: Record<string, string>): Promise<Map<string, string>> {
   const now = Date.now(), sessions = await y.sessions(), root = (await y.root(sessions))?.serial, { quiet, early } = termsOf(y.tree.top), at: number[] = [], ops = ["tasks", "answers", "lines", "says", "cases"].map((t): Op => [`DELETE FROM ${t} WHERE ${STALE}`, JSON.stringify(gone)]);
   for (const i of open) {
     const errand = isErrand(i), own = isOwn(i), holder = i.holder ?? null, asked = isAsk(i), asker = i.asker ?? (asked ? root : null) ?? null, row = bySerial(sessions, holder), term = i.term && !own ? { till: i.term.at, or: i.term.or, ...(i.term.when && !asked ? { cond: i.term.when } : {}) } : asked ? {} : { till: now + (errand && holder === asker && !isBack(i) && open.some((x) => i.links.includes(x.from)) ? early : quiet) };
     const c: Partial<Case> & Pick<Case, "title" | "by"> = {
-      title: i.title, gist: [i.gist, errand && i.ready.trim() && `Готово, когда: ${i.ready.trim()}`, i.term && (own || !holder) && !(asked && !own) && `${own ? "Срок себе" : "Срок был"}: ${utcWord(i.term.at)} — ${i.term.or}`].filter(Boolean).join("\n"), by: i.by, since: i.since, was: i.from, urgent: !!i.urgent, human: i.by.startsWith("~"), key: i.key ?? null,
+      title: i.title, gist: [i.gist, errand && i.ready.trim() && `Готово, когда: ${i.ready.trim()}`, own && i.term && `Срок себе: ${utcWord(i.term.at)} — ${i.term.or}`].filter(Boolean).join("\n"), by: i.by, since: i.since, was: i.from, urgent: !!i.urgent, human: i.by.startsWith("~"), key: i.key ?? null,
       // спросившей уже нет или человек взял сам — ответ услышит корневая
       ...(errand ? { asker } : { tag: goalFor(y, i, boards), ready: [], who: holder, ...(holder ? {} : { after: Math.max(i.term?.at ?? 0, now + quiet) }) }),
     };
@@ -105,7 +105,8 @@ async function take(y: Yard, { open, gone }: Leaving, boards: Record<string, str
     ["UPDATE tasks SET sent = at WHERE sent IS NULL AND n IN (SELECT n FROM cases WHERE was IS NOT NULL)"],
     ...open.flatMap((i): Op[] => {
       const { n } = caseOf(out.get(i.from)!)!, links = i.links.filter((l) => !isEdit(l)).map((l) => out.get(l) ?? l);
-      return [["UPDATE cases SET ready = ?, links = ?, machine = ? WHERE n = ?", JSON.stringify(isErrand(i) ? [] : readyFrom(y, i, out)), JSON.stringify([...i.links.filter(isEdit), ...(isErrand(i) ? links.filter(caseOf) : [])]), links.length ? `Ссылки тикета: ${links.join(", ")}` : "", n], ["UPDATE tasks SET word = ? WHERE n = ? AND kind = 'do' AND word IS NULL", hourFor(i, links), n], ...(i.news && !isAsk(i) ? [sayOp(n, "", "word", `сказано ещё в мастерской:\n${i.news}`, Date.now() + 1)] : [])];
+      return [["UPDATE cases SET ready = ?, links = ?, machine = ? WHERE n = ?", JSON.stringify(isErrand(i) ? [] : readyFrom(y, i, out)), JSON.stringify([...i.links.filter(isEdit), ...(isErrand(i) ? links.filter(caseOf) : [])]), [links.length && `Ссылки тикета: ${links.join(", ")}`, i.term && !i.holder && !isAsk(i) && `На срок ${utcWord(i.term.at)} было: ${i.term.or}`].filter(Boolean).join("\n"), n], ["UPDATE tasks SET word = ? WHERE n = ? AND kind = 'do' AND word IS NULL", hourFor(i, links), n], // человек о вопросе уже высказался: его молчание — не согласие, и слова его при вопросе
+        ...(i.said && isAsk(i) ? [["UPDATE tasks SET who = ?, line = ?, till = NULL, word = NULL WHERE n = ? AND kind = 'ask'", i.said.by, i.said.text, n] as Op] : []), ...(i.news && !isAsk(i) ? [sayOp(n, "", "word", `сказано ещё в мастерской:\n${i.news}`, Date.now() + 1)] : [])];
     }), BUMP,
   ]);
   return out;
