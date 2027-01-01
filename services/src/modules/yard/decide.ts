@@ -2,7 +2,7 @@
 // задача без часа отправки — везти, ответа нет — спросить, ведущей нет — открыть. Поэтому Worker, умерший посреди, ничего не теряет: следующий проход решит то же.
 import { awake, bySerial, caseId, caseOf, isUp, numberLink, sessionName, type SessionRow, WORKSHOP, YARD } from "@sb/protocol";
 import type { Op } from "../../records.ts";
-import { addOps, BARE, cut, deedOf, down, editOps, type Full, goalOf, heardOps, held, isDue, met, nameOf, newCase, ours, overOp, roundOps, type Say, seatName, seats, sendId, sooner, taskOp, unsent, withHuman } from "./base.ts";
+import { addOps, BARE, cut, deedOf, down, editOps, FLIGHT_MS, type Full, goalOf, heardOps, held, isDue, met, nameOf, newCase, ours, overOp, roundOps, type Say, seatName, seats, sendId, sooner, taskOp, unsent, withHuman } from "./base.ts";
 import { digestText, due, type News } from "./digest.ts";
 import { isWork, next, opened, seen, unsettled } from "./flow.ts";
 import type { Slot } from "./pick.ts";
@@ -11,8 +11,6 @@ import { dueOp, hushed, madeTask, walk, wordsFor } from "./walk.ts";
 import { caseSays, doerOf, queueOf, shown, type World } from "./world.ts";
 
 const MIN = 60_000, DAY = 24 * 60 * MIN;
-/** Столько ждут ответа обращения: три предела запроса. Дольше — Worker умер посреди, и обращаются снова: ввод несёт номер задачи, второго не будет. */
-export const FLIGHT_MS = 6 * MIN;
 /** Что решил проход: ops — записи; calls — обращения; till — раньше какого часа прийти снова; logs — строки истории. */
 export type Plan = {
   ops: Op[]; calls: { id: string; input: Record<string, unknown> }[]; news: News[]; logs: { kind: string; n: number; text: string; data: Record<string, unknown> }[]; till: number;

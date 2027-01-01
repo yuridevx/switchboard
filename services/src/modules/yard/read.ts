@@ -4,9 +4,9 @@ import { caseId, caseOf, type GoalState, hasWords, HUMAN, kindOf, OUTCOME_WORD, 
 import { type Bound, handle } from "../../env.ts";
 import { former } from "../work/contract.ts";
 import { askText, casesBy, cut, deedOf, type Full, goalOf, nameOf, type Yard, yardIn } from "./base.ts";
-import { isWork, keyOf, type Line, opened, seen, unsettled } from "./flow.ts";
+import { keyOf, type Line, opened, seen, unsettled } from "./flow.ts";
 import { branchOf, type Goal, isEdit, numbersIn, placeOf, seatOf, titleOf } from "./tree.ts";
-import { awaited, queueOf, shown, taken, type World, worldOf } from "./world.ts";
+import { awaited, inHand, queueOf, shown, taken, type World, worldOf } from "./world.ts";
 
 type Answer = OutputOf<typeof yardGet>;
 /** NEXT — сколько следующих по порядку в ответе сессии, FOUND — сколько найденных, LOOKED — среди скольких последних дел ищут. */
@@ -19,7 +19,7 @@ function stepOf(y: Pick<Yard, "tree">, f: Full, sessions: SessionRow[], now: num
   if (c.tag === null) return open?.kind === "ask" ? { state: "you", step: open.till ? `без ответа — ${open.or}` : "ждёт человека", ...(open.till ? { till: open.till } : {}) } : { state: c.asker === open?.who ? "wait" : "go", step: c.asker === open?.who ? `ждёт часа: ${open?.or ?? ""}` : open?.line ?? "у исполнителя", ...(open?.till ? { till: open.till } : {}) };
   const d = deedOf(y.tree, f), s = seen(d, now), a = s.line ? d.answers.get(keyOf(s.line)) : undefined, note = a?.text ? `: ${cut(a.text, 120)}` : "";
   const step = {
-    go: s.stage === "judge" ? `принимает: ${s.line?.text ?? ""}` : open?.till ? `ждёт: ${open.or}` : who ? "делает" : "открывается сессия", you: `ждёт вас: ${open?.text ?? ""}`, wait: s.line ? `${s.line.text} — «рано»${note}` : c.after && now < c.after ? "отложено" : "ждёт",
+    go: s.stage === "judge" ? `принимает: ${s.line?.text ?? ""}` : open?.till ? `ждёт: ${open.or}` : who ? "делает" : "открывается сессия", you: `ждёт вас: ${open?.text ?? ""}`, wait: open ? `ждёт: ${open.or}` : s.line ? `${s.line.text} — «рано»${note}` : c.after && now < c.after ? "отложено" : "ждёт",
     next: s.line ? `«нет» — ${s.line.text}${note}` : "ждёт рук", stuck: `${s.tell?.why === "rounds" ? "круги вышли" : s.tell?.why === "gone" ? "ждёт снятого" : s.line ? "приёмка вернулась" : "вернулось"}${s.line ? ` — ${s.line.text}` : ""}${s.tell?.text ? `: ${cut(s.tell.text, 120)}` : ""}`, watch: "под присмотром", over: "сделано",
   }[s.state];
   return { state: s.state, step, stage: s.stage, ...(s.till !== undefined ? { till: s.till } : {}) };
@@ -48,7 +48,7 @@ function cellOf(w: World, name: string): YardCell {
 function goalView(w: World, g: Goal, at: ReadonlyMap<string, number>, heads: (g: Goal) => { day?: number; waits?: number }): YardGoal {
   const x = g.main ? w.def.numbers[g.main] : undefined, s = g.main ? w.shot.get(g.main) : undefined, own = w.open.filter((f) => f.c.tag !== null && goalOf(w.tree, f.c.tag) === g), under = new Set(branchOf(g)), all = w.open.filter((f) => f.c.tag !== null && f.c.good === null && under.has(goalOf(w.tree, f.c.tag)));
   // не начатое, что ждёт часа или другого дела, целью не занимается
-  const states = all.flatMap((f) => { const { state } = stepOf(w, f, w.sessions, w.now); return state === "wait" && !f.tasks.length ? [] : state; }), hands = own.filter((f) => isWork(opened(f))).length, lead = g.own.lead || !g.up ? w.lead(g) : undefined;
+  const states = all.flatMap((f) => { const { state } = stepOf(w, f, w.sessions, w.now); return state === "wait" && !f.tasks.length ? [] : state; }), hands = own.filter((f) => inHand(w, f)).length, lead = g.own.lead || !g.up ? w.lead(g) : undefined;
   const state: GoalState = taken(w)(g) ? "won" : g.own.pace?.size === 0 ? "paused" : states.some((x) => x === "go" || x === "wait") ? "go" : states.some((x) => x === "stuck" || x === "you") ? "stands" : at.has(g.tag) || s?.out ? "waits" : "blank";
   const { worker, judge, ready, pace } = g.own, rules = { ...(worker ? { worker } : {}), ...(judge ? { judge } : {}), ...(ready?.length ? { ready: ready.map((l) => l.text) } : {}), ...(pace ? { pace } : {}) };
   return {
