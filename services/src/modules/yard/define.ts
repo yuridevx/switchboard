@@ -2,6 +2,7 @@
 // Сессий применение не открывает: ведущих поднимает проход, каждую своим обращением.
 import { askerOf, machineOf, type Model, type Note, Refusal, type SessionDef, sessionName, TOP, type WsWhen, YARD_FILE, yardApply, YardDef } from "@sb/protocol";
 import { type Bound, changed, type Ctx, handle } from "../../env.ts";
+import type { Op } from "../../records.ts";
 import { exact } from "../keys/contract.ts";
 import { active, applying, common, parsed, persisted, type Reach, reachOf, source, unreached } from "../work/contract.ts";
 import { callPass, NAME, ours, placeIn, whens, type Yard, yardWith } from "./base.ts";
@@ -75,9 +76,8 @@ export const defineHandlers: Bound[] = [
     if (!own && !i.move) return { ...out, plan: await plan(ctx, y, i.boards ?? {}) };
     // всё, что может отказать, — до смены модели: числа с подключениями тоже
     await applying(ctx, project, def, home, "bad_yard");
-    const moved = own ? undefined : await move(ctx, y, i.boards ?? {});
-    // последним: до него рук Верфь не раздаёт
-    await p.d.run("INSERT INTO def (one, repo, sha, at, by, json, persist, calm) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (one) DO UPDATE SET repo = ?1, sha = ?2, at = ?3, by = ?4, json = ?5, persist = ?6", place, home.commit, Date.now(), ctx.who.addr, y.row.json, persist ?? null, Date.now() + termsOf(tree.top).quiet);
+    const put: Op = ["INSERT INTO def (one, repo, sha, at, by, json, persist, calm) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (one) DO UPDATE SET repo = ?1, sha = ?2, at = ?3, by = ?4, json = ?5, persist = ?6", place, home.commit, Date.now(), ctx.who.addr, y.row.json, persist ?? null, Date.now() + termsOf(tree.top).quiet], moved = own ? undefined : await move(ctx, y, i.boards ?? {}, put);
+    if (own) await p.d.run(...put);
     // переехавшие сроки ждут и своей команды: правила часов у нового номера ещё нет
     await whens(p, (await p.d.all<{ n: number; cond: string }>("SELECT n, cond FROM tasks WHERE over IS NULL AND cond IS NOT NULL")).map((t) => ({ n: t.n, cond: JSON.parse(t.cond) as WsWhen })));
     await callPass(p);

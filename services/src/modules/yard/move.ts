@@ -6,7 +6,7 @@ import type { Ctx } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { active, become, former, type Leaving, type Past } from "../work/contract.ts";
 import { addOps, BUMP, type Case, type Fresh, NAME, OPEN, sayOp, type Yard } from "./base.ts";
-import { landed, repeated } from "./events.ts";
+import { landed, onward } from "./events.ts";
 import { keyOf } from "./flow.ts";
 import { isEdit, termsOf } from "./tree.ts";
 
@@ -55,8 +55,8 @@ async function summed(y: Yard, all: Gone[], events: number, paused?: boolean): P
   return { ...n, events, goals, leads: mine.filter((s) => leading(s.callsign) || s.serial === root).map((s) => s.callsign), leaving: mine.filter((s) => s.by === WORKSHOP && !leading(s.callsign) && s.serial !== root).map((s) => s.callsign), ...(paused ? { paused: true } : {}) };
 }
 
-/** Перевезти проект. */
-export async function move(ctx: Ctx, y: Yard, boards: Record<string, string>): Promise<YardMove> {
+/** Перевезти проект. def — запись определения: с нею Верфь раздаёт руки, поэтому она последняя. */
+export async function move(ctx: Ctx, y: Yard, boards: Record<string, string>, def: Op): Promise<YardMove> {
   // прежнее определение Верфи осталось бы с прошлого раза, и она взялась бы за дела посреди переезда
   if ((await active(ctx.env, ctx.fleet, y.project)) !== NAME) { await y.d.run("DELETE FROM def"); await become(ctx, y.project, NAME); }
   const held = new Set<string>(), unsaid = new Set<string>();
@@ -70,16 +70,21 @@ export async function move(ctx: Ctx, y: Yard, boards: Record<string, string>): P
     } else if (!held.has(h.key)) { held.add(h.key); await landed(y, TOP, { key: h.key, title: h.text.replace(/^— /, "").split("\n")[0]!, text: h.text, by: YARD }); }
     if (!(await former().close(ctx, y.project, from.seal, moved))) continue;
     // считают положенное, а не прочитанное сейчас: оборванный переезд своё уже перевёз, и повтору читать нечего
-    await joined(y);
+    await joined(y, def);
     const [all, events] = await y.d.batch([["SELECT c.tag, c.asker, t.who, t.kind = 'ask' AS ask, t.word = ? AS back FROM cases c LEFT JOIN tasks t ON t.n = c.n WHERE c.was IS NOT NULL AND c.over IS NULL ORDER BY c.n", BACK], ["SELECT n FROM cases WHERE was IS NULL AND key LIKE 'event:%' AND over IS NULL"]]) as unknown as [Gone[], unknown[]];
     return { ...(await summed(y, all, events.length, from.paused)), ...(unsaid.size ? { unsaid: [...unsaid] } : {}) };
   }
   throw new Refusal("changed", "на досках мастерской ещё дописывают начатое раньше: закрыть прочитанное не вышло. Перенесённое цело, новых правок доски уже не берут — повтори yard_apply {move: true}");
 }
-/** Событие службы пришло посреди переезда и легло своим делом, а тикет того же ключа переехал: дело одно — переехавшее, слова события в нём, и их слышит та, кто его держит. */
-async function joined(y: Yard): Promise<void> {
-  const twice = await y.d.all<{ n: number; to: number; text: string; by: string; key: string; machine: string }>(`SELECT f.n, m.n AS "to", f.machine AS text, f.by, f.key, m.machine FROM cases f JOIN cases m ON m.key = f.key AND m.was IS NOT NULL AND m.over IS NULL WHERE f.was IS NULL AND f.over IS NULL`);
-  if (twice.length) await y.d.batch([...twice.flatMap(({ n, to, text, key, machine }): Op[] => [["INSERT INTO lines (n, at, by, text, sys) SELECT ?, moved, by, 'снова — ' || title, 1 FROM cases WHERE n = ?", to, n], ["UPDATE cases SET machine = ? WHERE n = ?", repeated({ key, machine }, { key, text }) ?? machine, to], sayOp(to, "", "word", `${caseId(y.project, to)}: снова — ${text}`, Date.now() + 1), ["UPDATE lines SET n = ? WHERE n = ?", to, n], ["DELETE FROM cases WHERE n = ?", n]]), BUMP]);
+/** Конец переезда — одной пачкой: определение Верфи (def) и события, что пришли посреди него и легли своими делами, а тикет того же ключа переехал: дело одно — переехавшее, слова события в нём,
+ *  и их слышит та, кто его держит. Записи с чтения сменились — читают снова: событие, пришедшее между, иначе пропало бы или осталось вторым делом. */
+async function joined(y: Yard, def: Op): Promise<void> {
+  for (let i = 0; i < 9; i++) {
+    const [[rev], twice] = await y.d.batch([["SELECT n FROM rev"], [`SELECT f.n, m.n AS "to", f.machine AS text, m.machine FROM cases f JOIN cases m ON m.key = f.key AND m.was IS NOT NULL AND m.over IS NULL WHERE f.was IS NULL AND f.over IS NULL`]]) as unknown as [{ n: number }[], { n: number; to: number; text: string; machine: string }[]];
+    const r = await y.d.batchUnless(["SELECT 1 FROM rev WHERE n <> ?", rev!.n], [...twice.flatMap(({ n, to, text, machine }): Op[] => [["INSERT INTO lines (n, at, by, text, sys) SELECT ?, moved, by, 'снова — ' || title, 1 FROM cases WHERE n = ?", to, n], ["UPDATE cases SET machine = ? WHERE n = ?", onward(machine, text), to], sayOp(to, "", "word", `${caseId(y.project, to)}: снова — ${text}`, Date.now() + 1), ["UPDATE lines SET n = ? WHERE n = ?", to, n], ["DELETE FROM cases WHERE n = ?", n]]), def, BUMP]);
+    if (!("stopped" in r)) return;
+  }
+  throw new Refusal("changed", "события идут одно за другим, и кончить переезд не вышло. Всё перенесённое цело — повтори yard_apply {move: true}");
 }
 /** Дела прежнего круга и оборванного переезда. Закрытое самим переездом второй раз не прочесть: его дело остаётся. */
 const STALE = `n IN (SELECT n FROM cases WHERE was IS NOT NULL AND ${OPEN} AND was NOT IN (SELECT value FROM json_each(?)))`;
@@ -90,7 +95,7 @@ async function take(y: Yard, { open, gone }: Leaving, boards: Record<string, str
   for (const i of open) {
     const errand = isErrand(i), own = isOwn(i), holder = i.holder ?? null, asked = isAsk(i), asker = i.asker ?? (asked ? root : null) ?? null, row = bySerial(sessions, holder), term = i.term && !own ? { till: i.term.at, or: i.term.or, ...(i.term.when && !asked ? { cond: i.term.when } : {}) } : asked ? {} : { till: now + (errand && holder === asker && !isBack(i) && open.some((x) => i.links.includes(x.from)) ? early : quiet) };
     const c: Partial<Case> & Pick<Case, "title" | "by"> = {
-      title: i.title, gist: [i.gist, errand && i.ready.trim() && `Готово, когда: ${i.ready.trim()}`, own && i.term && `Срок себе: ${utcWord(i.term.at)} — ${i.term.or}`].filter(Boolean).join("\n"), by: i.by, since: i.since, was: i.from, urgent: !!i.urgent, human: i.by.startsWith("~"), key: i.key ?? null,
+      title: i.title, gist: [i.gist, errand && i.ready.trim() && `Готово, когда: ${i.ready.trim()}`, asked && i.news === AWAY && AWAY, own && i.term && `Срок себе: ${utcWord(i.term.at)} — ${i.term.or}`].filter(Boolean).join("\n"), by: i.by, since: i.since, was: i.from, urgent: !!i.urgent, human: i.by.startsWith("~"), key: i.key ?? null,
       // спросившей уже нет или человек взял сам — ответ услышит корневая
       ...(errand ? { asker } : { tag: goalFor(y, i, boards), ready: [], who: holder, ...(holder ? {} : { after: Math.max(i.term?.at ?? 0, now + quiet) }) }),
     };
