@@ -327,6 +327,17 @@ describe("кто и на что ответил", () => {
     expect(await x.act("root@laptop", { do: "task", ticket: id, to: J, title: "доделай сама" })).toMatchObject({ ok: false, error: "not_given", why: expect.stringContaining("кто принимает, тот не делает") });
     expect((await x.get(id)).who).toBe(J);
   });
+  // чьё: случайная проба 1 янв. 2027 — приёмщицу открыли, а номер её записать не успели: в тот же миг в дело влили дубль
+  it("номер приёмщицы в записи не лёг — её выдаёт место: работу ей всё равно не дать", async () => {
+    const x = await moored({ ready: [{ text: "0 блокеров", ask: "session" }] }), [id, dup] = [await x.does("root@laptop", { do: "case", title: "Крыльцо" }), await x.does("root@laptop", { do: "case", title: "Ступени" })];
+    await x.run();
+    x.late.set("role.wake", async (f) => { if ((f as { name?: string }).name !== `${id}-judge`) return; x.late.clear(); await x.does("root@laptop", { do: "drop", ticket: dup, into: id, line: "одна беда" }); });
+    await x.does(`${id}@laptop`, { do: "done", ticket: id, line: "готово", links: [] });
+    await x.run();
+    expect([(await x.get(id)).tasks.find((t) => t.kind === "judge"), x.row(`${id}-judge@laptop`)?.by]).toMatchObject([{ end: "lost" }, ".yard"]);
+    expect((await x.get(id)).tasks.find((t) => t.kind === "judge")!.who).toBeUndefined();
+    expect(await x.act("root@laptop", { do: "task", ticket: id, to: `${id}-judge@laptop`, title: "доделай сама" })).toMatchObject({ ok: false, error: "not_given", why: expect.stringContaining("кто принимает, тот не делает") });
+  });
   it("приёмщица ещё открывается, а ведущая велела делать дальше: никого не назвала — делает прежняя работница", async () => {
     const { x, id } = await judged("session");
     x.broken.set("role.wake", "Host обновляется");
