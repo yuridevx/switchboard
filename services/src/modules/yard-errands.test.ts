@@ -83,6 +83,21 @@ describe("поручения, вопросы, сроки", () => {
     }
     expect(new Set(x.sent("role.wake").filter((f) => f.name === "root" && f.text!.includes("человек не возразил")).map((f) => f.uuid)).size).toBe(2);
   });
+  // чьё: случайная проба 1 янв. 2027
+  it("слово о поручении не успело дойти, оно кончилось, а давшая вернула его той же сессии: слово та прочтёт, и один раз", async () => {
+    const H = "helper@laptop", x = await moored({}, [session(H, 6)]), id = await x.does("root@laptop", { do: "task", to: H, title: "Посчитай заказы" });
+    await x.run();
+    x.broken.set("notice", "Host обновляется");
+    x.need(await x.s.ask("yard.do", { project: "site", do: "say", ticket: id, line: "семнадцатый не считай" }));
+    await x.run();
+    await x.does("root@laptop", { do: "drop", ticket: id, line: "пока не нужно" });
+    await x.run();
+    x.broken.clear();
+    x.heard();
+    await x.does("root@laptop", { do: "task", ticket: id, title: "всё-таки посчитай" });
+    await x.run(Date.now() + 13 * MIN);
+    expect(x.heard().filter((h) => h.to === H && h.text.includes("семнадцатый не считай"))).toHaveLength(1);
+  });
   it("ожидание себе: в свой час сессии скажут её слова; раньше — по команде", async () => {
     const x = await moored({}, [session("a@laptop", 5)]), at = Date.now();
     await x.does("a@laptop", { do: "task", to: "a@laptop", title: "жду CI", in: "3h", or: "проверю CI", when: { run: "ci", for: "10s", every: "5m" } });

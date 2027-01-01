@@ -11,9 +11,12 @@ export const keyOf = ({ ask, text, plan, sense, edits }: Pick<Line, "ask" | "tex
 export const stemOf = (key: string): string => key.replace(/ ⟨[^⟩]*⟩$/, "");
 /** Ответы на то же условие, последний — в конце. */
 export const kinOf = (answers: ReadonlyMap<string, Answer>, key: string): Answer[] => [...answers].flatMap(([k, a]) => (stemOf(k) === stemOf(key) ? [a] : [])).sort((a, b) => a.at - b.at);
+/** Под этими именами у дела лежит — ответом «рано» — то, что человек сказал, когда его спросили о готовом (row) и о своём (own), и чем вопроса не решил. */
+export const SAID = { row: "human", own: "human?" };
+/** Эти его слова; он молчал или уже ответил — их нет. Помнит их дело, а не вопрос: до ответа молчание — не согласие, сколько бы раз, о чём и при каких условиях ни спросили его здесь снова. */
+export const unsettled = ({ answers }: { answers: ReadonlyMap<string, Answer> }): string | undefined => [SAID.row, SAID.own].flatMap((k) => answers.get(k)?.text ?? []).join(" · ") || undefined;
 /** Задача: замысел, работа, приёмка строки row (keyOf) чужой сессией, вопрос человеку. who — номер сессии или адрес человека, null — сессия ещё открывается; heard — когда
- *  о задаче последний раз что-то сказали; till и or — её срок; over и end — когда и чем кончилась: сделано, «нет», без решения; line — слова о ней: у открытого вопроса — что человек
- *  сказал, на него не ответив. */
+ *  о задаче последний раз что-то сказали; till и or — её срок; over и end — когда и чем кончилась: сделано, «нет», без решения; line — слова о ней. */
 export type Task = { k: number; kind: "plan" | "do" | "judge" | "ask"; row: string | null; who: string | null; at: number; heard: number; till: number | null; or: string | null; over: number | null; end: "done" | "no" | "lost" | null; line: string | null };
 /** Ответ на строку: at — когда спрошена, 0 — спросить сейчас: есть чему измениться; since — с какого часа «рано»; noes — сколько «нет» после решения ведущей. */
 export type Answer = { word: YardWord; text: string; at: number; since: number; noes: number };
@@ -52,7 +55,7 @@ export function next(d: Deed, now: number): Step {
       const a = d.answers.get(keyOf(line)), left = d.tasks.findLast((t) => t.kind === "judge" && t.row === keyOf(line) && t.end === "lost" && t.over! >= sent && t.over! > d.decided);
       // приёмка вернулась без решения — ведущей, как и работа: звать ту же снова и снова некому
       if (left && (!a || a.at < sent)) return stuck("back", left.line ?? "", line);
-      if (!a || a.at < sent) return { move: { do: "ask", line }, ...(a?.word === "early" && a.since >= sent && now - a.since >= terms.early ? { tell: { why: "early" as const, text: a.text, line } } : {}) };
+      if (!a || a.at < sent) return { move: { do: "ask", line } };
       if (a.word === "yes") continue;
       if (a.word === "no") return round(kind, line, a);
       const again = a.at + terms.beat;
@@ -64,9 +67,10 @@ export function next(d: Deed, now: number): Step {
     if (open.till !== null) return { move: now >= open.till ? { do: "due", task: open } : { do: "wait", till: open.till } };
     const late = open.heard + terms.early, row = d.ready.find((l) => keyOf(l) === open.row);
     if (now < late) return { move: { do: "wait", till: late } };
-    // молчание человека — согласие с готовым: вето у него и потом. Сказал о нём хоть слово — это не молчание. Замысел оно не принимает и так: в нём спрашивают то, чего не вернуть
-    if (open.kind === "ask" && !row?.plan && open.line === null) return { move: { do: "lapse", task: open } };
-    return { move: { do: "wait", till: now + terms.early }, tell: { why: open.kind === "ask" ? "asked" : "silent", text: open.line ?? "", ...(row ? { line: row } : {}) } };
+    // молчание человека — согласие с готовым: вето у него и потом. Сказал хоть слово, а не ответил — это не молчание. Замысел оно не принимает и так: в нём спрашивают то, чего не вернуть
+    const ask = open.kind === "ask", said = ask ? unsettled(d) : open.line ?? undefined;
+    if (ask && !row?.plan && said === undefined) return { move: { do: "lapse", task: open } };
+    return { move: { do: "wait", till: now + terms.early }, tell: { why: ask ? "asked" : "silent", text: said ?? "", ...(row ? { line: row } : {}) } };
   }
   if (d.good !== null) { const till = d.good + terms.watch; return { move: !lines.some(isNumber) || now >= till ? { do: "over" } : { do: "wait", till } }; }
   if (d.after !== null && now < d.after) return { move: { do: "wait", till: d.after } };

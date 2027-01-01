@@ -67,8 +67,8 @@ export function rowsOf(tree: Tree, c: Rows): Line[] {
   const g = tree.of.get(c.tag) ?? tree.top, seat = seatOf(tree, c.place ?? undefined), from = (x: Goal): Line[] => (x.own.ready ?? []).map((l) => ({ ...l, from: x.tag }));
   return [...upward(g).reverse().flatMap(from), ...(seat && !upward(g).includes(seat) ? from(seat) : []), ...c.ready];
 }
-/** Замысел принимают раньше правок, и о них он не бывает. */
-export const PLAN_CODE = "plan и code вместе не бывают: замысел принимают раньше, чем есть правка. Нужно и то и другое — две строки";
+/** Замысел принимают раньше правок, и о них он не бывает: чем такая строка негодна. */
+export const badPlan = (l: ReadyLine): string | undefined => (l.plan && (l.code || l.ask === "pr") ? `plan и ${l.code ? "code" : "ask: pr"} вместе не бывают: замысел принимают раньше, чем есть правка. Нужно и то и другое — две строки` : undefined);
 /** Строка о коде: действует, когда правка названа. */
 const onCode = (l: Line): boolean => !!l.code && !l.plan;
 /** Действующие строки, каждая — вопросом целиком: строка о коде и о самих правках — ровно о тех, что названы делу сейчас. То же условие у того же ответчика — одна строка, и из двух строгостей
@@ -76,7 +76,7 @@ const onCode = (l: Line): boolean => !!l.code && !l.plan;
 export function readyOf(tree: Tree, c: Rows & { links: string[] }): Line[] {
   const edits = editsOf(c.links), by = new Map<string, Line>();
   for (const l of rowsOf(tree, c)) {
-    const same = keyOf({ ask: l.ask, text: l.text, plan: l.plan }), sense = tree.sense.get(l.ask.split("/")[0]!), about = onCode(l) || (l.ask === "pr" && !l.plan);
+    const same = keyOf({ ask: l.ask, text: l.text, plan: l.plan }), sense = tree.sense.get(l.ask.split("/")[0]!), about = onCode(l) || l.ask === "pr";
     if (edits.length || !onCode(l)) by.set(same, { ...l, ...by.get(same), ...(sense && { sense }), ...(onCode(l) && { code: l.code }), ...(about && { edits: edits.join(", ") }) });
   }
   return [...by.values()].sort((a, b) => Number(!!b.plan) - Number(!!a.plan));

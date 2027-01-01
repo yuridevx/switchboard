@@ -275,19 +275,21 @@ export const sessionNow = request("session.now", {
 
 /** Только спокойную: идёт ход, не прочитан ввод или жива фоновая работа — отказ busy. Так просит служба: о принятом вводе картина узнаёт, лишь когда начнётся ход. */
 const Calm = z.literal(true).optional();
-/** Кому шлют — постоянным номером: картина службы отстаёт, и под этим именем уже может стоять другая. Другая — отказ not_found, ничего не сделано. Нет поля — по имени. */
-export const ForSerial = Serial.optional();
+/** Кому шлют — постоянным номером и проектом: картина службы отстаёт, и под этим именем уже может стоять другая, а та же — работать в другом проекте. Не та — отказ not_found,
+ *  ничего не сделано. Нет полей — по имени. */
+export const Meant = { serial: Serial.optional(), project: Name.optional() };
+export type Meant = { serial?: string; project?: string };
 export const sessionStop = request("session.stop", {
-  owner: "host", target: "session", hidden: ["calm", "serial"], tool: "Остановить процесс сессии; разговор сохраняется. Запустить снова — session_start.", example: {"to":"site@laptop"},
-  input: toSession.extend({ calm: Calm, serial: ForSerial }), output: Done,
+  owner: "host", target: "session", hidden: ["calm", "serial", "project"], tool: "Остановить процесс сессии; разговор сохраняется. Запустить снова — session_start.", example: {"to":"site@laptop"},
+  input: toSession.extend({ calm: Calm, ...Meant }), output: Done,
 });
 export const sessionStart = request("session.start", {
-  owner: "host", target: "session", hidden: ["serial"], tool: "Запустить остановленную сессию: разговор продолжается с того же места. Бери после отказа stopped у message.", example: {"to":"site@laptop"},
-  input: toSession.extend({ serial: ForSerial }), output: Done,
+  owner: "host", target: "session", hidden: ["serial", "project"], tool: "Запустить остановленную сессию: разговор продолжается с того же места. Бери после отказа stopped у message.", example: {"to":"site@laptop"},
+  input: toSession.extend(Meant), output: Done,
 });
 export const sessionRemove = request("session.remove", {
-  owner: "host", target: "session", hidden: ["calm", "serial"], tool: "Убрать сессию с машины; точки в архиве остаются. Себя убирай так: to — свой позывной, after_turn: true — сессия уйдёт после конца хода. Себе — отказ, пока с тобой работает человек (отметка human), и отказ со списком, пока за тобой тикет в работе, а у сессии вне ролей мастерской — взятые дела досок или дочерние сессии: сдай названное и вызови снова.", example: {"to":"site@laptop","after_turn":true},
-  input: z.object({ to: Callsign, after_turn: z.boolean().optional(), calm: Calm, serial: ForSerial }), output: z.object({ after_turn: z.boolean().optional() }).loose(),
+  owner: "host", target: "session", hidden: ["calm", "serial", "project"], tool: "Убрать сессию с машины; точки в архиве остаются. Себя убирай так: to — свой позывной, after_turn: true — сессия уйдёт после конца хода. Себе — отказ, пока с тобой работает человек (отметка human), и отказ со списком, пока за тобой тикет в работе, а у сессии вне ролей мастерской — взятые дела досок или дочерние сессии: сдай названное и вызови снова.", example: {"to":"site@laptop","after_turn":true},
+  input: z.object({ to: Callsign, after_turn: z.boolean().optional(), calm: Calm, ...Meant }), output: z.object({ after_turn: z.boolean().optional() }).loose(),
 });
 
 /** Действия над живой сессией: один список методов и форма ответа каждого — здесь. Ответ к форме приводит и сверяет движок харнеса на машине;
@@ -362,12 +364,12 @@ export const Priority = z.enum(["now", "next", "quiet"]);
 export type Priority = z.infer<typeof Priority>;
 
 export const message = request("message", {
-  owner: "host-chat", target: "session", atHand: true, wakes: true, toPerson: "reach.send", hidden: ["voice", "uuid"],
+  owner: "host-chat", target: "session", atHand: true, wakes: true, toPerson: "reach.send", hidden: ["voice", "uuid", "serial", "project"],
   replaces: { reach_send: 'человеку пиши message {to: "~почта", text}' },
   tool: "Написать сессии или человеку флота. Сессии — дать задачу дочери, ответить соседу, сообщить новость: to — позывной вида site@laptop. Человеку — когда он нужен сейчас: вопрос, просьба, важная новость: to — вида ~a@b.c. Обычный ответ он видит в ленте и так; сообщение уйдёт на его телефон и в Telegram, ответ из Telegram придёт в твою сессию. text — сообщение. Остальное — только сессии. priority: next (по умолчанию) — после нынешнего шага адресата, now — прервать его ход: идущие вызовы обрываются на полуслове, сделанное ими адресат проверяет заново. Бери, только когда шага ждать нельзя. quiet — письмо ляжет во ввод её ближайшего хода и само хода не начинает: она прочтёт его, когда её разбудит что-то другое, обычно минут через 10–30. Бери, когда после прочтения адресату делать нечего: итог, «принято», «к сведению», ответ, которого она не ждёт, чтобы продолжить. files — файлы из хранилища флота, каждый {name, hash, size}, как в ответе file_send: встанут в uploads/ папки адресата; человеку файл — file_send. Текст «/model слова» меняет модель адресата: слова — часть имени модели, семейство или провайдер. Ответ о сессии: uuid и queued — адресат занят, сообщение ждёт (queued без uuid — его заказанный компьютер спит и встаёт); model — «/model» поставило эту модель. Ответ о человеке: devices — устройства, принявшие сообщение (пусто — не ушло никуда), online — страница у него открыта. Отказы: stopped — сессия остановлена: session_start; many_models — под слова подошло несколько моделей, в отказе список.", example: {"to":"coder@server","text":"Собери срез 2 и пришли номер коммита"},
   /** voice — человек сказал это голосом и слушает ответ; heard — последние слова ответа, которые он услышал, когда перебил.
    *  uuid — номер сообщения от отправителя: ответ потерялся — он шлёт то же с тем же номером, и сессия получает его один раз. Без номера его даёт машина */
-  input: z.object({ to: z.string().refine((a) => kindOf(a) === "session" || kindOf(a) === "person", "позывной вида site@laptop или человек вида ~a@b.c"), text: z.string(), files: z.array(FileIn).optional(), priority: Priority.optional(), voice: Voice.optional(), uuid: z.uuid().optional() })
+  input: z.object({ to: z.string().refine((a) => kindOf(a) === "session" || kindOf(a) === "person", "позывной вида site@laptop или человек вида ~a@b.c"), text: z.string(), files: z.array(FileIn).optional(), priority: Priority.optional(), voice: Voice.optional(), uuid: z.uuid().optional(), ...Meant })
     .refine((x) => !x.files || kindOf(x.to) === "session", "файл человеку отправляет file_send: он встанет в ленте сессии"),
   /** queued — сессия занята, сообщение ждёт в очереди; uuid — его номер: по нему приходит статус в ленте и отмена */
   /** model — «/model слова» поставило сессии эту модель: в разговор команда не ушла */
@@ -388,7 +390,7 @@ export const turnEnd = request("turn.end", {
  *  message: повтор того же сессия второй раз не получает. */
 export const notice = request("notice", {
   owner: "host-chat", target: "session", machineOnly: true, wakes: true,
-  input: z.object({ to: Callsign, kind: z.enum(["task", "result", "news"]), text: z.string(), ticket: z.string().optional(), uuid: z.uuid().optional(), serial: ForSerial })
+  input: z.object({ to: Callsign, kind: z.enum(["task", "result", "news"]), text: z.string(), ticket: z.string().optional(), uuid: z.uuid().optional(), ...Meant })
     .refine((x) => x.kind !== "task" || !!x.ticket, "задачу даёт поручение: нужен номер тикета"),
   output: z.object({ queued: z.boolean().optional(), uuid: z.string().optional() }).loose(),
 });
