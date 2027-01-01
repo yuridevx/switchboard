@@ -55,6 +55,11 @@ describe("ход дела", () => {
     expect(next(deed({ ready, tasks: [done(50, { kind: "plan" })], answers: { [keyOf(P)]: said("yes") } }), 200).move).toEqual({ do: "give", kind: "do" });
     expect(next(deed({ ready, tasks: [done(50, { kind: "plan" }), done(150)], answers: { [keyOf(P)]: said("yes") } }), 200).move).toEqual({ do: "ask", line: A });
   });
+  // чьё: стоп совета 1 янв. 2027 — строка видна, а дело кончалось, ни разу её не спросив
+  it("строку замысла добавили, когда дело уже делали: её спросят после сдачи, раньше прочих; принятую прежде не спрашивают второй раз", () => {
+    const P = line("замысел принят", "human", { plan: true }), of = (answers: Record<string, Answer>) => next(deed({ ready: [P, A], tasks: [done(50)], answers }), 200).move;
+    expect([of({}), of({ [keyOf(P)]: said("no", { text: "не то" }) }), of({ [keyOf(P)]: said("yes", { at: 10 }) })]).toEqual([{ do: "ask", line: P }, { do: "give", kind: "do", line: P }, { do: "ask", line: A }]);
+  });
   it("эталон 6 · под присмотром число ушло — то же дело снова в работе; не ушло — кончено в свой час; строки-числа нет — сразу; watch 0 — сразу", () => {
     const of = (now: number, word: Answer["word"], o: Partial<Deed> = {}) => next({ ...deed({ ready: [N], tasks: [done(50)], good: 150, answers: { [keyOf(N)]: said(word, { text: "7 при цели 5" }) } }), ...o }, now).move;
     expect(of(200, "yes")).toEqual({ do: "wait", till: 150 + 3 * DAY });

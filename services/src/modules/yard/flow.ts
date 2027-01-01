@@ -70,9 +70,9 @@ export function next(d: Deed, now: number): Step {
   if (!last) return give(plans.length ? "plan" : "do");
   // ведущая велела делать дальше — строки подождут новой сдачи: ответили бы все «да», и слова её пропали бы
   if (d.bid || last.end !== "done") return !d.bid && last.over! > d.decided ? stuck("back", last.line ?? "") : give(last.kind === "plan" && (last.end !== "done" || asked(plans, last.over!, "plan")) ? "plan" : "do");
-  // замысел спрашивают один раз — после первой задачи; дело сдано — о нём больше не говорят
+  // замысел принимают один раз — раньше работы. Строку его добавили позже — правкой, определением, слиянием, — и спросят её после сдачи: без ответа дело не кончается
   if (last.kind === "plan") return asked(plans, last.over!, "plan") ?? give("do");
-  return asked(lines, last.over!, "do") ?? { move: { do: "good" } };
+  return asked([...plans.filter((l) => d.answers.get(keyOf(l))?.word !== "yes"), ...lines], last.over!, "do") ?? { move: { do: "good" } };
 }
 
 /** Сделанное сдано, и само дело в работу не вернётся: ждёт ответов или стоит под присмотром. Слово о нём работой уже не станет — нужна ли она, решает ведущая. */
@@ -97,7 +97,7 @@ export function seen(d: Deed, now: number): { state: YardState; stage: YardStage
     case "wait": case "due": case "lapse": {
       const till = move.do === "wait" ? move.till : now;
       if (d.good !== null) return { state: "watch", stage: "watch", till };
-      const line = d.ready.find((l) => !!l.plan === planned && d.answers.get(keyOf(l))?.word === "early" && !!last?.over && d.answers.get(keyOf(l))!.at >= last.over);
+      const line = d.ready.find((l) => (!planned || l.plan) && d.answers.get(keyOf(l))?.word === "early" && !!last?.over && d.answers.get(keyOf(l))!.at >= last.over);
       return line ? { state: "wait", stage: planned ? "plan" : "judge", line } : { state: "wait", stage: planned ? "plan" : "work", till };
     }
   }

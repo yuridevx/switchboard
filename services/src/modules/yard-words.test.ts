@@ -362,6 +362,18 @@ describe("сказано дважды, слито, ждут слитого", () 
     await x.run();
     expect(await x.get(main)).toMatchObject({ state: "you", ready: [{ ask: "session", word: "yes" }, { ask: "human" }] });
   });
+  it("у дубля была строка замысла, а основное уже делают: её спросят, и «нет» на неё работница слышит", async () => {
+    const x = await moored(), main = await open(x, "Почистить базу"), dup = await open(x, "Стереть старое", { in: "9h", ready: [{ text: "замысел принят", ask: "human", plan: true }] });
+    await x.run();
+    x.need(await merges(x, dup, main));
+    await x.run();
+    await hands(x, main);
+    await x.run();
+    expect((await x.get(main)).state).toBe("you");
+    x.need(await x.s.ask("yard.do", { project: "site", do: "done", ticket: main, no: true, line: "ноябрь не трогай" }));
+    await x.run();
+    expect(read(x)).toMatch(/Сейчас: строка «замысел принят» — «нет»: ноябрь не трогай/);
+  });
   it("просьбу человека и срочное слили с обычным делом: очередь у него теперь их", async () => {
     const x = await moored({ pace: { size: 0 } }), main = await open(x, "Крыша течёт"), other = await open(x, "Забор", { urgent: true }), mine = x.need<{ id: string }>(await x.s.ask("yard.do", { project: "site", do: "case", title: "Потолок мокрый" })).id, order = async () => (await x.page()).cases.filter((c) => c.state !== "over").sort((a, b) => a.queue! - b.queue!).map((c) => c.id);
     expect(await order()).toEqual([other, mine, main]);
