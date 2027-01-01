@@ -6,7 +6,7 @@ import { exact } from "../keys/contract.ts";
 import { active, applying, common, parsed, persisted, type Reach, reachOf, source, unreached } from "../work/contract.ts";
 import { callPass, NAME, ours, placeIn, whens, type Yard, yardWith } from "./base.ts";
 import { move, plan } from "./move.ts";
-import { handFor, termsOf, treeOf } from "./tree.ts";
+import { handFor, PLAN_CODE, termsOf, treeOf } from "./tree.ts";
 
 /** Имя ведущей — позывной её сессии. */
 const LATIN = /^[a-z0-9][a-z0-9_-]{0,62}$/;
@@ -18,6 +18,7 @@ export function check(text: string, project: string, fleet: Reach): YardDef {
     if (a.kind === "check" && !def.checks[a.name]) errors.push(`${path}.${i}.ask: проверки ${a.name} нет в checks`);
     if (a.kind === "number" && !def.numbers[a.name]) errors.push(`${path}.${i}.ask: числа ${a.name} нет в numbers`);
     if (a.kind === "case") errors.push(`${path}.${i}.ask: ${l.ask} — строка одного дела, а не всей цели`);
+    if (l.plan && l.code) errors.push(`${path}.${i}: ${PLAN_CODE}`);
   });
   const twice = (all: string[]) => [...new Set(all.filter((x, i) => all.indexOf(x) !== i))];
   session("worker", def.worker); session("judge", def.judge); ready("ready", def.ready);

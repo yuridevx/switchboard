@@ -93,7 +93,7 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
       if (inbox.has(s.serial)) turn(row(c)!);
     },
     answer(f: Frame): Reply {
-      const x = f as Frame & { name?: string; spec?: SessionRow["spec"]; uuid?: string; calm?: true }, id = f.id!, to = f.to as string, c = f.type === "role.wake" ? `${x.name}@${to.slice(1)}` : to, s = row(c), known = !!s && !!x.uuid && !!got.get(s.serial)?.has(x.uuid);
+      const x = f as Frame & { name?: string; spec?: SessionRow["spec"]; uuid?: string; calm?: true; serial?: string }, id = f.id!, to = f.to as string, c = f.type === "role.wake" ? `${x.name}@${to.slice(1)}` : to, s = row(c), known = !!s && !!x.uuid && !!got.get(s.serial)?.has(x.uuid);
       /** Ввод принят; queued — ход его ещё не прочёл. Повтор принятого — ответ о прежнем: ждёт ли оно хода. */
       const take = (who: Row): { queued: boolean } => {
         const busy = who.state !== "idle";
@@ -103,6 +103,7 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
         input(c, f);
         return { queued: busy };
       };
+      if (x.serial && s?.serial !== x.serial) return no(f, "not_found", c, s);
       switch (f.type) {
         case "role.wake": {
           if (!s && !x.spec) return no(f, "no_session", c);

@@ -9,7 +9,7 @@ import { add, after, answerOp, callPass, type Case, casesBy, claim, cut, deedOf,
 import { caughtUp, machineText, pastOf, report } from "./calls.ts";
 import { answered, isWork, keyOf, opened, sentAt } from "./flow.ts";
 import { rowOf } from "./read.ts";
-import { type Goal, isEdit, numbersIn, rowsOf, seatOf, upward, wantsEdit } from "./tree.ts";
+import { type Goal, isEdit, numbersIn, PLAN_CODE, rowsOf, seatOf, upward, wantsEdit } from "./tree.ts";
 import { kept, was } from "./words.ts";
 import { ENDS, endsIn, mainOf } from "./world.ts";
 
@@ -111,6 +111,7 @@ async function checked(c: Call, ready: Input["ready"], self?: number): Promise<v
   const { y } = c;
   for (const l of ready ?? []) {
     const a = askerOf(l.ask);
+    if (l.plan && l.code) throw bad(`ready, «${l.text}»: ${PLAN_CODE}`);
     if (a.kind === "check" && !y.def.checks[a.name]) throw bad(`проверки ${a.name} в определении нет${Object.keys(y.def.checks).length ? `: есть ${Object.keys(y.def.checks).join(", ")}` : ""}`);
     if (a.kind === "number" && !y.def.numbers[a.name]) throw bad(`числа ${a.name} в определении нет`);
     if (a.kind === "case") await load(c, a.id);

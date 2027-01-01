@@ -277,6 +277,12 @@ describe("«да» и готовность — о нынешних услови�
     const c = await x.get(id);
     expect([c.end, c.ready.find((l) => l.ask === LINT.ask && !l.plan)?.word]).toEqual([undefined, "no"]);
   });
+  it("замысел и код в одной строке — отказ и у дела, и у определения: замысел принимают раньше, чем есть правка", async () => {
+    const both = { text: "без блокеров", ask: "session", plan: true, code: true }, x = await moored(), why = expect.stringContaining("plan и code вместе не бывают");
+    expect(await x.act(R, { do: "case", title: "Выпуск", ready: [both] })).toMatchObject({ ok: false, error: "bad_input", why });
+    x.repo.files[FILE] = JSON.stringify({ project: "site", ready: [both] });
+    expect(await x.apply()).toMatchObject({ ok: false, error: "bad_yard", why });
+  });
   it("человек держит карточку приёмки кода, а правку добавили: вопрос уже другой — прежнее «да» не принято, новое закрывает дело", async () => {
     const x = await moored({ ready: [{ ...PAGE, code: true }] }), id = await x.does(R, { do: "case", title: "Выпуск" });
     await x.run();
