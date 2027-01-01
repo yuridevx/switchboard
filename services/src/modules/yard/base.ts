@@ -144,7 +144,7 @@ const NOES = 12;
 /** Забракована ли правка: слова отказа о ней в силе. «Нет» без слов — закрыта без слияния. */
 const spurned = (a: Answer | undefined): boolean => a?.word === "no" && a.text !== "";
 /** Запись правки после события поверх прежней (was): words — слова отказа; end — слита («да») или закрыта («нет»); ни того ни другого — открыли снова. Что с правкой на самом деле, скажет GitHub: его
- *  спросят сейчас. Пусто — нового нет: об этом исходе уже знают, а забракованная и открытая снова забракована. row — отказ скажет строка о правках: больше о нём пока никто не знает, since — 0. */
+ *  спросят сейчас. Пусто — нового нет: об этом исходе уже знают, а забракованная и открытая снова забракована. row — отказ скажет строка о правках: пока о нём не знает никто, since — 0. */
 export function learnt(was: Answer, { words, end, row }: { words?: string; end?: "yes" | "no"; row?: boolean }, sent: number, now: number): Answer | undefined {
   const live = was.at >= sent ? was : undefined, bad = spurned(live), { noes } = was;
   if (words) return { word: "no", text: [...(bad ? live!.text.split("\n").filter((x) => x !== words) : []), words].slice(-NOES).join("\n"), at: now, since: row ? 0 : now, noes };
@@ -152,8 +152,10 @@ export function learnt(was: Answer, { words, end, row }: { words?: string; end?:
 }
 /** Отказы о правках names, что в силе после сдачи: о какой и какими словами. */
 const refused = (names: string[], answers: Full["answers"], sent: number): string[] => names.flatMap((x) => { const a = answers.get(x); return a && a.at >= sent && spurned(a) ? a.text.split("\n").map((t) => `${x}: ${t}`) : []; });
-/** Отказы о правках дела, у которого строки о них сейчас нет: работнице их скажет сама задача. fresh — только те, что ждали строки, а её сняли: о них не знает ещё никто. */
+/** Отказы о правках дела, у которого строки о них сейчас нет: работнице их скажет сама задача. fresh — только те, о которых ещё не знает никто. */
 export const unsaidOf = ({ c, tasks, answers }: Full, ready: Line[], fresh = false): string[] => (ready.some((l) => l.ask === "pr") ? [] : refused(editsOf(c.links).filter((x) => !fresh || answers.get(x)?.since === 0), answers, sentAt({ tasks })));
+/** Об отказах, что в силе у правок дела, теперь знают. */
+export const heardOps = ({ c, answers }: Full): Op[] => { const its = editsOf(c.links).filter((x) => answers.get(x)?.since === 0); return its.length ? [["UPDATE answers SET since = at WHERE n = ? AND since = 0 AND row IN (SELECT value FROM json_each(?))", c.n, JSON.stringify(its)]] : []; };
 /** Ответ строки pr — из записей самих правок: сказанное о правке одно, как бы ни менялись набор и слова строки. Забракована хоть одна — «нет» словами о каждой такой; о какой-то после сдачи ещё не
  *  спрошено — ответа нет; открыта — «рано»; слита хоть одна (коммит слит уже) — «да»; закрыты все — «нет». */
 function editsSay(names: string[], answers: Full["answers"], sent: number): Answer | undefined {

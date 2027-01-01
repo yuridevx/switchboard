@@ -2,7 +2,7 @@
 // задача без часа отправки — везти, ответа нет — спросить, ведущей нет — открыть. Поэтому Worker, умерший посреди, ничего не теряет: следующий проход решит то же.
 import { awake, bySerial, caseId, caseOf, isUp, numberLink, sessionName, type SessionRow, WORKSHOP, YARD } from "@sb/protocol";
 import type { Op } from "../../records.ts";
-import { addOps, BARE, cut, deedOf, down, editOps, type Full, goalOf, held, isDue, met, nameOf, newCase, ours, overOp, roundOps, type Say, seatName, seats, sendId, sooner, taskOp, unsent, withHuman } from "./base.ts";
+import { addOps, BARE, cut, deedOf, down, editOps, type Full, goalOf, heardOps, held, isDue, met, nameOf, newCase, ours, overOp, roundOps, type Say, seatName, seats, sendId, sooner, taskOp, unsent, withHuman } from "./base.ts";
 import { digestText, due, type News } from "./digest.ts";
 import { isWork, next, opened, seen, unsettled } from "./flow.ts";
 import type { Slot } from "./pick.ts";
@@ -109,7 +109,7 @@ function hands(w: World, p: Plan): void {
       const f = w.open.find((x) => x.c.n === s.want.n)!, { move } = next(deedOf(tree, f), now);
       if (move.do !== "give") continue;
       const t = { kind: move.kind, who: doerOf(w, f), by: YARD, text: wordsFor(tree, f, move.kind) };
-      put(p, f.c.n, { set: { bid: null }, ops: [taskOp(f.c.n, t, now), ...(move.line ? roundOps(tree, f) : [])] }, now);
+      put(p, f.c.n, { set: { bid: null }, ops: [taskOp(f.c.n, t, now), ...heardOps(f), ...(move.line ? roundOps(tree, f) : [])] }, now);
       f.tasks.push(madeTask(f.c.n, t, now));
       p.log("hand", f.c.n, t.text, { tag: f.c.tag });
       continue;
