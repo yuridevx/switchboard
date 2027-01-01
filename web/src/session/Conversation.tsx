@@ -198,7 +198,7 @@ async function dropSession({ callsign: to, state, spec: { project } }: SessionRo
 }
 
 /** Все действия над разговором — в одном месте, значками в ряду под полем ввода: фокус, инспектор, «ещё» и кнопки сессии. */
-function DocActs({ s, talk, focus, onFocus, insp, onInsp, onFork }: { s: SessionRow; talk: Talk; focus: boolean; onFocus(): void; /** новая сессия с копией всего разговора; нет — харнес сессии копий памяти не делает */ onFork?: () => void; /** инспектор этой сессии открыт */ insp: boolean; /** нет — разговор стоит колонкой чужого экрана: инспектора у него нет */ onInsp?: () => void }) {
+function DocActs({ s, talk, focus, onFocus, insp, onInsp, onFork, forking }: { s: SessionRow; talk: Talk; focus: boolean; onFocus(): void; /** новая сессия с копией всего разговора; нет — харнес сессии копий памяти не делает */ onFork?: () => void; /** копия готовится: строка ленты, у которой её попросили, пусто — из этого меню */ forking?: string; /** инспектор этой сессии открыт */ insp: boolean; /** нет — разговор стоит колонкой чужого экрана: инспектора у него нет */ onInsp?: () => void }) {
   // корневая стоит в заголовке проекта: места в списке у неё нет
   const [placing, setPlacing] = useState(false), crown = useCrown(s);
   // убрать можно и на спящем: последнюю сессию снимает сама служба заказов
@@ -210,11 +210,11 @@ function DocActs({ s, talk, focus, onFocus, insp, onInsp, onFork }: { s: Session
       {wide && <Tooltip label={focus ? "Вся лента" : "Фокус: только итоги ходов"}><ActionIcon variant={focus ? "light" : "subtle"} color="gray" size="md" aria-label="Фокус" data-use="tap:focus" aria-pressed={focus} onClick={onFocus}><IconFocus2 size={16} /></ActionIcon></Tooltip>}
       {onInsp && <Tooltip label="Инспектор (I)"><ActionIcon variant={insp ? "light" : "subtle"} color="gray" size="md" aria-label="Инспектор" data-use="tap:panel" aria-pressed={insp} onClick={onInsp}><IconLayoutSidebarRight size={16} /></ActionIcon></Tooltip>}
       <Menu position="top-end" withinPortal>
-        <Menu.Target><ActionIcon variant="subtle" color="gray" size="md" aria-label="Ещё"><IconDots size={16} /></ActionIcon></Menu.Target>
+        <Menu.Target><ActionIcon variant="subtle" color="gray" size="md" aria-label="Ещё" loading={forking === ""}><IconDots size={16} /></ActionIcon></Menu.Target>
         <Menu.Dropdown>
           {!wide && (focus ? <Menu.Item onClick={onFocus}>Вся лента</Menu.Item> : <Menu.Item data-use="tap:focus" onClick={onFocus}>Фокус: только итоги ходов</Menu.Item>)}
           {!crown && <Menu.Item {...able} onClick={() => setPlacing(true)}>Место в списке…</Menu.Item>}
-          {isUp(s.state) && onFork && <Menu.Item {...able} onClick={onFork}>Форк сессии</Menu.Item>}
+          {isUp(s.state) && onFork && <Menu.Item {...able} disabled={able.disabled || forking !== undefined} onClick={onFork}>Форк сессии</Menu.Item>}
           <Menu.Item data-use="tap:export" onClick={() => save(`${s.callsign}.md`, exportMd(s.callsign, talk.view))}>Выгрузить разговор в Markdown</Menu.Item>
           {isFolder(s) ? <Menu.Item color="red" disabled={off} onClick={() => dropFolder(s)}>Убрать папку</Menu.Item> : <Menu.Item color="red" disabled={off} onClick={() => void dropSession(s)}>Убрать сессию</Menu.Item>}
         </Menu.Dropdown>
@@ -364,10 +364,12 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
   // форк: новая сессия с копией разговора до места — одно нажатие. Имя, папку, модель и настройки машина берёт у этой сессии сама в момент
   // форка: страница называет только заголовок; место — рядом с исходной — ставит машина. Текст сообщения встаёт новой сессии черновиком поля ввода
   const { title } = s;
-  const fork = useCallback(async (o: { upto?: number; text?: string; from?: Element } = {}) => {
+  const [forking, setForking] = useState<string>();
+  const fork = useCallback(async (o: { upto?: number; text?: string; from?: Element; row?: string } = {}) => {
+    setForking(o.row ?? "");
     const r = await act(sessionOpen, { to: `@${machineOf(s.callsign)}`, spec: title ? { title } : {}, source: { session: s.callsign, ...(o.upto !== undefined ? { upto: o.upto } : {}) } });
     const made = r && "callsign" in r ? r.callsign : undefined;
-    if (!made) return;
+    if (!made) return setForking(undefined);
     if (o.text) draft.set(made, o.text);
     leave(o.from);
     go(talkHref(made).slice(1));
@@ -385,9 +387,9 @@ function FeedPane({ s, talk, insp, onInsp, onWhy, slot }: { s: SessionRow; talk:
     cancel: (id) => void cancel(id).then((text) => text && composer.current?.put(text)), resend: (id) => void resend(id).then((text) => text && composer.current?.gone(text)), drop: forget,
     edit: (text) => composer.current?.put(text),
     rewind: setRewindAt,
-    fork: (o) => void fork(o),
-  }), [s.state, link, me, s.ask?.id, s.ask?.gone, s.callsign, s.unable, cancel, resend, forget, fork]);
-  const acts = slot ? /* колонка чужого экрана: только кнопки сессии, остальным управляют на экране «Работа» */ <div className="docacts" role="group" aria-label="Действия"><SessionActs s={s} /></div> : <DocActs s={s} talk={talk} focus={focus} onFocus={() => setFocus((f) => !f)} insp={insp} onInsp={onInsp} onFork={() => void fork()} />;
+    fork: (o) => void fork(o), forking,
+  }), [s.state, link, me, s.ask?.id, s.ask?.gone, s.callsign, s.unable, cancel, resend, forget, fork, forking]);
+  const acts = slot ? /* колонка чужого экрана: только кнопки сессии, остальным управляют на экране «Работа» */ <div className="docacts" role="group" aria-label="Действия"><SessionActs s={s} /></div> : <DocActs s={s} talk={talk} focus={focus} onFocus={() => setFocus((f) => !f)} insp={insp} onInsp={onInsp} onFork={() => void fork()} forking={forking} />;
   return (
     <>
       <div className="feed-wrap">
