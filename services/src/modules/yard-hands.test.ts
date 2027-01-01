@@ -1,7 +1,7 @@
 // Руки «Верфи»: кого считают занятой, кто начинает, когда она ждёт своего часа, и сколько сессий принимают одно дело.
 // чьё: первый день sbdev на «Верфи», 1 янв. 2027 (y59): работница ждала числа три с половиной часа и держала одну руку из четырёх; у POE2 дальше часа ждали 115 взятых дел из 171.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DAY, HOUR, later, MIN, moored, read, session, type Site } from "../../test/yard.ts";
+import { DAY, HOUR, later, MIN, moored, read, session, type Site, YURI } from "../../test/yard.ts";
 
 const R = "root@laptop", w = (n: number) => `site-y${n}@laptop`;
 afterEach(() => void vi.useRealTimers());
@@ -163,7 +163,8 @@ describe("кто принимает", () => {
     await x.does(w(1), { do: "done", ticket: id, links: [] });
     await x.run();
     await x.does(J, { do: "done", ticket: id, line: "чисто" });
-    x.put(J, { callsign: ASTRA, spec: { ...x.row(J)!.spec, name: ASTRA.split("@")[0]! } });
+    // с нею говорит человек: принявшая иначе ушла бы сама
+    x.put(J, { callsign: ASTRA, spec: { ...x.row(J)!.spec, name: ASTRA.split("@")[0]!, human: YURI } });
     await x.run();
     await later(x, 40 * MIN);
     expect([(await x.get(id)).tasks.at(-1)!.who, read(x, ASTRA).includes(OTHER.text), read(x, R).includes(`имя ${ASTRA} занято`)]).toEqual([undefined, false, true]);

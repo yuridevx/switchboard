@@ -187,9 +187,10 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
     if ("why" in made) return made;
     return done(await open(y, made, g.tag, leadText(titleOf(g)), `lead/${g.tag}/${y.row.at}`));
   },
+  // картина узнает о папке не сразу: отметка стоит, и второй раз её не заводят
   async folder(y) {
     const root = await y.root(await y.sessions()), { cwd, key, model } = root?.spec ?? {};
-    return root ? done(await toMachine(y.w, y.fleet, y.trace, YARD, { type: "session.open", to: `@${machineOf(root.callsign)}`, spec: { name: FOLDER(y.project), title: "Работники Верфи", cwd, key, model, project: y.project }, place: { under: root.callsign }, stopped: true })) : {};
+    return root ? { ...done(await toMachine(y.w, y.fleet, y.trace, YARD, { type: "session.open", to: `@${machineOf(root.callsign)}`, spec: { name: FOLDER(y.project), title: "Работники Верфи", cwd, key, model, project: y.project }, place: { under: root.callsign }, stopped: true })), hold: true } : {};
   },
   async digest(y, i) {
     const { who, last, keys, count, text } = i as Input & { who: string; last: number; keys: string[]; count: number; text: string }, now = Date.now(), ops: Op[] = [["UPDATE told SET at = ? WHERE who = ? AND key IN (SELECT value FROM json_each(?))", now, who, JSON.stringify(keys)]];
