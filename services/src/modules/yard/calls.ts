@@ -61,7 +61,7 @@ async function heard(y: Yard, who: string, text: string, r: Awaited<ReturnType<t
 async function wordsOf(y: Yard, f: Full, t: Task, sessions: SessionRow[]): Promise<string> {
   const { c } = f, id = caseId(y.project, c.n), { ready } = deedOf(y.tree, f), here = !!bySerial(sessions, t.who), knows = here && met(f, t, t.who), before = knows && t.kind === "judge" ? f.answers.get(t.row!) : undefined;
   if (isDue(t) && here) return `${id} «${c.title}» — ${t.text}`;
-  if (c.tag === null) return knows ? `${id} «${c.title}» — ${t.text}` : errandText(id, c, f.tasks.length > 1 ? await pastOf(y, c, t.at) : []);
+  if (c.tag === null) return knows ? `${id} «${c.title}» — ${t.text}` : errandText(id, { ...c, machine: [await machineText(y, c), c.machine].filter(Boolean).join("\n") }, f.tasks.length > 1 ? await pastOf(y, c, t.at) : []);
   if (t.kind === "judge") return judgeText(id, c, ready.find((l) => keyOf(l) === t.row) ?? { text: t.text, ask: "session" }, sentBy(f, sessions), await y.d.all<Past>("SELECT by, text, sys FROM lines WHERE n = ? AND sys = 0 AND at > ? AND at <= ? ORDER BY rowid", c.n, sentAt(f), t.at), before?.word === "no" ? before.text : undefined);
   return workText(id, c, titleOf(goalOf(y.tree, c.tag)), t, ready, knows ? [] : await pastOf(y, c, t.at), knows ? "" : await machineText(y, c));
 }

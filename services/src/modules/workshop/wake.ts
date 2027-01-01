@@ -86,7 +86,8 @@ export async function mention(sh: Shop, holder: string | null | undefined, key: 
   if (me) await put(sh, boxOf(me), text, key);
 }
 /** Строка в пути: «ящик метка-отправки», метка начинается часом отправки. В имени роли и номере сессии пробела нет. */
-const SENT = "substr(role, instr(role, ' ') + 1)", HOME = "substr(role, 1, instr(role || ' ', ' ') - 1)";
+const SENT = "substr(role, instr(role, ' ') + 1)";
+export const HOME = "substr(role, 1, instr(role || ' ', ' ') - 1)";
 /** Дольше этого отправка не живёт: каталог моделей и машина ждут не дольше CALL_MS каждый. Строка в пути старше — её Worker умер. */
 const SEND_MS = 3 * CALL_MS;
 /** Вернуть строки в пути в их ящики; у числа там уже новая строка — прежняя не нужна. */

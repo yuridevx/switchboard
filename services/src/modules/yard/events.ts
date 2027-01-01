@@ -6,18 +6,23 @@ import type { Op } from "../../records.ts";
 import { drop, on } from "../clock/contract.ts";
 import type { PrEvent } from "../github/contract.ts";
 import { type HookEvent, sameMachine, type ServiceEvent, spoken } from "../work/contract.ts";
-import { aboutOf, acting, add, addOps, answerOp, BUMP, callPass, casesBy, claim, COMING, cut, deedOf, edit, type Full, goalOf, history, NAME, nameOf, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, reask, revise, sayOp, sooner, UNREAD, WHEN, withHuman, withMain, wordOps, type Yard, yardOf } from "./base.ts";
+import { aboutOf, acting, add, addOps, answerOp, BUMP, callPass, casesBy, claim, COMING, cut, deedOf, edit, type Edit, type Full, goalOf, history, NAME, nameOf, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, reask, revise, sayOp, sooner, UNREAD, WHEN, withHuman, withMain, wordOps, type Yard, yardOf } from "./base.ts";
 import { settle } from "./calls.ts";
 import { answered, isWork, keyOf, opened, sentAt } from "./flow.ts";
 import { isEdit, termsOf, wantsEdit } from "./tree.ts";
 import { turnWords } from "./words.ts";
 
-/** Событие по ключу: пока его дело — или то, с которым его слили, — не сделано, повтор — строка в нём; сделали тем временем — беда вернулась, и событие новое. tag — чья цель. loose — ключ не свой, а
- *  имя адреса: под ним приходит и другое, и сказанное в повторе слышит та, кто дело делает. */
-export async function landed(p: Place, tag: string, e: { key: string; title: string; gist?: string; ready?: string; text: string; links?: string[]; by: string; loose?: boolean }): Promise<{ id: string; note: boolean }> {
+/** Событие по ключу: пока его дело — или то, с которым его слили, — не сделано, повтор — строка в нём; сделали тем временем — беда вернулась, и событие новое. tag — чья цель. Повтор
+ *  с другими словами — новое о деле: они целиком в части для машин, и их слышит та, кто дело делает, а сдано оно — приёмщица и ведущая. */
+export async function landed(p: Place, tag: string, e: { key: string; title: string; gist?: string; ready?: string; text: string; links?: string[]; by: string }): Promise<{ id: string; note: boolean }> {
   const now = Date.now(), made = await add(p, { tag, title: cut(e.title, WS_TITLE_MAX - 1), gist: e.gist ?? "", machine: e.text, links: e.links?.filter((l) => prOf(l)) ?? [], key: e.key, by: e.by, ready: e.ready ? [{ text: e.ready, ask: "session" }] : [] }, { stop: [`${withMain(p.project, "SELECT n FROM cases WHERE key = ?")} SELECT n FROM cases WHERE n IN (SELECT n FROM at) AND ${OPEN} AND good IS NULL`, e.key] }, now);
-  const fresh = "n" in made, n = fresh ? made.n : made.was, id = caseId(p.project, n);
-  if (!fresh && !(await revise(p, n, ({ c }, at) => (c.over === null && c.good === null ? { lines: [{ text: `снова — ${cut(e.text.split("\n")[0]!)}`, by: e.by, sys: true }], ops: e.loose ? [sayOp(n, "", "word", `${id}: снова — ${cut(e.text, 1_000)}`, at)] : [] } : undefined)))) return landed(p, tag, e);
+  const fresh = "n" in made, n = fresh ? made.n : made.was, id = caseId(p.project, n), y = fresh ? null : await yardOf(p), lead = y && await y.leads(await y.sessions());
+  const again = (f: Full, at: number): Edit | undefined => {
+    const { c } = f, news = !c.machine.includes(e.text);
+    if (c.over !== null || c.good !== null) return undefined;
+    return { lines: [{ text: `снова — ${cut(e.text.split("\n")[0]!)}`, by: e.by, sys: true }], ...(news ? { set: { machine: [c.machine, e.text].filter(Boolean).join("\n\n") } } : {}), ops: news && y && lead ? wordOps(y, f, "word", `${id}: снова — ${e.text}`, at, { lead: lead(goalOf(y.tree, c.tag))?.serial }) : [] };
+  };
+  if (!fresh && !(await revise(p, n, again))) return landed(p, tag, e);
   await p.after(history(p, { msg: "case", kind: fresh ? "case" : "again", n, who: e.by, text: e.title, data: { tag, key: e.key } }).then(() => callPass(p, now)));
   return { id, note: !fresh };
 }
@@ -37,7 +42,7 @@ export const hookable = async (env: Env, w: Outside, fleet: string, project: str
 export async function hooked(env: Env, w: Outside, fleet: string, e: HookEvent): Promise<{ id?: string }> {
   const y = await acting(placeOf(env, w, fleet, e.project, e.trace)), tag = goalWith(y, e.name), first = e.text.split("\n")[0]!.trim() || `событие ${e.name}`, its = [...new Set((e.links ?? []).map((l) => prOf(l) ?? l))];
   if (!e.key && its.length) { const ns = await stir(y, new Set(its), first, e.by, { no: e.text }); if (ns.length) return { id: caseId(y.project, ns[0]!) }; }
-  return { id: (await landed(y, tag, { key: e.key ?? [`hook/${e.name}`, ...its].join("/"), title: first, text: e.text, links: e.links, by: e.by, loose: !e.key && !its.length })).id };
+  return { id: (await landed(y, tag, { key: e.key ?? [`hook/${e.name}`, ...its].join("/"), title: first, text: e.text, links: e.links, by: e.by })).id };
 }
 /** Дела с этой правкой: строка в хронологию; строку «готово» о ней спрашивают сейчас, а названо no — она отвечает «нет» этими словами, хотя бы до неё ещё не дошли: идёт приёмка
  *  или проверка. Строки нет или работник ещё не сдал — слово делу. Кто ждёт саму правку, поставив себе час, — будят раньше него: решилось (over) или сломалось. */
