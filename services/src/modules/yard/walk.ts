@@ -1,7 +1,7 @@
 // Ходы одного дела: подряд, пока следующий не ждёт часа, ответа, ведущую или руку. Решено — запись и память меняются вместе: за делом в том же проходе решают, кому рука.
 import { askerOf, bySerial, caseId, YARD, type YardWord } from "@sb/protocol";
 import type { Plan } from "./decide.ts";
-import { answerOp, BARE, type Case, cut, deedOf, dueText, type Edit, type Fresh, type Full, goalOf, onto, overOp, sayOp, seatName, type Task, taskOp } from "./base.ts";
+import { answerOp, BARE, type Case, cut, deedOf, dueText, type Edit, type Fresh, type Full, goalOf, onto, overOp, roundOps, sayOp, seatName, type Task, taskOp } from "./base.ts";
 import { answered, keyOf, type Line, next, opened, sentAt, stemOf, type Tell } from "./flow.ts";
 import type { Tree } from "./tree.ts";
 import { caseSays, numberSays, type World } from "./world.ts";
@@ -30,9 +30,9 @@ export function walk(w: World, f: Full, plan: Plan): Edit {
   }
 
   for (let i = 0; i < MOVES; i++) {
-    const { ready } = deedOf(tree, f), sent = sentAt(f);
+    const { ready, answers: live } = deedOf(tree, f), sent = sentAt(f);
     // число снимают после сдачи и после «да» строк выше: снимок до них — о прежнем
-    const floor = (l: Line) => Math.max(sent, ...ready.slice(0, ready.indexOf(l)).map((x) => { const y = f.answers.get(keyOf(x)); return y?.word === "yes" ? y.at : 0; }));
+    const floor = (l: Line) => Math.max(sent, ...ready.slice(0, ready.indexOf(l)).map((x) => { const y = live.get(keyOf(x)); return y?.word === "yes" ? y.at : 0; }));
     // снимок числа и конец другого дела — новость сразу, а не через beat; под присмотром ушедшее число — «нет»
     for (const l of ready) {
       const a = askerOf(l.ask), was = f.answers.get(keyOf(l));
@@ -49,12 +49,12 @@ export function walk(w: World, f: Full, plan: Plan): Edit {
     else if (move.do === "ask") {
       const l = move.line, a = askerOf(l.ask);
       if (a.kind === "number" || a.kind === "case") { const is = a.kind === "case" ? caseSays(w, a.id) : numberSays(w, a, floor(l)); put(l, is.word, is.text); if (is.word !== "early") continue; plan.soon(now + d.terms.beat); }
-      else if (a.kind === "pr" && !c.links.length) { put(l, "no", "правка не названа: links"); continue; }
+      else if (a.kind === "pr" && !l.edits) { put(l, "no", "правка не названа: links"); continue; }
       else if (a.kind === "pr" || a.kind === "check") plan.call(`ask/${c.n}/${keyOf(l)}`, { n: c.n, row: keyOf(l) });
       else if (a.kind === "human") give({ kind: "ask", row: keyOf(l), who: "human", text: l.text });
       else give({ kind: "judge", row: keyOf(l), who: f.tasks.findLast((t) => t.kind === "judge" && stemOf(t.row!) === stemOf(keyOf(l)) && !!t.who && !!bySerial(w.sessions, t.who))?.who ?? null, text: l.text });
     } else if (move.do === "give") {
-      if (c.who) { give({ kind: move.kind, who: c.who, text: wordsFor(tree, f, move.kind), by: c.asker ?? c.by }); if (c.bid !== null) change({ bid: null }); }
+      if (c.who) { if (move.line) ops.push(...roundOps(tree, f)); give({ kind: move.kind, who: c.who, text: wordsFor(tree, f, move.kind), by: c.asker ?? c.by }); if (c.bid !== null) change({ bid: null }); }
     } else if (move.do === "due" || move.do === "lapse") {
       const t = f.tasks.find((x) => x.over === null)!, l = d.ready.find((x) => keyOf(x) === t.row);
       if (t.kind !== "ask") { ops.push(dueOp(t, now)); break; }

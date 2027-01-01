@@ -6,9 +6,9 @@ import type { Op } from "../../records.ts";
 import { drop, on } from "../clock/contract.ts";
 import type { PrEvent } from "../github/contract.ts";
 import { type HookEvent, sameMachine, type ServiceEvent, spoken } from "../work/contract.ts";
-import { acting, add, addOps, answerOp, BUMP, callPass, casesBy, claim, COMING, cut, deedOf, edit, type Edit, type Full, goalOf, history, NAME, nameOf, noOps, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, revise, sayOp, sooner, UNREAD, WHEN, withHuman, withMain, wordOps, type Yard, yardOf } from "./base.ts";
+import { acting, add, addOps, answerOp, BUMP, callPass, casesBy, claim, COMING, cut, deedOf, edit, type Edit, type Full, goalOf, history, learnt, NAME, nameOf, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, revise, sayOp, sooner, UNREAD, WHEN, withHuman, withMain, wordOps, type Yard, yardOf } from "./base.ts";
 import { settle } from "./calls.ts";
-import { isWork, keyOf, opened, sentAt } from "./flow.ts";
+import { isWork, opened, sentAt } from "./flow.ts";
 import { editsOf, isEdit, termsOf, wantsEdit } from "./tree.ts";
 import { turnWords } from "./words.ts";
 
@@ -53,23 +53,20 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: HookEvent):
   if (!e.key && its.length) { const ns = await stir(y, new Set(its), first, e.by, { no: e.text }); if (ns.length) return { id: caseId(y.project, ns[0]!) }; }
   return { id: (await landed(y, tag, { key: e.key ?? [`hook/${e.name}`, ...its].join("/"), title: first, text: e.text, links: e.links, by: e.by })).id };
 }
-/** Дела с этими правками: строка в хронологию; строку «готово» о них спрашивают сейчас, а названо no — она отвечает «нет» этими словами о каждой, хотя бы до неё ещё не дошли: идёт приёмка или
- *  проверка. Решилось (over) — прежнее «да» уже о том; открыли снова или забраковали — оно больше не в счёт, и летящий ответ GitHub — тоже: о них говорит since. Строки нет или работник ещё не
- *  сдал — слово делу. Кто ждёт саму правку, поставив себе час, — будят раньше него: решилось или сломалось. */
+/** Дела с этими правками: строка в хронологию, а сказанное ложится в запись самой правки — и тогда, когда её у дела на время сняли или строку о ней переписали: вернут — слова при ней. no — она
+ *  отвечает «нет» этими словами, хотя бы до строки ещё не дошли: идёт приёмка или проверка; иначе GitHub спросят сейчас. Строки нет или работник ещё не сдал — слово делу. Кто ждёт саму правку,
+ *  поставив себе час, — будят раньше него: решилось (over) или сломалось. */
 async function stir(y: Yard, edits: ReadonlySet<string>, text: string, by: string, { no, over }: { no?: string; over?: boolean }): Promise<number[]> {
-  const its = ({ c }: Full) => (c.over === null ? editsOf(c.links).filter((x) => edits.has(x)) : []), all = (await casesBy(y, `${OPEN} AND links <> '[]'`)).filter((f) => its(f).length);
-  const words = no && cut(no.trim().replace(/\s*\n\s*/g, " · "), 1_000), landed: number[] = [], lead = all.length ? await y.leads(await y.sessions()) : undefined;
-  for (const { c: { n } } of all) if (await revise(y, n, (f, now) => {
-    const mine = its(f), sent = sentAt(f), open = opened(f), { ready, answers } = deedOf(y.tree, f);
-    if (!mine.length) return undefined;
-    const keys = isWork(open) ? [] : ready.flatMap((l) => { const a = answers.get(keyOf(l)); return l.ask !== "pr" || (over && a?.word === "yes" && a.at >= sent) ? [] : [keyOf(l)]; });
-    const waits = f.c.tag === null && open?.who === f.c.asker && (over || !!no) ? [soonOp(open, text, now)] : [];
-    return { lines: [{ text, by, sys: true }], ops: [
-      ...keys.flatMap((key): Op[] => [...(words || over ? noOps(f, key, mine, words, now) : []), ...(words ? [] : [answerOp(n, key, { word: "early", text, at: 0, since: now, noes: f.answers.get(key)?.noes ?? 0 })])]), ...waits,
-      ...(words && !keys.length && !waits.length ? wordOps(y, f, "word", `${caseId(y.project, n)}: ${mine.join(", ")}: ${words}`, now, { lead: lead?.(goalOf(y.tree, f.c.tag))?.serial }) : []),
-    ] };
-  })) landed.push(n);
-  if (landed.length) await callPass(y);
+  const names = [...edits], its = ({ c }: Full) => (c.over === null ? editsOf(c.links).filter((x) => edits.has(x)) : []), all = await casesBy(y, `${OPEN} AND (links <> '[]' OR n IN (SELECT n FROM answers WHERE row IN (SELECT value FROM json_each(?))))`, JSON.stringify(names));
+  const words = no && cut(no.trim().replace(/\s*\n\s*/g, " · "), 1_000), landed: number[] = [], hers = all.filter((f) => its(f).length), lead = hers.length ? await y.leads(await y.sessions()) : undefined;
+  for (const { c: { n } } of all.filter((f) => hers.includes(f) || names.some((x) => f.answers.has(x)))) if (await revise(y, n, (f, now) => {
+    const mine = its(f), open = opened(f), sent = sentAt(f), busy = isWork(open);
+    const ops = busy || f.c.over !== null ? [] : names.flatMap((x): Op[] => { const was = f.answers.get(x), a = was || mine.includes(x) ? learnt(was, { words, over }, sent, now) : undefined; return a ? [answerOp(n, x, a)] : []; });
+    if (!mine.length) return ops.length ? { ops } : undefined;
+    const waits = f.c.tag === null && open?.who === f.c.asker && (over || !!no) ? [soonOp(open, text, now)] : [], told = !busy && deedOf(y.tree, f).ready.some((l) => l.ask === "pr");
+    return { lines: [{ text, by, sys: true }], ops: [...ops, ...waits, ...(words && !told && !waits.length ? wordOps(y, f, "word", `${caseId(y.project, n)}: ${mine.join(", ")}: ${words}`, now, { lead: lead?.(goalOf(y.tree, f.c.tag))?.serial }) : [])] };
+  }) && hers.some((f) => f.c.n === n)) landed.push(n);
+  if (all.length) await callPass(y);
   return landed;
 }
 /** Час задачи — сейчас: то, чего она ждала, наступило раньше. */
