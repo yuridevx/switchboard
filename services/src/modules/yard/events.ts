@@ -6,7 +6,7 @@ import type { Op } from "../../records.ts";
 import { drop, on } from "../clock/contract.ts";
 import type { PrEvent } from "../github/contract.ts";
 import { type HookEvent, sameMachine, type ServiceEvent, spoken } from "../work/contract.ts";
-import { acting, add, addOps, answerOp, BUMP, callOut, callPass, casesBy, claim, cut, edit, goalOf, history, lineOps, NAME, nameOf, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, UNSENT, WHEN, withHuman, type Yard, yardOf } from "./base.ts";
+import { acting, add, addOps, answerOp, BUMP, callPass, casesBy, claim, cut, edit, goalOf, history, lineOps, NAME, nameOf, OPEN, ours, overOp, type Place, placeIn, placeOf, quietly, sayOp, UNSENT, WHEN, withHuman, type Yard, yardOf } from "./base.ts";
 import { answered, isWork, opened } from "./flow.ts";
 import { isEdit, termsOf, wantsEdit } from "./tree.ts";
 import { turnWords } from "./words.ts";
@@ -46,8 +46,7 @@ async function stir(y: Yard, prs: ReadonlySet<string>, text: string, by: string,
   for (const f of all) {
     const sent = sentAt(f), open = opened(f), pr = [...f.answers].filter(([row, a]) => a.word === "early" && a.at >= sent && [...asks, ...f.c.ready].some((l) => l.text === row && askerOf(l.ask).kind === "pr"));
     const waits = f.c.tag === null && open?.who === f.c.asker && (over || !!no) ? [soonOp(open, text, now)] : [];
-    await edit(y, f.c, { lines: [{ text, by, sys: true }], ops: [...pr.map(([row, a]) => (no ? answerOp(f.c.n, row, answered(a, "no", no, now, sent)) : answerOp(f.c.n, row, { ...a, at: 0 }))), ...waits] }, now);
-    if (no && isWork(open) && open?.who && !waits.length) await callOut(y, [{ id: `say/${f.c.n}/${now}`, input: { who: open.who, text: `${caseId(y.project, f.c.n)}: ${no}` } }], now);
+    await edit(y, f.c, { lines: [{ text, by, sys: true }], ops: [...pr.map(([row, a]) => (no ? answerOp(f.c.n, row, answered(a, "no", no, now, sent)) : answerOp(f.c.n, row, { ...a, at: 0 }))), ...waits, ...(no && isWork(open) && open?.who && !waits.length ? [sayOp(f.c.n, open.who, "word", `${caseId(y.project, f.c.n)}: ${no}`, now)] : [])] }, now);
   }
   if (all.length) await callPass(y, now);
   return all.map((f) => f.c.n);
@@ -64,7 +63,8 @@ export async function pr(env: Env, w: Outside, fleet: string, project: string, e
   for (const [f] of await Promise.all(named.map((n) => casesBy(y, "n = ?", n)))) {
     if (!f || f.c.tag === null || f.c.links.some((l) => prOf(l) === e.pr)) continue;
     const { c } = f, id = caseId(project, c.n), bare = (c.over !== null || c.good !== null) && c.end !== "dropped" && !c.links.some(isEdit) && wantsEdit(y.tree, { tag: c.tag!, ...(c.place ? { place: c.place } : {}), ready: c.ready }), now = Date.now(), lead = bare ? (await y.leads(await y.sessions()))(goalOf(y.tree, c.tag))?.serial : undefined;
-    if ((await edit(y, c, { set: { links: [...c.links, e.pr] } }, now)) && lead) await callOut(y, [{ id: `say/${c.n}/${now}/bare`, input: { who: lead, text: `${id} «${c.title}» сдали как «правки не было», а запрос ${e.pr} его закрывает: строк о коде не спросили. Посмотри правку сама или заведи дело` } }], now);
+    await edit(y, c, { set: { links: [...c.links, e.pr] }, ops: lead ? [sayOp(c.n, lead, "word", `${id} «${c.title}» сдали как «правки не было», а запрос ${e.pr} его закрывает: строк о коде не спросили. Посмотри правку сама или заведи дело`, now)] : [] }, now);
+    await callPass(y, now);
   }
   const text = `запрос ${e.pr} ${PR_WORD[e.outcome]}${e.by ? ` (${e.by})` : ""}${e.text ? `: ${cut(e.text)}` : ""}`; await stir(y, new Set([e.pr]), text, YARD, { ...(e.outcome === "changes" ? { no: text } : {}), over: e.outcome === "merged" || e.outcome === "closed" });
 }
@@ -80,8 +80,8 @@ export async function turn(ctx: Ctx, i: { project: string; serial: string; gone?
   const y = await yardOf(p), sessions = y ? await y.sessions() : [], me = bySerial(sessions, i.serial), now = Date.now();
   if (!y) return {};
   sameMachine(ctx, me?.callsign);
-  // за нею пусто, а чья-то задача ещё в пути: не её ли
-  if (!open.length) { await claim(p, sessions, await casesBy(p, UNSENT), i.serial, now); [open] = await hands(); }
+  // чья-то задача ещё в пути: не её ли
+  if (unsent) { await claim(p, sessions, await casesBy(p, UNSENT), i.serial, now); [open] = await hands(); }
   if (!open.length) return {};
   if (i.gone !== undefined) { ctx.after(callPass(p, now)); return {}; }
   if (me && now < withHuman(me, termsOf(y.tree.top).quiet)) return {};
@@ -89,7 +89,7 @@ export async function turn(ctx: Ctx, i: { project: string; serial: string; gone?
   const held = open.filter((t) => t.till === null && !i.background && !given && t.asker !== i.serial), late = held.filter((t) => t.told), fresh = held.filter((t) => !t.told), line = "ход дважды кончился без ответа", ks = (all: typeof open) => JSON.stringify(all.map((t) => t.k)), IN = "k IN (SELECT value FROM json_each(?))";
   await p.d.batch([
     ["UPDATE tasks SET told = 0 WHERE who = ? AND over IS NULL AND told = 1", i.serial], [`UPDATE tasks SET told = 1 WHERE ${IN}`, ks(fresh)],
-    ...late.flatMap((t): Op[] => [overOp(t.k, "lost", line, now), ...lineOps(t.n, [{ text: `${me ? nameOf(i.serial, sessions) : "сессия"}: ${line}`, by: YARD, sys: true }], now), ...(t.tag === null ? [["UPDATE cases SET over = ?, end = 'dropped', answer = ? WHERE n = ?", now, `ответа нет: ${line}`, t.n] as Op] : [])]),
+    ...late.flatMap((t): Op[] => [overOp(t.k, "lost", line, now), ...lineOps(t.n, [{ text: `${me ? nameOf(i.serial, sessions) : "сессия"}: ${line}`, by: YARD, sys: true }], now), ...(t.tag === null ? [["UPDATE cases SET over = ?, end = 'dropped', answer = ? WHERE n = ? AND over IS NULL", now, `ответа нет: ${line}`, t.n] as Op] : [])]),
     ...(late.length ? [BUMP] : []),
   ]);
   if (late.length) ctx.after(callPass(p, now));

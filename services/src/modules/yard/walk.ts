@@ -1,7 +1,7 @@
 // Ходы одного дела: подряд, пока следующий не ждёт часа, ответа, ведущую или руку. Решено — запись и память меняются вместе: за делом в том же проходе решают, кому рука.
 import { askerOf, bySerial, caseId, YARD, type YardWord } from "@sb/protocol";
 import type { Plan } from "./decide.ts";
-import { answerOp, type Case, cut, deedOf, dueText, type Edit, type Fresh, type Full, goalOf, overOp, type Task, taskOp } from "./base.ts";
+import { answerOp, type Case, cut, deedOf, dueText, type Edit, type Fresh, type Full, goalOf, overOp, sayOp, type Task, taskOp } from "./base.ts";
 import { answered, type Line, next, type Tell } from "./flow.ts";
 import { caseSays, numberSays, sentAt, type World } from "./world.ts";
 
@@ -52,7 +52,7 @@ export function walk(w: World, f: Full, plan: Plan): Edit {
       const by = move.do === "due" ? `возражений нет: ${t.or}` : "возражений нет", how = l || move.do === "due" ? "done" as const : "lost" as const;
       ops.push(overOp(t.k, how, by, now));
       Object.assign(t, { over: now, end: how, line: by });
-      if (l) put(l, "yes", by); else plan.say(t.by, t.k, `${id} «${c.title}»: ${move.do === "due" ? `человек не возразил — делай, как сказала: ${t.or}` : "человек не ответил — решай сама"}`);
+      if (l) put(l, "yes", by); else ops.push(sayOp(c.n, t.by, "word", `${id} «${c.title}»: ${move.do === "due" ? `человек не возразил — делай, как сказала: ${t.or}` : "человек не ответил — решай сама"}`, now));
       continue;
     } else if (move.do === "good") { change({ good: now }); line("готово: каждая строка — «да»"); plan.log("good", c.n, c.title, { tag: c.tag, since: c.since }); continue; }
     else if (move.do === "over") { change({ over: now, end: "done" }); line("сделано"); plan.log("over", c.n, c.title, { tag: c.tag, since: c.since }); plan.soon(now); }
