@@ -57,8 +57,8 @@ async function heard(y: Yard, who: string, text: string, r: Awaited<ReturnType<t
 
 /** Слова задачи — сессии, у которой она в руках. */
 async function wordsOf(y: Yard, f: Full, t: Task, sessions: SessionRow[]): Promise<string> {
-  const { c } = f, id = caseId(y.project, c.n), { ready } = deedOf(y.tree, f), knows = met(f, t, t.who), before = knows && t.kind === "judge" ? f.answers.get(t.row!) : undefined;
-  if (isDue(t) || (c.tag === null && knows)) return `${id} «${c.title}» — ${t.text}`;
+  const { c } = f, id = caseId(y.project, c.n), { ready } = deedOf(y.tree, f), here = !!bySerial(sessions, t.who), knows = here && met(f, t, t.who), before = knows && t.kind === "judge" ? f.answers.get(t.row!) : undefined;
+  if ((isDue(t) && here) || (c.tag === null && knows)) return `${id} «${c.title}» — ${t.text}`;
   if (c.tag === null) return errandText(id, c, f.tasks.length > 1 ? await pastOf(y, c, t.at) : []);
   if (t.kind === "judge") return judgeText(id, c, ready.find((l) => l.text === t.row) ?? { text: t.row!, ask: "session" }, sentBy(f, sessions), before?.word === "no" ? before.text : undefined);
   return workText(id, c, titleOf(goalOf(y.tree, c.tag)), t.text, ready, knows ? [] : await pastOf(y, c, t.at), knows ? "" : await machineText(y, c));
@@ -105,16 +105,17 @@ async function tell(y: Yard, s: Say, row: SessionRow): Promise<Done> {
   const r = await hand(y, row, YARD, { kind: "task", ticket: caseId(y.project, s.n), text: s.text }, key);
   return r.ok && s.kind === "word" && unread(r) ? { hold: true } : done(r, gone);
 }
-/** Прочла ли сессия me всё новое о деле: слова своей задачи и слова делу. Знает это машина; чего она ещё не брала, везут сейчас же. */
+/** Прочла ли сессия me всё новое о деле: слова своей задачи и слова делу. Знает это машина; чего она ещё не брала, везут сейчас же и разом: прочтёт одним шагом, и второго отказа
+ *  не будет. */
 export async function caughtUp(y: Yard, sessions: SessionRow[], f: Full, me: string): Promise<boolean> {
   const t = opened(f), now = Date.now();
   if (t?.who !== me || t.kind === "ask" || f.c.asker === me) return true;
   if (t.sent === null || t.told === UNREAD) await call(y, { project: y.project, id: sendId(t), n: f.c.n, k: t.k, at: t.at });
   const [g] = await casesBy(y, "n = ?", f.c.n), u = g && opened(g);
-  if (u?.k !== t.k || u.at !== t.at || u.sent === null || u.told === UNREAD) return false;
+  if (u?.k !== t.k || u.at !== t.at || u.sent === null) return false;
   const says = (await y.d.all<Say>("SELECT * FROM says WHERE n = ? AND kind = 'word' ORDER BY id", f.c.n)).filter((s) => { const to = hearer({ sessions, project: y.project, now }, g, s); return typeof to === "object" && to.serial === me; });
   for (const s of says) await call(y, { project: y.project, id: `say/${s.id}`, who: me });
-  return !says.length || !(await y.d.first("SELECT 1 FROM says WHERE id IN (SELECT value FROM json_each(?))", JSON.stringify(says.map((s) => s.id))));
+  return u.told !== UNREAD && !(await y.d.first("SELECT 1 FROM says WHERE id IN (SELECT value FROM json_each(?))", JSON.stringify(says.map((s) => s.id))));
 }
 const machineText = async (y: Yard, c: Case): Promise<string> => (c.was ? (await former().past(y.env, y.fleet, y.project, c.was))?.machine ?? "" : "");
 

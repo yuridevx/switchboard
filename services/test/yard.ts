@@ -74,7 +74,7 @@ export async function site(def: object = {}, sessions: SessionRow[] = [], projec
   };
   const as = async (callsign: string, type: string, fields: object = {}, blind = false): Promise<Reply> => {
     m.acts(callsign, blind);
-    const r = await s.ask(type, { ...fields }, "klaptop", callsign);
+    const over = m.calling(callsign), r = await s.ask(type, { ...fields }, "klaptop", callsign).finally(() => over());
     if (m.speed.turn < Infinity) m.ends(callsign);
     return r;
   }, need = <T>(r: Reply): T => { if (!r.ok) throw new Error(`${r.error}: ${r.why}`); return r.result as T; };

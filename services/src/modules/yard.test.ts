@@ -423,10 +423,17 @@ describe("сессии", () => {
       for (const call of step) expect([words, (await x.act(W, call, true)).error]).toEqual([words, "changed"]);
       await x.does(W, { do: "say", ticket: id, line: "прочла" });
     }
-    await x.does(W, { do: "done", ticket: id, line: "окно и рама", links: [] });
+    // машина не брала ни новой задачи, ни слова о ней: один отказ — и прочла оба
+    x.broken.set("notice", "Host обновляется");
+    for (const f of [{ do: "task", title: "крась крышу" }, { do: "say", line: "в красный" }]) await x.does("root@laptop", { ticket: id, ...f });
+    x.m.ends("root@laptop");
+    await x.run();
+    x.broken.clear();
+    expect((await x.act(W, { do: "done", ticket: id, line: "окно и рама", links: [] })).error).toBe("changed");
+    await x.does(W, { do: "done", ticket: id, line: "крыша красная", links: [] });
     x.m.ends(W);
     await x.run();
-    expect(await x.get(id)).toMatchObject({ end: "done", tasks: [{ end: "lost" }, { end: "done", line: "окно и рама" }] });
+    expect(await x.get(id)).toMatchObject({ end: "done", tasks: [{ end: "lost" }, { end: "lost" }, { end: "done", line: "крыша красная" }] });
   });
   describe("слово о деле — той, кто его делает, кто бы это ни был", () => {
     const read = (x: Site, who = W) => x.m.read.filter((r) => r.to === who).map((r) => r.frame.text).join("\n"), word = (ticket: string) => ({ do: "say", ticket, line: "дверь не трогай" });
@@ -478,10 +485,31 @@ describe("сессии", () => {
     });
     // чьё: случайная проба 1 янв. 2027
     it("дело вернулось к прежней работнице после другой: сказанное без неё приходит с задачей", async () => {
-      const x = await moored({}, [session("helper@laptop", 6)]), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" });
+      const x = await moored({}, [session("helper@laptop", 6)]), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" }), H = "helper@laptop", at = Date.now();
+      const gives = async (f: object) => { await x.does("root@laptop", { ticket: id, ...f }); await x.run(); };
       await x.run();
-      for (const f of [{ do: "task", to: "helper@laptop", title: "возьми ты" }, word(id), { do: "task", to: W, title: "доделай" }]) { await x.does("root@laptop", { ticket: id, ...f }); await x.run(); }
-      expect([read(x, "helper@laptop"), read(x)].map((t) => t.split("дверь не трогай").length)).toEqual([2, 2]);
+      for (const f of [{ do: "task", to: H, title: "возьми ты" }, word(id), { do: "task", to: W, title: "доделай" }]) await gives(f);
+      expect([read(x, H), read(x)].map((t) => t.split("дверь не трогай").length)).toEqual([2, 2]);
+      // и ждала та, другая, а её срок пришёл, но не доехал
+      for (const f of [{ do: "task", to: H, title: "снова ты" }, { do: "say", line: "и крышу" }]) await gives(f);
+      await x.does(H, { do: "say", ticket: id, line: "жду", in: "5m", or: "посмотрю" });
+      x.broken.set("notice", "Host обновляется");
+      await x.run(at + 10 * MIN);
+      x.broken.clear();
+      await gives({ do: "task", to: W, title: "доделай ты" });
+      expect(read(x)).toContain("и крышу");
+    });
+    it("срок пришёл, а сессию тем временем убрали: новая получает дело целиком, а не одни слова срока", async () => {
+      const x = await moored(), at = Date.now(), id = await x.does("root@laptop", { do: "case", title: "Обойти столб", gist: "столб — в воде" });
+      await x.run();
+      await x.does(W, { do: "say", ticket: id, line: "жду", in: "5m", or: "проверю брод" });
+      x.broken.set("notice", "Host обновляется");
+      await x.run(at + 6 * MIN);
+      x.m.answer({ type: "session.remove", id: "r", to: W, from: YURI });
+      x.broken.clear();
+      x.m.read.length = 0;
+      await x.run(at + 20 * MIN);
+      expect(read(x)).toMatch(/столб — в воде[^]*Сейчас: Срок пришёл: проверю брод/);
     });
     it("ведущая переписала дело, пока задача в руках: узнают и работница, и приёмщица", async () => {
       const x = await moored({ ready: [{ text: "0 блокеров", ask: "session" }] }), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" }), rewrites = async (gist: string) => { await x.run(); await x.does("root@laptop", { do: "edit", ticket: id, gist }); await x.run(); };

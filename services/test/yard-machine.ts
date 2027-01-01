@@ -14,6 +14,8 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
   let plan: { at: number; who: string; patch: Patch; reads?: true }[] = [], born = 100;
   /** строки, какими они были, и с какого часа: картина отстаёт */
   let shown = [{ at: 0, rows: state.sessions }];
+  /** чей вызов сейчас в пути: шаг не кончен, и ввода она не берёт */
+  const mid = new Set<string>();
   /** непрочитанный ввод сессии — он цел и у остановленной; номера принятого; что и кем прочитано */
   const inbox = new Map<string, Frame[]>(), got = new Map<string, Set<string>>(), read: { to: string; who: string; frame: Frame }[] = [];
 
@@ -24,8 +26,8 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
   /** Пришедшее к этому мигу. Строки, которые сменил сам тест, в картине сразу. */
   function tick(): void {
     if (state.sessions !== shown.at(-1)!.rows) shown = [{ at: 0, rows: state.sessions }];
-    while (plan[0] && plan[0].at <= Date.now()) {
-      const { who, patch, at, reads } = plan.shift()!, s = state.sessions.find((x) => x.serial === who);
+    for (let i; (i = plan.findIndex((x) => x.at <= Date.now() && !(x.reads && mid.has(x.who)))) >= 0;) {
+      const { who, patch, at, reads } = plan.splice(i, 1)[0]!, s = state.sessions.find((x) => x.serial === who);
       if (!s) continue;
       if (reads) { for (const frame of inbox.get(who) ?? []) read.push({ to: s.callsign, who, frame }); inbox.delete(who); }
       set(who, patch, at);
@@ -77,6 +79,8 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
       if (!takesMessages(s.state)) throw new Error(`стенд: ${c} — ${s.state}, действовать она не может`);
       if (s.state !== "busy") set(s.serial, { state: "busy" });
     },
+    /** Вызов сессии в пути; ответ — его конец. */
+    calling(c: string): () => void { const who = row(c)?.serial ?? ""; mid.add(who); return () => void mid.delete(who); },
     /** Ход кончен; пришедшее за него, но не прочитанное начнёт следующий. */
     ends(c: string): void {
       const s = row(c);
