@@ -2,7 +2,7 @@
 // чьё: 11 — слово владельца о сроках; остальное — дизайн page/d-workshop-lead, «Машина», принятый словом «делай».
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { RULES, YARD_RULES } from "@sb/protocol";
+import { RULES, type SessionRow, YARD_RULES } from "@sb/protocol";
 import { modeText } from "../src/modules/persist/mode.ts";
 import { fleetPrompt } from "../src/core/prompt.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
@@ -74,6 +74,110 @@ describe("Верфь зовёт сессию", () => {
     expect(await digest(7)).toMatchObject({ ok: true });
     await st.settle(CS);
     expect(p.inputs).toHaveLength(2);
+  });
+});
+
+// На этих фактах стоит поддельная машина служб (services/test/yard-machine.ts): разошлись — правят оба места. чьё: стопы совета 1 янв. 2027 — стенд служб дважды прятал ошибку Верфи
+describe("что видят службы", () => {
+  const says = (text: string) => ({ type: "assistant", uuid: text, message: { role: "assistant", content: [{ type: "text", text }] } });
+  /** строка сессии, какой она ушла в картину последней */
+  const shown = () => st.link.rows(CS).at(-1)!.row as SessionRow | null, rows = () => st.link.rows(CS).map((f) => (f.row as SessionRow | null)?.state);
+  /** работница сделала первый ход, и прошёл час: last — его конец */
+  async function rested() {
+    const y = await yard();
+    await y.open();
+    await until(() => st.proc(CS).inputs.length === 1, "задача во вводе");
+    await st.turn(CS, [says("сделано")]);
+    const last = shown()!.last!;
+    st.clock.advance(3_600_000);
+    return { ...y, last, give: (n: number, from = YARD) => st.request("notice", { to: CS, kind: "result", ticket: "site-y2", text: `ответ ${n}`, uuid: uuid(n) }, from) };
+  }
+
+  it("открыта — «запускается», потом «свободна», и часа работы ещё нет: его ставит конец хода", async () => {
+    const { open } = await yard();
+    await open();
+    expect([...new Set(rows())]).toEqual(["starting", "idle"]);
+    expect(shown()).not.toHaveProperty("last");
+    await until(() => st.proc(CS).inputs.length === 1, "задача во вводе");
+    await st.turn(CS, [says("сделано")]);
+    expect(shown()).toMatchObject({ state: "idle", last: st.clock.now() });
+  });
+
+  it("ввод принят, а ход ещё не начался: в картине она свободна, с прежним часом работы; начался — занята, и только конец двигает час", async () => {
+    const { give, last } = await rested();
+    expect((await give(2)).ok).toBe(true);
+    await until(() => st.proc(CS).inputs.length === 2, "ответ во вводе");
+    expect(shown()).toMatchObject({ state: "idle", last });
+    st.proc(CS).send({ type: "system", subtype: "session_state_changed", state: "running" });
+    await until(() => shown()!.state === "busy", "занята");
+    expect(shown()!.last).toBe(last);
+    await st.turn(CS, [says("прочла")]);
+    expect(shown()).toMatchObject({ state: "idle", last: st.clock.now() });
+  });
+
+  it("остановили раньше, чем прочла: ввод цел и ждёт запуска; новому — отказ, повтору принятого — нет; запуск часа работы не двигает", async () => {
+    const { give, last } = await rested();
+    await give(2);
+    await until(() => st.proc(CS).inputs.length === 2, "ответ во вводе");
+    expect((await st.request("session.stop", { to: CS }, YARD)).ok).toBe(true);
+    expect(shown()).toMatchObject({ state: "stopped", last, halt: { by: YARD } });
+    expect([await give(2), await give(3)]).toMatchObject([{ ok: true }, { ok: false, error: "stopped" }]);
+    const before = rows().length;
+    expect((await st.request("session.start", { to: CS }, YARD)).ok).toBe(true);
+    expect([rows().slice(before), shown()]).toMatchObject([["starting", "idle"], { state: "idle", last }]);
+    expect(shown()).not.toHaveProperty("halt");
+    await until(() => st.proc(CS).inputs.length === 1, "непрочитанное у нового процесса");
+    expect(lastInput(st.proc(CS))).toContain("ответ 2");
+  });
+
+  it("убрали раньше, чем прочла: ввод пропал вместе с ней, и новой под тем же именем он не достанется", async () => {
+    const { give, task } = await rested(), { serial } = shown()!;
+    await give(2);
+    await until(() => st.proc(CS).inputs.length === 2, "ответ во вводе");
+    expect((await st.request("session.remove", { to: CS }, YARD)).ok).toBe(true);
+    expect(st.link.rows(CS).at(-1)!.row).toBeNull();
+    expect([await give(3), await st.request("session.stop", { to: CS }, YARD), await task(3, "без документа")]).toMatchObject([{ error: "not_found" }, { error: "not_found" }, { error: "no_session" }]);
+    await task(4, "заново", { spec: { name: "site-y1", cwd: join(st.dir, "site"), project: "site" } });
+    await until(() => st.proc(CS).inputs.length === 1, "задача во вводе");
+    expect([shown()!.serial === serial, lastInput(st.proc(CS))]).toEqual([false, expect.stringContaining("заново")]);
+  });
+
+  it("упала: ввода не берёт, а запуск по имени её поднимает", async () => {
+    const { give, task } = await rested(), dud = () => { const p = st.proc(CS); return p?.failInit && p.alive ? p : undefined; };
+    st.holders.failInitNext = 1;
+    st.proc(CS).exit(1);
+    // и новый процесс до готовности не дошёл
+    await until(() => !!dud(), "неготовый процесс");
+    dud()!.exit(1);
+    await until(() => shown()!.state === "failed", "упала");
+    expect([await give(2), await task(3, "ещё")]).toMatchObject([{ error: "stopped" }, { error: "failed" }]);
+    expect(st.kernel.sessions.get(CS)!.quiet()).toBeUndefined();
+    expect((await st.request("session.start", { to: CS }, YARD)).ok).toBe(true);
+    expect([shown()!.state, (await give(2)).ok]).toEqual(["idle", true]);
+  });
+
+  it("просили спокойную (calm): ввод не прочитан, идёт ход или жива фоновая работа — отказ busy, и она цела; прочла и кончила — можно", async () => {
+    const { give } = await rested(), ask = async () => [await st.request("session.stop", { to: CS, calm: true }, YARD), await st.request("session.remove", { to: CS, calm: true }, YARD)].map((r) => r.error);
+    await give(2);
+    await until(() => st.proc(CS).inputs.length === 2, "ответ во вводе");
+    expect(await ask()).toEqual(["busy", "busy"]);
+    st.proc(CS).send({ type: "system", subtype: "session_state_changed", state: "running" });
+    await until(() => shown()!.state === "busy", "занята");
+    expect(await ask()).toEqual(["busy", "busy"]);
+    await st.turn(CS, [says("прочла"), { type: "system", subtype: "task_started", task_id: "bg1", tool_use_id: "tu1", description: "сборка", task_type: "local_bash" }]);
+    expect([shown()!.background, await ask()]).toEqual([true, ["busy", "busy"]]);
+    st.proc(CS).send({ type: "system", subtype: "task_notification", task_id: "bg1", status: "completed", output_file: "", summary: "готово" });
+    await until(() => !shown()!.background, "фоновая работа кончилась");
+    // итога модель ещё не взяла: остановили бы — он пропал бы
+    expect(await ask()).toEqual(["busy", "busy"]);
+    await st.turn(CS, [says("собрано")]);
+    expect(await ask()).toEqual([undefined, undefined]);
+  });
+
+  it("корневую не остановить и не убрать", async () => {
+    const { row } = await rested();
+    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], root: row().serial }] });
+    for (const type of ["session.stop", "session.remove"]) expect(await st.request(type, { to: CS }, YARD)).toMatchObject({ ok: false, error: "root" });
   });
 });
 

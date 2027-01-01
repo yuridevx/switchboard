@@ -1,0 +1,125 @@
+// Машина на стенде Верфи: сессии глазами Host и глазами картины флота — это разное. Каждое правило — факт кода Host, и каждый закреплён на его настоящем ядре:
+// host/test/yard.test.ts, «что видят службы». Меняется Host — краснеет тот тест, и правят оба места.
+import { vi } from "vitest";
+import { fail, type Frame, ok, type Reply, type SessionRow, takesMessages, YARD } from "@sb/protocol";
+
+type Row = SessionRow & { serial: string };
+type Patch = Partial<SessionRow> | ((at: number) => Partial<SessionRow>);
+
+/** root — корневая: её не остановить и не убрать. fault — Верфь сделала то, чего нельзя: остановила или убрала, не спросив, сессию, которая ввод ещё не прочла или ведёт ход. */
+export function machine(state: { sessions: SessionRow[] }, { root, fault }: { root: string; fault: (why: string) => void }) {
+  /** Сколько чего ждать, мс: строка идёт в картину, процесс встаёт, свободный берёт ввод, ход идёт. Ход без конца (Infinity) кончает тест — ends. */
+  const speed = { seen: 100, boot: 2_000, take: 1_000, turn: 1_000 };
+  /** что будет с сессией и когда: встала, прочла ввод и занята, кончила ход */
+  let plan: { at: number; who: string; patch: Patch; reads?: true }[] = [], born = 100;
+  /** строки, какими они были, и с какого часа: картина отстаёт */
+  let shown = [{ at: 0, rows: state.sessions }];
+  /** непрочитанный ввод сессии — он цел и у остановленной; номера принятого; что и кем прочитано */
+  const inbox = new Map<string, Frame[]>(), got = new Map<string, Set<string>>(), read: { to: string; frame: Frame }[] = [];
+
+  const show = (rows: SessionRow[], at = Date.now()): void => { state.sessions = rows; shown.push({ at, rows }); };
+  const set = (who: string, patch: Patch, at = Date.now()): void => show(state.sessions.map((x) => (x.serial === who ? { ...x, ...(typeof patch === "function" ? patch(at) : patch) } : x)), at);
+  const off = (who: string): void => void (plan = plan.filter((x) => x.who !== who));
+  const then = (who: string, at: number, patch: Patch, reads?: true): void => void (plan = [...plan, { at, who, patch, ...(reads ? { reads } : {}) }].sort((a, b) => a.at - b.at));
+  /** Пришедшее к этому мигу. Строки, которые сменил сам тест, в картине сразу. */
+  function tick(): void {
+    if (state.sessions !== shown.at(-1)!.rows) shown = [{ at: 0, rows: state.sessions }];
+    while (plan[0] && plan[0].at <= Date.now()) {
+      const { who, patch, at, reads } = plan.shift()!, s = state.sessions.find((x) => x.serial === who);
+      if (!s) continue;
+      if (reads) { for (const frame of inbox.get(who) ?? []) read.push({ to: s.callsign, frame }); inbox.delete(who); }
+      set(who, patch, at);
+    }
+  }
+  const row = (c: string): Row | undefined => (tick(), state.sessions.find((x): x is Row => x.callsign === c));
+  /** Ход: свободная берёт ввод не сразу, и до того в картине она свободна; час последней работы двигает конец хода — и только он. Идущий ход возьмёт ввод сам. */
+  function turn(s: Row, from = Date.now()): void {
+    const at = from + speed.take;
+    if (s.state === "busy") plan = plan.filter((x) => x.who !== s.serial || x.reads);
+    then(s.serial, at, { state: "busy" }, true);
+    if (speed.turn < Infinity) then(s.serial, at + speed.turn, (x) => ({ state: "idle", last: x }));
+  }
+  function input(c: string, frame: Frame): void {
+    const s = row(c)!, waits = inbox.get(s.serial);
+    inbox.set(s.serial, [...(waits ?? []), frame]);
+    if (waits) return;
+    turn(s, s.state === "starting" ? plan.find((x) => x.who === s.serial)?.at : undefined);
+  }
+  /** Запуск: «запускается», потом «свободна», и непрочитанное берётся. Часа последней работы он не двигает. */
+  function start(s: Row): void {
+    off(s.serial); set(s.serial, { state: "starting", halt: undefined });
+    const at = Date.now() + speed.boot;
+    then(s.serial, at, { state: "idle" });
+    if (inbox.has(s.serial)) turn(row(s.callsign)!, at);
+  }
+  const no = (f: Frame, word: string, c: string, s?: SessionRow) => fail(f.id!, word, `${c}: ${s ? `сессия ${s.state}` : "нет такой"}`);
+
+  return {
+    speed, row, read, got,
+    /** картина флота: строки приходят в неё с опозданием */
+    picture: (): SessionRow[] => (tick(), shown.findLast((x) => x.at <= Date.now() - speed.seen)?.rows ?? shown[0]!.rows),
+    /** что случилось с сессией само: её остановил человек, она упала, её запустили. Процесса не стало — непрочитанное ждёт запуска, а оборванный ход часа не двигает */
+    put(c: string, o: Partial<SessionRow>): void {
+      const s = row(c);
+      if (s && o.state) off(s.serial);
+      state.sessions = state.sessions.map((x) => (x.callsign === c ? { ...x, ...o } : x));
+      if (s && o.state === "idle" && inbox.has(s.serial)) turn(row(c)!);
+    },
+    /** Сессия действует, пока идёт её ход: сперва встала и прочла ввод — время доходит до этого мига, — а ход действием и кончается. */
+    acts(c: string): void {
+      const was = row(c);
+      if (!was) return;
+      vi.setSystemTime(Math.max(Date.now(), ...plan.flatMap((x) => (x.who === was.serial && x.reads ? x.at : []))));
+      const s = row(c)!;
+      if (!takesMessages(s.state)) throw new Error(`стенд: ${c} — ${s.state}, действовать она не может`);
+      if (speed.turn === Infinity) return s.state === "busy" ? undefined : set(s.serial, { state: "busy" });
+      off(s.serial); set(s.serial, { state: "idle", last: Date.now() });
+    },
+    /** Ход кончен; пришедшее за него, но не прочитанное начнёт следующий. */
+    ends(c: string): void {
+      const s = row(c);
+      if (s?.state !== "busy") return;
+      off(s.serial); set(s.serial, { state: "idle", last: Date.now() });
+      if (inbox.has(s.serial)) turn(row(c)!);
+    },
+    answer(f: Frame): Reply {
+      const x = f as Frame & { name?: string; spec?: SessionRow["spec"]; uuid?: string; calm?: true }, id = f.id!, to = f.to as string, c = f.type === "role.wake" ? `${x.name}@${to.slice(1)}` : to, s = row(c), known = !!s && !!x.uuid && !!got.get(s.serial)?.has(x.uuid);
+      /** ввод принят; повтор принятого — ответ на прежнее */
+      const take = (who: Row) => { if (known) return; if (x.uuid) got.set(who.serial, new Set(got.get(who.serial)).add(x.uuid)); input(c, f); };
+      switch (f.type) {
+        case "role.wake": {
+          if (!s && !x.spec) return no(f, "no_session", c);
+          if (s && s.state === "failed") return no(f, "failed", c, s);
+          if (s && !takesMessages(s.state)) return no(f, "stopped", c, s);
+          if (!s) {
+            const serial = `s-00000000-0000-4000-8000-${String(born++).padStart(12, "0")}`;
+            show([...state.sessions, { callsign: c, serial, state: "starting", by: f.from!, since: Date.now(), spec: x.spec! }]);
+            then(serial, Date.now() + speed.boot, { state: "idle" });
+          }
+          take(row(c)!);
+          return ok(id, { callsign: c, queued: false, serial: row(c)!.serial });
+        }
+        // новому вводу остановленная отказывает: запускает её session.start; повтору принятого — нет
+        case "notice": case "message": {
+          if (!s) return no(f, "not_found", c);
+          if (!known && !takesMessages(s.state)) return no(f, "stopped", c, s);
+          if (f.priority !== "quiet") take(s);
+          return ok(id, {});
+        }
+        case "session.start": if (!s) return no(f, "not_found", c); if (s.state === "stopped" || s.state === "failed") start(s); return ok(id, {});
+        case "session.stop": case "session.remove": {
+          if (!s) return no(f, "not_found", c);
+          if (s.serial === root) return no(f, "root", c, s);
+          // мерка машины: у стоящей хода нет, а непрочитанное у неё цело, пока она на месте
+          const unread = s.state !== "failed" && inbox.has(s.serial), busy = s.state === "starting" || s.state === "busy" || (unread && s.state !== "stopped");
+          if (x.calm && busy) return no(f, "busy", c, s);
+          if (f.from === YARD && (busy || unread)) fault(`Верфь ${f.type === "session.stop" ? "остановила" : "убрала"} ${c}, а та ${s.state === "busy" ? "ведёт ход" : "ввода ещё не прочла"}`);
+          off(s.serial);
+          if (f.type === "session.remove") { inbox.delete(s.serial); show(state.sessions.filter((r) => r.serial !== s.serial)); } else if (s.state !== "stopped") set(s.serial, { state: "stopped", halt: { why: "stop", by: f.from! } });
+          return ok(id, {});
+        }
+        default: return ok(id, {});
+      }
+    },
+  };
+}

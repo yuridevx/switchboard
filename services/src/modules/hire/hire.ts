@@ -7,7 +7,7 @@ import {
   machineSleep, message, messageCancel, type MachineRow, newId, notice, ok, passes, personOf, Refusal, type RefusalWord, type Reply, revoke, roleWake, type RequestDef, sessionOpen, sessionRemove, type SessionRow, type Who,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle, log, outbound } from "../../env.ts";
-import { ask, asleep, knock, onAsleep } from "../../machine.ts";
+import { ask, asleep, knock, onAsleep, unsure } from "../../machine.ts";
 import { projectFor } from "../../project.ts";
 import { type Op, records } from "../../records.ts";
 import { keeperLink } from "../builds/contract.ts";
@@ -254,7 +254,7 @@ async function deliver(c: World, o: Order, now: number): Promise<void> {
     if (asleep(r)) return d.run("UPDATE waiting SET sent = NULL WHERE id = ?", x.id);
     await d.run("DELETE FROM waiting WHERE id = ?", x.id);
     // сессия открыта, а задача до неё не дошла: открывшая ответ машины не видит — слово о сбое уходит ей
-    const unknown = r?.error === "timeout" || !!r?.sent;
+    const unknown = unsure(r);
     const why = r && (r.ok ? (r.result as { failed?: string } | undefined)?.failed : unknown ? `исход неизвестен: ${r.why}` : `${r.error}${r.why ? ` — ${r.why}` : ""}`);
     if (f.type === sessionOpen.name) {
       // открытая сессия — место занято с этой минуты, а не с ближайшего такта

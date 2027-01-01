@@ -28,7 +28,7 @@ const SCHEMA = [
   "CREATE INDEX IF NOT EXISTS cases_key ON cases (key) WHERE key IS NOT NULL",
   "CREATE INDEX IF NOT EXISTS cases_was ON cases (was) WHERE was IS NOT NULL",
   // задача: who — номер сессии или адрес человека, нет — сессию ещё не открыли. sent — когда отвезена: нет — везёт проход, хотя бы Worker и умер посреди. heard — когда о ней
-  // последний раз что-то сказали; till, word и cond — срок, что тогда и команда, которая приводит его раньше; told — сессии сказано, что ход кончается без решения
+  // последний раз что-то сказали; till, word и cond — срок, что тогда и команда, которая приводит его раньше; told — сессии сказано: у отвезённой — что ход кончается без решения, у неотвезённой — сами слова, отказом
   `CREATE TABLE IF NOT EXISTS tasks (k INTEGER PRIMARY KEY AUTOINCREMENT, n INTEGER NOT NULL, kind TEXT NOT NULL, row TEXT, who TEXT, by TEXT NOT NULL, text TEXT NOT NULL, options TEXT, at INTEGER NOT NULL, sent INTEGER, heard INTEGER NOT NULL,
     till INTEGER, word TEXT, cond TEXT, told INTEGER NOT NULL DEFAULT 0, over INTEGER, end TEXT, line TEXT)`,
   "CREATE INDEX IF NOT EXISTS tasks_n ON tasks (n)",
@@ -40,6 +40,8 @@ const SCHEMA = [
   "CREATE INDEX IF NOT EXISTS lines_n ON lines (n)",
   // что ведущей сказано: who — тег её цели, key — повод; first — когда он появился, at — когда сказан последний раз. Повод ушёл — строки нет
   "CREATE TABLE IF NOT EXISTS told (who TEXT NOT NULL, key TEXT NOT NULL, first INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (who, key))",
+  // слова сессии who о деле n, кроме задач и ответов на поручения: те везут по их собственным записям. Машина взяла — строки нет
+  "CREATE TABLE IF NOT EXISTS says (id INTEGER PRIMARY KEY AUTOINCREMENT, n INTEGER NOT NULL, who TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL)",
   // обращения наружу, что сейчас в пути: id — о чём, at — когда ушло. Ответило — строки нет; не ответило за FLIGHT_MS — Worker умер, и проход обращается снова
   "CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY, at INTEGER NOT NULL)",
   // номер правки проекта: каждая запись двигает его
@@ -131,6 +133,36 @@ export function seatName(project: string, { c, tasks }: Pick<Full, "c" | "tasks"
   const i = [...new Set(tasks.flatMap((x) => (x.kind === "judge" ? x.row! : [])))].indexOf(t.row ?? "");
   return `${caseId(project, c.n)}${t.kind === "judge" ? `-judge${i > 0 ? `-${i + 1}` : ""}` : ""}`;
 }
+/** Эту ли сессию открыла Верфь на задачу t: пока ответ машины в пути или потерялся, её выдаёт имя. */
+export const seats = (p: Pick<Place, "project">, f: Pick<Full, "c" | "tasks">, t: Pick<Task, "kind" | "row">, s: SessionRow): s is Seated => s.by === YARD && ours(p, s) && sessionName(s.callsign) === seatName(p.project, f, t);
+/** Была ли у сессии who в деле задача до этой: нет — дела она ещё не видела. */
+export const met = ({ tasks }: Pick<Full, "tasks">, t: Pick<Task, "k">, who: string | null): boolean => tasks.some((x) => x.k !== t.k && x.who === who && x.sent !== null);
+const DUE = "Срок пришёл: ";
+export const dueText = (or: string | null): string => `${DUE}${or ?? ""}`;
+export const isDue = (t: Pick<Task, "text">): boolean => t.text.startsWith(DUE);
+/** С этой ли задачей сессию who позвали в дело: других слов у неё там не было, и раз пришла — эти прочла. Чья прежняя задача её места, неизвестно — могла быть и её: новые слова ещё
+ *  везут, как и слова срока. */
+export const called = (p: Pick<Place, "project">, f: Pick<Full, "c" | "tasks">, t: Task, who: string): boolean =>
+  !isDue(t) && !f.tasks.some((x) => x.k < t.k && x.kind !== "ask" && (x.who === who || (x.who === null && seatName(p.project, f, x) === seatName(p.project, f, t))));
+/** Поручение и дело, названное сессии: слова — ей одной. Не стало её — это конец задачи, а не работа другой. */
+export const given = ({ c }: Pick<Full, "c">, t: Pick<Task, "kind">): boolean => c.tag === null || (!!c.who && t.kind !== "judge");
+/** Задача, которую ещё не отвезли. Ожидания себе не возят: в свой час о нём скажет ответ. */
+export const unsent = ({ c, tasks }: Pick<Full, "c" | "tasks">): Task | undefined => tasks.find((t) => t.over === null && t.sent === null && !(c.tag === null && c.asker === t.who));
+/** Обращение, которое везёт слова задачи; в нём их версия — час at. */
+export const sendId = (t: Pick<Task, "k" | "at">): string => `send/${t.k}/${t.at}`;
+/** Чьи задачи этих дел, если служба того ещё не записала: ответ машины в пути или потерялся, а открытую сессию выдаёт имя. Номер ложится сразу: дальше её узнают по нему все.
+ *  Отвезена задача, только если пришла она сама (me), а открыли её с нею. */
+export async function claim(p: Place, sessions: SessionRow[], cases: Full[], me: string, now = Date.now()): Promise<void> {
+  const ops = cases.flatMap((f): Op[] => {
+    const t = unsent(f), s = t && t.kind !== "ask" && !given(f, t) ? sessions.find((x) => seats(p, f, t, x)) : undefined, sent = t && s?.serial === me && called(p, f, t, me) ? now : null;
+    if (!t || !s || (t.who === s.serial ? sent === null : bySerial(sessions, t.who))) return [];
+    Object.assign(t, { who: s.serial, sent });
+    return [["UPDATE tasks SET who = ?, sent = ? WHERE k = ? AND at = ? AND sent IS NULL", s.serial, sent, t.k, t.at]];
+  });
+  if (ops.length) await p.d.batch([...ops, BUMP]);
+}
+/** Дела, чьи задачи ещё не отвезены. */
+export const UNSENT = "n IN (SELECT n FROM tasks WHERE over IS NULL AND sent IS NULL)";
 export const goalOf = ({ of, top }: Tree, tag: string | null): Goal => (tag && of.get(tag)) || top;
 
 /** Правка дела: поля, новые строки хронологии и записи рядом — задачи, ответы. */
@@ -145,6 +177,15 @@ export const editOps = (n: number, e: Edit, now: number): Op[] => {
 /** Записать правку прочитанного дела. Ответ — прошла ли: дело сменилось с чтения — не пишется ничего. */
 export async function edit({ d }: Pick<Place, "d">, c: Pick<Case, "n" | "rev">, e: Edit, now: number): Promise<boolean> {
   return "rows" in (await d.batchUnless(["SELECT 1 FROM cases WHERE n = ? AND rev <> ?", c.n, c.rev], [...editOps(c.n, e, now), BUMP]));
+}
+/** Правка дела n по событию: второй раз его не пришлют, поэтому дело, которое сменилось с чтения, читают и решают снова. change вернул пусто — править нечего. Ответ — легла ли. */
+export async function revise(p: Place, n: number, change: (f: Full, now: number) => Edit | undefined): Promise<boolean> {
+  for (let i = 0; i < 9; i++) {
+    const [f] = await casesBy(p, "n = ?", n), now = Date.now(), e = f && change(f, now);
+    if (!e || (await edit(p, f.c, e, now))) return !!e;
+  }
+  p.w.log.warn("событие в дело не легло: его всё время правят", { module: NAME, fleet: p.fleet, project: p.project, case: caseId(p.project, n) });
+  return false;
 }
 /** Новая задача. */
 export type Fresh = { kind: Task["kind"]; row?: string; who: string | null; by: string; text: string; options?: string[]; till?: number; or?: string; cond?: WsWhen };
@@ -168,12 +209,19 @@ export async function add({ d }: Pick<Place, "d">, c: Parameters<typeof addOps>[
   return "stopped" in r ? { was: Number(r.stopped[0]!.n) } : { n: Number(r.rows[0]![0]!.n) };
 }
 
+/** Слова сессии о деле. word — весть: её ждут, и дойдёт она, когда бы та ни встала. stop — задачу сняли, note — к сведению: они для той, что на ногах и новой задачи ещё не получила. */
+export type Say = { id: number; n: number; who: string; kind: "word" | "stop" | "note"; text: string; at: number };
+/** Везёт их проход; who — не сессия: говорить некому, и строку он снимет. */
+export const sayOp = (n: number, who: string, kind: Say["kind"], text: string, now: number): Op => ["INSERT INTO says (n, who, kind, text, at) VALUES (?, ?, ?, ?, ?)", n, who, kind, text, now];
+
 /* ===== Люди и сессии ===== */
 
 export const ours = (p: Pick<Place, "project">, s: SessionRow | undefined): s is Seated => !!s?.serial && s.spec.project === p.project;
 export const nameOf = (who: string, sessions: SessionRow[]): string => bySerial(sessions, who)?.callsign ?? who;
-/** Остановила сама Верфь — за тишину: своим делом она её и поднимает, и убирает. Кого остановил человек, того не трогает. */
-export const laid = (s: Pick<SessionRow, "state" | "halt">): boolean => s.state === "stopped" && s.halt?.by === YARD;
+/** Остановила её не Верфь: такую она не поднимает и не убирает. Уложенную за тишину поднимает любое её дело. */
+export const held = (s: Pick<SessionRow, "state" | "halt"> | undefined): boolean => s?.state === "stopped" && s.halt?.by !== YARD;
+/** Ввода ей не дают: её остановил человек или она упала. Ради слов и ответов таких не поднимают — ждут, пока встанет; упавшую поднимает только новая задача. */
+export const down = (s: SessionRow | undefined): boolean => held(s) || s?.state === "failed";
 /** До какого часа сессия с человеком: час тишины после его слова. Часа его слова машина не назвала, а пометка стоит — пока её не снимут. */
 export const withHuman = (s: Pick<SessionRow, "humanAt" | "spec">, quiet: number): number => (s.humanAt !== undefined ? s.humanAt + quiet : s.spec.human ? Infinity : 0);
 
