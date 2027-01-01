@@ -156,6 +156,14 @@ describe("переезд", () => {
     const all = x.heard(), to = (who: string, word: string) => all.filter((h) => h.to === who && h.text.includes(word)).length;
     expect([to("coder@laptop", "НЕ ТРОГАЙ ДВЕРЬ"), to("coder-2@laptop", "окно убрали"), (await x.page()).cases.length]).toEqual([1, 1, 1]);
   });
+  it("пауза мастерской стояла со сроком: переезд её кончает, и назвавшей это говорят один раз", async () => {
+    const x = await shop();
+    x.need(await x.as("coder@laptop", "workshop.pause", { on: true, in: "5h", or: "снять паузу после замера" }));
+    x.need(await x.apply({ move: true }));
+    await x.run(Date.now() + 2 * MIN);
+    await x.run(Date.now() + 6 * HOUR);
+    expect(x.heard().filter((h) => h.text.includes("снять паузу после замера")).map((h) => h.to)).toEqual(["coder@laptop"]);
+  });
   it("держательница ушла в другой проект: здесь она не держит — дело свободно, а поручение снова у давшей", async () => {
     const x = await shop(), one = await post(x, "root@laptop", { title: "Дверь" }), two = await post(x, "root@laptop", { ...MINE, to: "coder@laptop", title: "Посчитай прогоны", ready: "число" });
     x.need(await act(x.s, "coder@laptop", { do: "take", ticket: one }));
