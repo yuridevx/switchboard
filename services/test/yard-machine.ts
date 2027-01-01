@@ -14,10 +14,11 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
   let plan: { at: number; who: string; patch: Patch; reads?: true }[] = [], born = 100;
   /** строки, какими они были, и с какого часа: картина отстаёт */
   let shown = [{ at: 0, rows: state.sessions }];
-  /** чей вызов сейчас в пути: шаг не кончен, и ввода она не берёт */
-  const mid = new Set<string>();
+  /** чей вызов сейчас в пути: шаг не кончен, и ввода она не берёт. deaf — чей ход вернули словами: нового ввода модель в ответе на них ещё не видит (проба настоящего Claude Code,
+   *  1 янв. 2027), и прочтёт его после следующего шага */
+  const mid = new Set<string>(), deaf = new Set<string>();
   /** непрочитанный ввод сессии — он цел и у остановленной; номера принятого; что и кем прочитано */
-  const inbox = new Map<string, Frame[]>(), got = new Map<string, Set<string>>(), read: { to: string; who: string; frame: Frame }[] = [];
+  const inbox = new Map<string, Frame[]>(), got = new Map<string, Map<string, string>>(), read: { to: string; who: string; frame: Frame }[] = [];
 
   const show = (rows: SessionRow[], at = Date.now()): void => { state.sessions = rows; shown.push({ at, rows }); };
   const set = (who: string, patch: Patch, at = Date.now()): void => show(state.sessions.map((x) => (x.serial === who ? { ...x, ...(typeof patch === "function" ? patch(at) : patch) } : x)), at);
@@ -26,7 +27,7 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
   /** Пришедшее к этому мигу. Строки, которые сменил сам тест, в картине сразу. */
   function tick(): void {
     if (state.sessions !== shown.at(-1)!.rows) shown = [{ at: 0, rows: state.sessions }];
-    for (let i; (i = plan.findIndex((x) => x.at <= Date.now() && !(x.reads && mid.has(x.who)))) >= 0;) {
+    for (let i; (i = plan.findIndex((x) => x.at <= Date.now() && !(x.reads && (mid.has(x.who) || deaf.has(x.who))))) >= 0;) {
       const { who, patch, at, reads } = plan.splice(i, 1)[0]!, s = state.sessions.find((x) => x.serial === who);
       if (!s) continue;
       if (reads) { for (const frame of inbox.get(who) ?? []) read.push({ to: s.callsign, who, frame }); inbox.delete(who); }
@@ -74,18 +75,21 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
     acts(c: string, blind = false): void {
       const was = row(c);
       if (!was) return;
-      if (!blind) vi.setSystemTime(Math.max(Date.now(), ...plan.flatMap((x) => (x.who === was.serial && x.reads ? x.at : []))));
+      if (!blind && !deaf.has(was.serial)) vi.setSystemTime(Math.max(Date.now(), ...plan.flatMap((x) => (x.who === was.serial && x.reads ? x.at : []))));
       const s = row(c)!;
       if (!takesMessages(s.state)) throw new Error(`стенд: ${c} — ${s.state}, действовать она не может`);
       if (s.state !== "busy") set(s.serial, { state: "busy" });
     },
-    /** Вызов сессии в пути; ответ — его конец. */
-    calling(c: string): () => void { const who = row(c)?.serial ?? ""; mid.add(who); return () => void mid.delete(who); },
+    /** Вызов сессии в пути; ответ — его конец: шаг кончен. */
+    calling(c: string): () => void { const who = row(c)?.serial ?? ""; mid.add(who); return () => { mid.delete(who); deaf.delete(who); }; },
+    /** Ход вернули словами: он продолжается. */
+    back: (c: string): void => void deaf.add(row(c)!.serial),
+    deaf: (c: string): boolean => deaf.has(row(c)?.serial ?? ""),
     /** Ход кончен; пришедшее за него, но не прочитанное начнёт следующий. */
     ends(c: string): void {
       const s = row(c);
       if (s?.state !== "busy") return;
-      off(s.serial); set(s.serial, { state: "idle", last: Date.now() });
+      off(s.serial); deaf.delete(s.serial); set(s.serial, { state: "idle", last: Date.now() });
       if (inbox.has(s.serial)) turn(row(c)!);
     },
     answer(f: Frame): Reply {
@@ -94,7 +98,7 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
       const take = (who: Row): { queued: boolean } => {
         const busy = who.state !== "idle";
         if (known) return { queued: busy && !!inbox.get(who.serial)?.some((q) => (q as { uuid?: string }).uuid === x.uuid) };
-        if (x.uuid) got.set(who.serial, new Set(got.get(who.serial)).add(x.uuid));
+        if (x.uuid) got.set(who.serial, new Map(got.get(who.serial)).set(x.uuid, f.from!));
         if (f.priority === "quiet") return { queued: true };
         input(c, f);
         return { queued: busy };
@@ -116,6 +120,8 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
         case "notice": case "message": {
           if (!s) return no(f, "not_found", c);
           if (!known && !takesMessages(s.state)) return no(f, "stopped", c, s);
+          // номер сообщения — его отправителя; номер служебного даёт служба, а имя давшей с переездом меняется
+          if (known && f.type === "message" && got.get(s.serial)!.get(x.uuid!) !== f.from) return no(f, "not_owner", c, s);
           return ok(id, take(s));
         }
         case "session.start": if (!s) return no(f, "not_found", c); if (s.state === "stopped" || s.state === "failed") start(s); return ok(id, {});

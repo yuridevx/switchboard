@@ -88,7 +88,7 @@ export async function site(def: object = {}, sessions: SessionRow[] = [], projec
     ends: async (callsign: string, o: object = {}): Promise<{ words?: string }> => {
       m.acts(callsign, true);
       const r = need<{ words?: string }>(await s.ask("work.turn", { project, serial: m.row(callsign)!.serial, ...o }, "klaptop"));
-      if (!r.words && m.speed.turn < Infinity) m.ends(callsign);
+      if (r.words) m.back(callsign); else if (m.speed.turn < Infinity) m.ends(callsign);
       return r;
     },
     /** действие, которое должно пройти: номер дела */

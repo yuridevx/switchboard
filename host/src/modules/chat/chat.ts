@@ -293,10 +293,11 @@ export function make(): Module {
         return r;
       },
 
-      /** Задача, ответ на неё и весть: шлёт служба или машина — вид называет она, а не модель. ticket — дело или поручение, с которым они пришли. */
+      /** Задача, ответ на неё и весть: шлёт служба или машина — вид называет она, а не модель. ticket — дело или поручение, с которым они пришли. Номер ввода даёт служба, а имя —
+       *  той, чьими словами говорит: та могла с тех пор переехать или уйти, и повтор остаётся повтором. */
       notice({ to, kind, text, ticket, uuid }: { to: string; kind: "task" | "result" | "news"; text: string; ticket?: string; uuid?: string }, ctx: Ctx) {
-        const s = session(to);
-        return admit(s, ctx.from, uuid) ?? accept(s, ctx.from, kind, text, { ticket, uuid });
+        const s = session(to), first = uuid === undefined ? undefined : s.got(uuid)?.from;
+        return admit(s, first || ctx.from, uuid) ?? accept(s, ctx.from, kind, text, { ticket, uuid });
       },
 
       /** Отмена своего сообщения, пока ход его не взял. */
