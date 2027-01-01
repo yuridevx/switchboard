@@ -9,13 +9,14 @@ import { act, sayError, sayWord } from "../api.ts";
 import { MODES, useCall, usePins, useShown } from "../common.tsx";
 import { effortWord } from "../lib/Effort.tsx";
 import { plural, usd } from "../lib/time.ts";
+import { badName, NameInput } from "../lib/names.tsx";
 import { ModelPicker, offerId, PINS, useEfforts, useOffers, type Offer, providerWord } from "../lib/ModelPicker.tsx";
 import { useTags } from "../lib/tags.ts";
 import { RoutePage } from "../lib/Page.tsx";
 import { firstRefused, termEnd, TERMS } from "../session/index.ts";
 import { awayWord, holdsSessions, isPlace, powerOf, useFleet } from "../store/fleet.ts";
 
-export const nameOf = (cwd: string) => (cwd.split(/[\\/]/).filter(Boolean).pop() ?? "session").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "session";
+export const nameOf = (cwd: string) => (cwd.split(/[\\/]/).filter(Boolean).pop() ?? "session").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^[-_]+|-+$/g, "") || "session";
 
 /** Порядок машин в выборе: на связи раньше, свои раньше чужих, дальше по имени. */
 export function sortMachines(list: MachineRow[], me?: string): MachineRow[] {
@@ -145,7 +146,7 @@ export function NewForm() {
   const said = [prompt.trim(), seat && code && !badRepo ? codeLine(code) : ""].filter(Boolean).join("\n\n");
   /** Своя машина вместо отдельного места: выбор на экране один. */
   const home = (machine: string, cwd: string) => set({ seat: null, machine, cwd });
-  const finalName = name || nameOf(folder);
+  const finalName = name || nameOf(folder), wrong = badName(finalName);
   // модель обязательна: провайдер и точное имя из каталога; значения «по умолчанию» нет
   const model = chosen ?? modelFor(offers, mates, machine, pins);
   // модель по подписке идёт на аккаунтах, данных проекту: нет таких — сессия встала бы и отказала на первом ходу. Список не прочитан — не судим
@@ -175,7 +176,7 @@ export function NewForm() {
   useEffect(() => { const t = setTimeout(stand, 600); return () => clearTimeout(t); }, []);
   useEffect(() => { onScreen.current = true; return () => void (onScreen.current = false); }, []);
   /** Есть ли где открыть. Место выбрано, а провайдеры ещё не прочитаны — ждём их: на своей машине эту сессию не просили. */
-  const can = told && !poor && (seat ? !!driver && !badRepo : !!machine && !!cwd);
+  const can = told && !poor && !wrong && (seat ? !!driver && !badRepo : !!machine && !!cwd);
   const start = async () => {
     if (asked.current || !can || !model) return;
     setBusy(asked.current = true);
@@ -204,7 +205,7 @@ export function NewForm() {
   };
   return (
     <Stack gap="sm">
-      <TextInput autoFocus label="Имя" className="mono" placeholder={finalName} value={name} onChange={(e) => set({ name: e.currentTarget.value.toLowerCase() })}
+      <NameInput autoFocus label="Имя" placeholder={finalName} value={name} onName={(name) => set({ name })} error={wrong}
         onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && (e.preventDefault(), void start())} />
       <Textarea autosize minRows={2} maxRows={8} placeholder="Что сделать" aria-label="Первое сообщение" value={prompt} onChange={(e) => set({ prompt: e.currentTarget.value })}
         onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && (e.preventDefault(), void start())} />

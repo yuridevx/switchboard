@@ -6,7 +6,7 @@ import { useState } from "react";
 import { api, sayError } from "../api.ts";
 import { personWord } from "../common.tsx";
 import { useFleet } from "../store/fleet.ts";
-import { NameInput, okName } from "../lib/names.tsx";
+import { badName, NameInput, okName } from "../lib/names.tsx";
 
 export type ConsentAsk = { client: string; back: string; challenge: string; state: string };
 
@@ -72,7 +72,7 @@ export function Consent() {
           <dt>От имени</dt><dd>{personWord(you?.person ?? "")}</dd>
         </dl>
         <Text size="sm">Клиент получит пропуск устройства и сможет всё, что можете вы: писать сессиям, открывать новые, запускать команды на ваших машинах. Отозвать — «Настройки → Пропуска».</Text>
-        <NameInput label="Имя устройства клиента" value={label} onName={setLabel} error={okName(label) ? undefined : "латиница, цифры, дефис"} />
+        <NameInput label="Имя устройства клиента" value={label} onName={setLabel} error={badName(label)} />
         {why && <Text c="red" size="sm">{why}</Text>}
         <Group>
           <Button loading={busy} disabled={!okName(label)} onClick={() => void allow()}>Разрешить</Button>
