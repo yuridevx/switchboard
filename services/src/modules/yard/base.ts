@@ -2,15 +2,15 @@
 // Правка дела — одна пачка, всё или ничего: проходит, только если дело не менялось с чтения (rev дела). Каждая запись двигает и общий номер правки проекта: проход
 // пишет, только если он тот же, что при чтении, — поэтому два прохода разом и правка посреди прохода ничего не удваивают.
 // Схему живых таблиц не меняем: новое состояние — новой таблицей.
-import { askerOf, bySerial, caseId, changedWhat, errFields, kindOf, machineOf, newId, type Pace, prOf, type ReadyLine, Refusal, type SessionRow, sessionName, type WsWhen, YARD, YardDef, type YardEnd } from "@sb/protocol";
+import { askerOf, bySerial, caseId, changedWhat, errFields, kindOf, machineOf, newId, type Pace, prOf, type ReadyLine, Refusal, type SessionRow, sessionName, termMs, type WsWhen, YARD, YardDef, type YardEnd } from "@sb/protocol";
 import { changed, type Ctx, type Env, outside, type Outside } from "../../env.ts";
 import { projectFor, projects, sessionsOf } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { set, soon } from "../clock/contract.ts";
 import { active, type Saved, savedIn } from "../work/contract.ts";
-import { type Answer, type Deed, isWork, rests, type Task as Flow } from "./flow.ts";
-import { type Goal, leadOf, readyOf, termsOf, type Tree, treeOf } from "./tree.ts";
+import { type Answer, type Deed, isWork, keyOf, rests, sentAt, type Task as Flow } from "./flow.ts";
+import { type Goal, isEdit, leadOf, readyOf, termsOf, type Tree, treeOf } from "./tree.ts";
 
 export const NAME = "yard";
 const SCHEMA = [
@@ -33,7 +33,7 @@ const SCHEMA = [
     till INTEGER, word TEXT, cond TEXT, told INTEGER NOT NULL DEFAULT 0, over INTEGER, end TEXT, line TEXT)`,
   "CREATE INDEX IF NOT EXISTS tasks_n ON tasks (n)",
   "CREATE INDEX IF NOT EXISTS tasks_open ON tasks (who) WHERE over IS NULL",
-  // ответ на строку «готово» — под её текстом: переписали строку — её спросят заново. at — 0: спросить сейчас
+  // ответ на строку «готово» row — пару «условие и ответчик» (keyOf): переписали любое из двух — её спросят заново. at — 0: спросить сейчас
   "CREATE TABLE IF NOT EXISTS answers (n INTEGER NOT NULL, row TEXT NOT NULL, word TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, since INTEGER NOT NULL, noes INTEGER NOT NULL, PRIMARY KEY (n, row))",
   // хронология: sys — строку написала служба
   "CREATE TABLE IF NOT EXISTS lines (n INTEGER NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL, text TEXT NOT NULL, sys INTEGER NOT NULL)",
@@ -43,6 +43,8 @@ const SCHEMA = [
   // слова о деле n, кроме задач и ответов на поручения: те везут по их собственным записям. who — кому: номер сессии или имя её места; пусто — той, кто делает дело, кто бы это
   // ни был. Дошли — строки нет
   "CREATE TABLE IF NOT EXISTS says (id INTEGER PRIMARY KEY AUTOINCREMENT, n INTEGER NOT NULL, who TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL)",
+  // кто завёл дело — постоянным номером: by — подпись людям, а имя сессии меняется и достаётся другой
+  "CREATE TABLE IF NOT EXISTS authors (n INTEGER PRIMARY KEY, who TEXT NOT NULL)",
   // обращения наружу, что сейчас в пути: id — о чём, at — когда ушло. Ответило — строки нет; не ответило за FLIGHT_MS — Worker умер, и проход обращается снова
   "CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY, at INTEGER NOT NULL)",
   // номер правки проекта: каждая запись двигает его
@@ -69,16 +71,20 @@ export const callPass = (p: Pick<Place, "env" | "fleet" | "project">, at = Date.
 /** Обращения наружу — каждое своим правилом, сейчас. */
 export const callOut = (p: Pick<Place, "env" | "fleet" | "project">, calls: { id: string; input: Record<string, unknown> }[], at = Date.now()): Promise<void> => set(p.env, p.fleet, calls.map((c) => ({ id: `${timers(p.project)}call/${c.id}`, kind: CALL, at, input: { project: p.project, id: c.id, ...c.input } })));
 
+/** Команды сроков: каждую спрашивают своим правилом, пока её срок стоит. */
+export const whens = (p: Pick<Place, "env" | "fleet" | "project">, all: { n: number; cond: WsWhen }[]): Promise<void> => set(p.env, p.fleet, all.map(({ n, cond }) => ({ id: `${timers(p.project)}when/${n}`, kind: WHEN, every: termMs(cond.every), input: { project: p.project, n } })));
+
 /* ===== Определение ===== */
 
 export type Seated = SessionRow & { serial: string };
-/** Верфь проекта: применённое определение, дерево целей и вопросы к картине флота — она читается в миг вопроса. leads — ведущая цели: сессия с именем её тега, у
- *  верхней — корневая сессия проекта. */
-export type Yard = Place & { def: YardDef; tree: Tree; row: Saved; sessions: () => Promise<SessionRow[]>; root: (sessions: SessionRow[]) => Promise<Seated | undefined>; leads: (sessions: SessionRow[]) => Promise<(g: Goal) => Seated | undefined> };
+/** Верфь проекта: применённое определение, дерево целей и вопросы к картине флота — она читается в миг вопроса. sessions — сессии проекта: перешла в другой — здесь её больше нет, ни слов, ни
+ *  задач ей не шлют; everyone — все сессии флота. leads — ведущая цели: сессия с именем её тега, у верхней — корневая сессия проекта. */
+export type Yard = Place & { def: YardDef; tree: Tree; row: Saved; sessions: () => Promise<Seated[]>; everyone: () => Promise<SessionRow[]>; root: (sessions: SessionRow[]) => Promise<Seated | undefined>; leads: (sessions: SessionRow[]) => Promise<(g: Goal) => Seated | undefined> };
 export const yardWith = (p: Place, def: YardDef, row: Saved): Yard => {
   const root = async (sessions: SessionRow[]) => { const at = (await projects(p.w, p.fleet)).find((x) => x.id === p.project)?.root, s = bySerial(sessions, at); return ours(p, s) ? s : undefined; };
   const leads = async (sessions: SessionRow[]) => { const top = await root(sessions), mine = sessions.filter((s): s is Seated => ours(p, s)); return (g: Goal) => { const x = leadOf(g); return x.up ? mine.find((s) => sessionName(s.callsign) === x.tag) : top; }; };
-  return { ...p, def, tree: treeOf(def), row, sessions: () => sessionsOf(p.w, p.fleet), root, leads };
+  const everyone = () => sessionsOf(p.w, p.fleet);
+  return { ...p, def, tree: treeOf(def), row, sessions: async () => (await everyone()).filter((s) => ours(p, s)), everyone, root, leads };
 };
 /** Верфь по записям; определение ещё не применено — null. */
 export async function yardOf(p: Place): Promise<Yard | null> { const own = await savedIn(p.d, YardDef, p.project, "old_yard", "yard_apply"); return own && yardWith(p, own.def, own.row); }
@@ -126,29 +132,54 @@ export function fullOf(cases: StoredCase[], tasks: StoredTask[], answers: (Answe
 }
 export const casesBy = async ({ d }: Pick<Place, "d">, which: string, ...params: (string | number)[]): Promise<Full[]> => fullOf(...((await d.batch(READ(which, ...params))) as unknown as Parameters<typeof fullOf>));
 export const OPEN = "over IS NULL";
+/** Дела seed и те, с кем их слили, до конца цепочки — таблицей at: на основное ведёт первая ссылка дубля, дописать к ней можно только сзади. */
+export const withMain = (project: string, seed: string): string => `WITH RECURSIVE at(n) AS (${seed} UNION SELECT CAST(substr(json_extract(links, '$[0]'), ${caseId(project, 0).length}) AS INTEGER) FROM cases JOIN at USING (n) WHERE end = 'dup')`;
 
-/** Действующие ответы. «Да» о правке — о тех запросах, что оно назвало: назвали делу ещё один, и строку спрашивают заново. */
+/** О каких правках строка ответа: их имена стоят в ней первыми, до двоеточия, — чужое имя в самих словах ничего не значит. */
+export const aboutOf = (said: string): string[] => said.split(": ")[0]!.split(", ").filter(isEdit);
+/** Действующие ответы: строку узнают целиком (keyOf), а ответ о правке — ещё и по правкам. «Да» — о тех запросах, что оно назвало: назвали делу ещё один, и её спрашивают заново. «Нет» и «рано»
+ *  — построчно: правку у дела сменили — сказанного о прежней больше нет. */
 function liveOf(ready: Deed["ready"], links: string[], answers: Full["answers"]): Full["answers"] {
-  const prs = links.flatMap((l) => prOf(l) ?? []), stale = ready.flatMap(({ text, ask }) => { const a = answers.get(text); return a?.word === "yes" && askerOf(ask).kind === "pr" && prs.some((pr) => !a.text.split(", ").includes(pr)) ? [[text, { ...a, at: 0 }] as const] : []; });
-  return stale.length ? new Map([...answers, ...stale]) : answers;
+  const edits = links.filter(isEdit).map((l) => prOf(l) ?? l), prs = edits.filter((l) => prOf(l)), live = new Map(answers);
+  for (const l of ready) {
+    const a = answers.get(keyOf(l));
+    if (!a || askerOf(l.ask).kind !== "pr") continue;
+    const left = a.word === "yes" ? (prs.every((pr) => aboutOf(a.text).includes(pr)) ? [a.text] : []) : a.text.split("\n").filter((x) => { const its = aboutOf(x); return its.length ? its.some((e) => edits.includes(e)) : !edits.length; });
+    live.set(keyOf(l), left.length ? { ...a, text: left.join("\n") } : { ...a, at: 0 });
+  }
+  return live;
 }
-/** Дело глазами правила хода: действующие строки, ответы и сроки — от дела и его целей. */
+/** Дело глазами правила хода: действующие строки, ответы и сроки — от дела и его целей. У поручения строк нет: примет его та, кто дала. Готово оно, пока на каждую действующую строку есть ответ, а
+ *  ведущая не велела делать дальше: сменили условия — правкой, определением, слиянием, новой правкой кода, — и готовым оно ещё не было. */
 export function deedOf(tree: Tree, { c, tasks, answers }: Full): Deed {
-  const ready = readyOf(tree, { tag: c.tag ?? "", ...(c.place ? { place: c.place } : {}), ready: c.ready, links: c.links });
-  return { ready, tasks, answers: liveOf(ready, c.links, answers), after: c.after, decided: c.decided, bid: c.bid !== null, good: c.good, terms: termsOf(goalOf(tree, c.tag), c.pace) };
+  const ready = c.tag === null ? [] : readyOf(tree, { ...c, tag: c.tag }), live = liveOf(ready, c.links, answers), sent = sentAt({ tasks });
+  const holds = c.bid === null && ready.every((l) => { const a = live.get(keyOf(l)); return l.plan ? a?.word === "yes" : !!a && a.word !== "early" && a.at >= sent; });
+  return { ready, tasks, answers: live, after: c.after, decided: c.decided, bid: c.bid !== null, good: holds ? c.good : null, terms: termsOf(goalOf(tree, c.tag), c.pace) };
 }
 /** Имя сессии, которую открывают на задачу дела: его номер, а у приёмки — и которая она: вторая строка чужой сессии — вторая сессия. */
 export function seatName(project: string, { c, tasks }: Pick<Full, "c" | "tasks">, t: Pick<Task, "kind" | "row">): string {
   const i = [...new Set(tasks.flatMap((x) => (x.kind === "judge" ? x.row! : [])))].indexOf(t.row ?? "");
   return `${caseId(project, c.n)}${t.kind === "judge" ? `-judge${i > 0 ? `-${i + 1}` : ""}` : ""}`;
 }
-/** Эту ли сессию открыла Верфь на задачу t: пока ответ машины в пути или потерялся, её выдаёт имя. */
-export const seats = (p: Pick<Place, "project">, f: Pick<Full, "c" | "tasks">, t: Pick<Task, "kind" | "row">, s: SessionRow): s is Seated => s.by === YARD && ours(p, s) && sessionName(s.callsign) === seatName(p.project, f, t);
+/** Место ли это задачи t: сессию открыла Верфь под её именем — пока ответ машины в пути или потерялся, выдаёт её оно. Кто дело делал, тот его не принимает, и наоборот: это — по номеру, имя
+ *  сменить можно. */
+export const seats = (p: Pick<Place, "project">, f: Pick<Full, "c" | "tasks">, t: Pick<Task, "kind" | "row">, s: SessionRow): boolean =>
+  s.by === YARD && ours(p, s) && sessionName(s.callsign) === seatName(p.project, f, t) && !f.tasks.some((x) => x.who === s.serial && isWork(x) !== isWork(t));
 const DUE = "Срок пришёл: ";
 export const dueText = (or: string | null): string => `${DUE}${or ?? ""}`;
 export const isDue = (t: Pick<Task, "text">): boolean => t.text.startsWith(DUE);
+/** Чего ждали, пришло раньше часа: what — что именно, or — что думали сделать в час. */
+export const sooner = (what: string, or: string | null): string => `${what}${or ? ` (на срок было: ${or})` : ""}`;
 /** Отвозили ли задачу хоть раз: срок бывает только у отвезённой, а слова срока едут заново. */
 export const carried = (t: Pick<Task, "sent" | "text">): boolean => t.sent !== null || isDue(t);
+/** Слова задачи, когда сказать больше нечего. */
+export const BARE = { plan: "напиши замысел", do: "сделай дело" };
+/** Слова задачи вида kind, которых ещё никто не прочёл: велённое ведущей, задача, не взятая машиной, вопрос без ответа. Новые (words) встают за ними, а не вместо них: пока рук, связи или ответа
+ *  нет, сказать успевают не раз. Заголовок поручения и служебное «сделай дело» придут и так. */
+export function onto({ c, tasks }: Pick<Full, "c" | "tasks">, kind: Task["kind"], words = ""): string {
+  const ask = kind === "ask", last = ask ? tasks.find((t) => t.over === null && t.kind === "ask" && !t.row) : tasks.findLast(isWork), old = (ask ? null : c.bid) ?? (last && (ask || !carried(last)) ? last.text : "");
+  return [!ask && (old === c.title || Object.values(BARE).includes(old)) ? "" : old, words].filter(Boolean).join(ask ? " " : ". Следом сказано: ");
+}
 /** Ведёт ли who дело без перерыва: прежняя отвезённая задача того же рода — её. Нет — дела она не видела или с тех пор его вела другая: «Что было» приходит вместе с задачей. */
 export const met = ({ tasks }: Pick<Full, "tasks">, t: Pick<Task, "k" | "kind" | "row">, who: string | null): boolean => tasks.findLast((x) => x.k !== t.k && carried(x) && isWork(x) === isWork(t) && x.row === t.row)?.who === who;
 /** Поручение и дело, названное сессии: слова — ей одной. Не стало её — это конец задачи, а не работа другой. */
@@ -175,22 +206,24 @@ export const goalOf = ({ of, top }: Tree, tag: string | null): Goal => (tag && o
 export type Edit = { set?: Partial<Omit<Case, "n" | "rev" | "moved">>; lines?: { text: string; by: string; sys?: boolean }[]; ops?: Op[] };
 const stored = (v: unknown) => (v === undefined || v === null ? null : typeof v === "boolean" ? Number(v) : typeof v === "object" ? JSON.stringify(v) : (v as string | number));
 export const lineOps = (n: number, lines: NonNullable<Edit["lines"]>, now: number): Op[] => lines.map((l) => ["INSERT INTO lines (n, at, by, text, sys) VALUES (?, ?, ?, ?, ?)", n, now, l.by, l.text, l.sys ? 1 : 0]);
-/** Правка дела записями пачки. Сменились строки «готово» или правка — сделанным дело ещё не было: спросят и новые. */
+/** Правка дела записями пачки. */
 export const editOps = (n: number, e: Edit, now: number): Op[] => {
-  const anew = (["ready", "tag", "place", "links"] as const).some((k) => e.set?.[k] !== undefined), set = { ...(anew ? { good: null } : {}), ...e.set, moved: now, rev: newId("y") };
+  const set = { ...e.set, moved: now, rev: newId("y") };
   return [[`UPDATE cases SET ${Object.keys(set).map((k) => `${k} = ?`).join(", ")} WHERE n = ?`, ...Object.values(set).map(stored), n], ...lineOps(n, e.lines ?? [], now), ...(e.ops ?? [])];
 };
 /** Час правки прочитанного дела — позже каждой его задачи: сказанное о ней не должно выйти сказанным до неё, хотя бы проход и правку записали в один миг или по разным часам. */
 export const after = ({ tasks }: Pick<Full, "tasks">): number => Math.max(Date.now(), ...tasks.map((t) => t.at + 1));
-/** Записать правку прочитанного дела. Ответ — прошла ли: дело сменилось с чтения — не пишется ничего. also — второе дело той же пачки: и оно должно быть прежним. */
-export async function edit({ d }: Pick<Place, "d">, c: Pick<Case, "n" | "rev">, e: Edit, now: number, also: Pick<Case, "n" | "rev"> = c): Promise<boolean> {
-  return "rows" in (await d.batchUnless(["SELECT 1 FROM cases WHERE (n = ?1 AND rev <> ?2) OR (n = ?3 AND rev <> ?4)", c.n, c.rev, also.n, also.rev], [...editOps(c.n, e, now), BUMP]));
+/** Записать правку прочитанного дела. Проверили и записали — одна операция, и всё, на чём стоит решение, сверяют здесь: дело — прежнее, also — и второе дело пачки, row — определение то же, stops —
+ *  свои условия действия: вернули строки — решали по прежнему, и не пишется ничего. Ответ — прошла ли. */
+export async function edit({ d, row }: Pick<Place, "d"> & { row?: Saved }, c: Pick<Case, "n" | "rev">, e: Edit, now: number, { also = c, stops = [] }: { also?: Pick<Case, "n" | "rev">; stops?: Op[] } = {}): Promise<boolean> {
+  const all: Op[] = [["SELECT 1 FROM cases WHERE (n = ? AND rev <> ?) OR (n = ? AND rev <> ?)", c.n, c.rev, also.n, also.rev], ...(row ? [["SELECT 1 FROM def WHERE at <> ?", row.at] as Op] : []), ...stops];
+  return "rows" in (await d.batchUnless([all.map(([sql]) => `SELECT 1 WHERE EXISTS (${sql})`).join(" UNION ALL "), ...all.flatMap(([, ...params]) => params)], [...editOps(c.n, e, now), BUMP]));
 }
 /** Правка дела n по событию: второй раз его не пришлют, поэтому дело, которое сменилось с чтения, читают и решают снова. change вернул пусто — править нечего. Ответ — легла ли. */
 export async function revise(p: Place, n: number, change: (f: Full, now: number) => Edit | undefined): Promise<boolean> {
   for (let i = 0; i < 9; i++) {
     const [f] = await casesBy(p, "n = ?", n), now = f ? after(f) : 0, e = f && change(f, now);
-    if (!e || (await edit(p, f.c, e, now))) return !!e;
+    if (!e || (await edit({ d: p.d }, f.c, e, now))) return !!e;
   }
   p.w.log.warn("событие в дело не легло: его всё время правят", { module: NAME, fleet: p.fleet, project: p.project, case: caseId(p.project, n) });
   return false;
@@ -201,13 +234,19 @@ export const taskOp = (n: number, t: Fresh, now: number): Op => ["INSERT INTO ta
 /** Задача кончена. */
 export const overOp = (k: number, end: NonNullable<Task["end"]>, line: string | null, now: number): Op => ["UPDATE tasks SET over = ?, end = ?, line = coalesce(?, line), told = 0 WHERE k = ? AND over IS NULL", now, end, line, k];
 export const answerOp = (n: number, row: string, a: Answer): Op => ["INSERT OR REPLACE INTO answers (n, row, word, text, at, since, noes) VALUES (?, ?, ?, ?, ?, ?, ?)", n, row, a.word, a.text, a.at, a.since, a.noes];
+/** Дело, каким оно заводится; номер ему дадут записи. */
+export const newCase = (c: Partial<Case> & Pick<Case, "title" | "by">, now: number): Omit<Case, "n"> => ({
+  tag: null, gist: "", machine: "", ready: [], pace: {}, place: null, links: [], who: null, asker: null, key: null, was: null, bid: null, answer: null, human: false, urgent: false, after: null, decided: 0, good: null, over: null, end: null,
+  ...Object.fromEntries(Object.entries(c).filter(([, v]) => v !== undefined)) as typeof c, since: c.since ?? now, moved: now, rev: newId("y"),
+});
 /** Новое дело записями пачки: первая отдаёт его номер. */
-export function addOps(c: Partial<Case> & Pick<Case, "title" | "by">, o: { tasks?: Fresh[]; lines?: Edit["lines"] }, now: number): Op[] {
-  const all = { tag: null, gist: "", machine: "", ready: [], pace: {}, place: null, links: [], who: null, asker: null, key: null, was: null, human: false, urgent: false, after: null, decided: 0, ...Object.fromEntries(Object.entries(c).filter(([, v]) => v !== undefined)), since: c.since ?? now, moved: now, rev: newId("y") };
+export function addOps(c: Parameters<typeof newCase>[0], o: { tasks?: Fresh[]; lines?: Edit["lines"]; author?: string }, now: number): Op[] {
+  const all = newCase(c, now);
   const keys = Object.keys(all), it = "(SELECT max(n) FROM cases)";
   return [
     [`INSERT INTO cases (${keys.join(", ")}) VALUES (${keys.map(() => "?").join(", ")}) RETURNING n`, ...Object.values(all).map(stored)],
     ...(o.lines ?? []).map((l): Op => [`INSERT INTO lines (n, at, by, text, sys) SELECT ${it}, ?, ?, ?, ?`, now, l.by, l.text, l.sys ? 1 : 0]),
+    ...(o.author ? [[`INSERT INTO authors (n, who) SELECT ${it}, ?`, o.author] as Op] : []),
     ...(o.tasks ?? []).map((t): Op => { const [sql, , ...rest] = taskOp(0, t, now); return [sql.replace("VALUES (?,", `SELECT ${it},`).replace(") RETURNING", " RETURNING"), ...rest]; }),
   ];
 }
@@ -234,6 +273,12 @@ export function wordOps(y: Pick<Yard, "project" | "tree">, f: Full, kind: "word"
   const heard = [...(by && by === last ? [] : [""]), ...(judge && judge.who !== by ? [judge.who ?? seatName(y.project, f, judge)] : [])].map((who) => sayOp(n, who, kind, text, now));
   return [...heard, ...(tag !== null && lead && lead !== by && !(by && by === judge?.who) && idle(y.tree, f, now) ? [sayOp(n, lead, "news", text, now)] : [])];
 }
+
+/** Правки среди links, которых у дела ещё не было. */
+export const freshIn = ({ c }: Pick<Full, "c">, links: string[]): string[] => { const had = new Set(c.links.map((l) => prOf(l) ?? l)); return links.filter((l) => isEdit(l) && !had.has(prOf(l) ?? l)); };
+/** Делу назвали новые правки (fresh): принятое до них — не о них, и строки о коде спросят снова. Саму правку спросит её строка: «да» её называет. */
+export const reask = (tree: Tree, f: Full, fresh: string[]): Op[] => (fresh.length
+  ? [["UPDATE answers SET at = 0 WHERE n = ? AND word = 'yes' AND row IN (SELECT value FROM json_each(?))", f.c.n, JSON.stringify(deedOf(tree, { ...f, c: { ...f.c, links: [...f.c.links, ...fresh] } }).ready.filter((l) => l.code).map(keyOf))]] : []);
 
 /* ===== Люди и сессии ===== */
 

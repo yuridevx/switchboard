@@ -2,6 +2,7 @@
 // Цели стоят деревом, как карта; у ветки целей одна ведущая; «готово» — строки до начала работы, на каждую отвечает названный: запрос на слияние,
 // проверка, число, другое дело, чужая сессия, человек. Определение — файл yard.json в папке проекта.
 import { MachineAddr, Name, request, z } from "../define.ts";
+import { NAME_IS } from "../frame.ts";
 import { Note } from "./note.ts";
 import { Effort } from "./session.ts";
 import { WordAt } from "./talk.ts";
@@ -36,7 +37,7 @@ export const workPath = (id: string): string => (caseOf(id) ? casePath(id) : tic
 export const SessionDef = z.strictObject({ at: MachineAddr, cwd: z.string().min(1), key: z.string().min(1), model: z.string().min(1), effort: Effort, tags: z.array(z.string()) }).partial();
 export type SessionDef = z.infer<typeof SessionDef>;
 
-const ASK = /^(?:pr|human|session(?::([a-z0-9][\w.-]*)\/(.+))?|check:([a-z0-9][a-z0-9_-]{0,62})|number:([a-z0-9][a-z0-9_-]{0,62})(?:\/(.+))?|((?:[a-z0-9_-]+-)?y[1-9]\d*))$/;
+const ASK = new RegExp(`^(?:pr|human|session(?::([a-z0-9][\\w.-]*)/(.+))?|check:(${NAME_IS})|number:(${NAME_IS})(?:/(.+))?|((?:${NAME_IS}-)?y[1-9]\\d*))$`);
 /** Кто отвечает на строку «готово»: pr — запросы и коммиты, названные в деле; check:имя — проверка проекта; number:имя — число книги, у числа со
  *  многими предметами — number:имя/предмет; номер дела — оно само; session — чужая сессия на модели приёмки, session:ключ/слова — на этой; human. */
 export type Asker = { kind: "pr" | "human" } | { kind: "session"; key?: string; model?: string } | { kind: "check"; name: string } | { kind: "number"; name: string; part?: string } | { kind: "case"; id: string };
@@ -114,8 +115,8 @@ export const YardRow = z.object({
 export type YardRow = z.infer<typeof YardRow>;
 /** Строка «готово» с ответом; from — чья она: тег цели, у своей строки дела поля нет. */
 export const YardLine = ReadyLine.extend({ word: YardWord.optional(), note: z.string().optional(), at: z.number().optional(), from: z.string().optional() });
-/** Задача дела: замысел, работа, приёмка строки, вопрос человеку. end — чем кончилась: сделано, «нет», без решения. */
-export const YardTask = z.object({ kind: z.enum(["plan", "do", "judge", "ask"]), who: z.string().optional(), text: z.string(), at: z.number(), till: z.number().optional(), or: z.string().optional(), options: z.array(z.string()).optional(), end: z.enum(["done", "no", "lost"]).optional(), over: z.number().optional(), line: z.string().optional() });
+/** Задача дела: замысел, работа, приёмка строки, вопрос человеку. question — номер вопроса: его называет ответ. end — чем кончилась: сделано, «нет», без решения. */
+export const YardTask = z.object({ kind: z.enum(["plan", "do", "judge", "ask"]), question: z.number().optional(), who: z.string().optional(), text: z.string(), at: z.number(), till: z.number().optional(), or: z.string().optional(), options: z.array(z.string()).optional(), end: z.enum(["done", "no", "lost"]).optional(), over: z.number().optional(), line: z.string().optional() });
 export type YardTask = z.infer<typeof YardTask>;
 /** Дело целиком. was — номер тикета, которым оно было до переезда. */
 export const YardCase = YardRow.extend({
@@ -143,8 +144,8 @@ export const YardGoal = z.object({
 });
 export type YardGoal = z.infer<typeof YardGoal>;
 
-/** Вопрос человеку: text — о чём, options — варианты, or — что сделают без ответа; accept — это приёмка: «да» или «нет» со словами. */
-export const YardAsk = YardRow.extend({ text: z.string(), options: z.array(z.string()).optional(), or: z.string().optional(), accept: z.literal(true).optional() });
+/** Вопрос человеку: question — его номер, ответ — на него; text — о чём, options — варианты, or — что сделают без ответа; accept — это приёмка: «да» или «нет» со словами. */
+export const YardAsk = YardRow.extend({ question: z.number(), text: z.string(), options: z.array(z.string()).optional(), or: z.string().optional(), accept: z.literal(true).optional() });
 export type YardAsk = z.infer<typeof YardAsk>;
 
 /** Цель одной строкой: hands, cases и day — рук, открытых дел и сделанных за сутки у неё со всем, что под ней. */
@@ -169,18 +170,18 @@ export const YardDo = z.enum(["case", "task", "done", "say", "edit", "drop"]);
 export type YardDo = z.infer<typeof YardDo>;
 export const yardDo = request("yard.do", {
   owner: "yard", target: "service", atHand: true,
-  tool: "Действие на Верфи — do; ticket — номер дела или поручения (y12). case — завести дело: tag — чья цель (не знаешь — не называй), title (что болит, просто), gist (что и зачем, без «как»), ready — строки «готово»: [{text, ask}], ask — кто ответит: pr, check:имя, number:имя, y12, session (чужая сессия), human; place — где чинят, links, to — кто делает (не названа — придёт работник), in — отложить. Ответ называет similar: тот же случай — строка туда, а своё сними (drop, into). task — дать задачу: с ticket — в деле (ведущая); без него — поручение: to, title, gist — ответ вернётся тебе; to: \"human\" — вопрос человеку: options, in и or — что сделаешь без ответа; себе (to — свой позывной) — ожидание: in, or, when. done — сдать свою задачу: line — что вышло, links — правка: владелец/репозиторий#номер или @коммит, правки не было — []; не выходит или не принимаешь — no: true, line — почему. say — строка в дело; с in и or — срок своей задаче: в час or придёт тебе; when: {run, for, every} — команда на твоей машине раз в every, не чаще 1m: код 0 — придёт раньше, 75 — «рано». edit — переписать title, gist, ready, tag, place, links, pace, in, urgent. drop — снять: line — почему; into — дубль этого. word: {text} — начало слов человека, session — если сказал не тебе. notes — замечания, запись прошла.",
+  tool: "Действие на Верфи — do; ticket — номер дела или поручения (y12). case — завести дело: tag — чья цель (не знаешь — не называй), title (что болит, просто), gist (что и зачем, без «как»), ready — строки «готово»: [{text, ask}], ask — кто ответит: pr, check:имя, number:имя, y12, session (чужая сессия), human; place — где чинят, links, to — кто делает (не названа — придёт работник), in — отложить. Ответ называет similar: тот же случай — строка туда, а своё сними (drop, into). task — дать задачу: с ticket — в деле (ведущая); без него — поручение: to, title, gist — ответ вернётся тебе; to: \"human\" — вопрос человеку: options, in и or — что сделаешь без ответа; себе (to — свой позывной) — ожидание: in, or, when. done — сдать свою задачу: line — что вышло, links — правка: владелец/репозиторий#номер или @коммит, правки не было — []; не выходит или не принимаешь — no: true, line — почему. Ответ человека — word и question, номер вопроса из yard_get; он принял дело целиком — all: true. say — строка в дело; с in и or — срок своей задаче: в час or придёт тебе; when: {run, for, every} — команда на твоей машине раз в every, не чаще 1m: код 0 — придёт раньше, 75 — «рано». edit — переписать title, gist, ready, tag, place, links, pace, in, urgent. drop — снять: line — почему; into — дубль этого. word: {text} — начало слов человека, session — если сказал не тебе. notes — замечания, запись прошла.",
   example: { do: "done", ticket: "y12", line: "Герой обходит столб: 40 проходов из 40", links: ["acme/bot#418"] },
   input: z.object({
     do: YardDo, project: z.string().optional(), ticket: z.string().optional(), tag: z.string().optional(), title: z.string().min(1).optional(), gist: z.string().optional(), ready: z.array(ReadyLine).optional(), place: z.string().optional(),
-    links: z.array(z.string().min(1)).optional(), to: z.string().min(1).optional(), line: z.string().min(1).optional(), no: z.boolean().optional(), machine: z.string().optional(),
+    links: z.array(z.string().min(1)).optional(), to: z.string().min(1).optional(), line: z.string().min(1).optional(), no: z.boolean().optional(), question: z.number().int().optional(), all: z.boolean().optional(), machine: z.string().optional(),
     in: Term.optional(), or: z.string().min(1).optional(), when: WsWhen.optional(), options: z.array(z.string().min(1)).max(4).optional(), pace: Pace.optional(), into: z.string().optional(), urgent: z.boolean().optional(), word: WordAt.optional(),
   }),
   output: z.object({ id: z.string(), state: YardState, step: z.string().optional(), said: z.object({ by: z.string(), text: z.string() }).optional(), similar: z.array(CaseBrief).optional(), notes: z.array(Note).optional() }),
 });
 
-/** Что переезд сделал или сделает: сколько чего чем станет, у каких целей, кто ведущая, кто доделает взятое и уйдёт; paused — мастерская стоит на паузе. */
-export const YardMove = z.object({ cases: z.number(), errands: z.number(), questions: z.number(), waits: z.number(), events: z.number(), goals: z.record(z.string(), z.number()), leads: z.array(z.string()), leaving: z.array(z.string()), paused: z.boolean().optional() });
+/** Что переезд сделал или сделает: сколько чего чем станет (returned — поручения, чей ответ уже у давшей), у каких целей, кто ведущая, кто доделает взятое и уйдёт; paused — мастерская стоит на паузе. */
+export const YardMove = z.object({ cases: z.number(), errands: z.number(), questions: z.number(), waits: z.number(), returned: z.number(), events: z.number(), goals: z.record(z.string(), z.number()), leads: z.array(z.string()), leaving: z.array(z.string()), paused: z.boolean().optional() });
 export type YardMove = z.infer<typeof YardMove>;
 export const yardApply = request("yard.apply", {
   owner: "yard", target: "service",

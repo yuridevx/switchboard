@@ -1,53 +1,56 @@
 // Мир Верфи на один вопрос: цели, числа, открытые дела, сессии и номер правки, при котором всё это прочитано. Из него и проход, и чтение выводят одно и то же: взята ли
 // цель, что красное и кому следующая рука. Записей и сети дальше этого файла у решений нет.
 import { askerOf, bySerial, caseOf, type SessionRow, type YardEnd, type YardWord } from "@sb/protocol";
+import type { Op } from "../../records.ts";
 import { type Shot, shots } from "../work/contract.ts";
-import { caseIn, cut, deedOf, type Full, fullOf, goalOf, OPEN, READ, type Say, type Seated, type Yard } from "./base.ts";
+import { caseIn, cut, deedOf, type Full, fullOf, goalOf, OPEN, ours, READ, type Say, type Seated, withMain, type Yard } from "./base.ts";
 import { isWork, next, opened } from "./flow.ts";
 import { pick, type Red, type Slot, type Want } from "./pick.ts";
 import { type Goal, numbersIn, placeOf } from "./tree.ts";
 
-/** ends — чем кончились дела, которых ждут открытые; told — что ведущим сказано; calls — обращения в пути; unsaid и says — ответы и слова, что ещё не отвезли; calm — до этого часа красным
+/** Чем кончились дела, которых ждут открытые, и те, с кем их слили. */
+export type Ends = ReadonlyMap<number, { over: number | null; end: YardEnd | null; links: string[] }>;
+type StoredEnd = { n: number; over: number | null; end: YardEnd | null; links: string };
+/** Ждут дела строкой «готово», а ожидание себе — ссылкой. more — номера из ещё не записанных строк. Номер в строке — полный или короткий; буква «y» бывает и в имени проекта. */
+export const ENDS = (project: string, more: number[] = []): Op => [`${withMain(project, `SELECT value FROM json_each(?) UNION SELECT CAST(substr(named, 2) AS INTEGER) FROM (SELECT replace(id, ?, 'y') AS named FROM (SELECT json_extract(x.value, '$.ask') AS id FROM cases c, json_each(c.ready) x WHERE c.${OPEN} UNION SELECT x.value FROM cases c, json_each(c.links) x WHERE c.${OPEN})) WHERE named GLOB 'y[1-9]*'`)} SELECT n, over, end, links FROM cases WHERE n IN (SELECT n FROM at)`, JSON.stringify(more), `${project}-y`];
+export const endsIn = (rows: StoredEnd[]) => new Map(rows.map((x) => [x.n, { ...x, links: JSON.parse(x.links) as string[] }]));
+/** Кого ждут на самом деле: дубль — это его основное, до конца цепочки. */
+export function mainOf(ends: Ends, n: number): number { const x = ends.get(n), to = x?.end === "dup" ? caseOf(x.links[0] ?? "")?.n : undefined; return to === undefined ? n : mainOf(ends, to); }
+
+/** above — под кем стоит хоть одна сессия флота; told — что ведущим сказано; calls — обращения в пути; unsaid и says — ответы и слова, что ещё не отвезли; calm — до этого часа красным
  *  числам рук не дают. */
 export type World = Omit<Yard, "sessions"> & {
-  now: number; rev: number; calm: number; sessions: SessionRow[]; shot: ReadonlyMap<string, Shot>; open: Full[]; unsaid: Full["c"][]; says: Say[]; ends: ReadonlyMap<number, { over: number | null; good: number | null; end: YardEnd | null; links: string[] }>;
+  now: number; rev: number; calm: number; sessions: SessionRow[]; above: ReadonlySet<string>; shot: ReadonlyMap<string, Shot>; open: Full[]; unsaid: Full["c"][]; says: Say[]; ends: Ends;
   told: { who: string; key: string; first: number; at: number }[]; calls: ReadonlyMap<string, number>; lead: (g: Goal) => Seated | undefined;
 };
 export async function worldOf(y: Yard, now: number): Promise<World> {
   // сессии и снимки — раньше записей: решение держится на номере правки, а он читается вместе с делами
-  const [sessions, shot] = await Promise.all([y.sessions(), shots(y.env, y.fleet, y.project)]);
+  const [all, shot] = await Promise.all([y.everyone(), shots(y.env, y.fleet, y.project)]), sessions = all.filter((s) => ours(y, s));
   const [rev, def, told, calls, says, unsaid, ends, ...rows] = await y.d.batch([
     ["SELECT n FROM rev"], ["SELECT calm FROM def"], ["SELECT * FROM told"], ["SELECT * FROM calls"], ["SELECT * FROM says ORDER BY id"], ["SELECT * FROM cases WHERE over IS NOT NULL AND answer IS NOT NULL"],
-    // номер — полный или короткий; буква «y» бывает и в имени проекта
-    [`SELECT n, over, good, end, links FROM cases WHERE end = 'dup' OR n IN (SELECT CAST(substr(named, 2) AS INTEGER) FROM (SELECT replace(json_extract(x.value, '$.ask'), ?, 'y') AS named FROM cases c, json_each(c.ready) x WHERE c.${OPEN}) WHERE named GLOB 'y[1-9]*')`, `${y.project}-y`], ...READ(OPEN),
-  ]) as unknown as [{ n: number }[], { calm: number }[], World["told"], { id: string; at: number }[], Say[], Parameters<typeof caseIn>[0][], { n: number; over: number | null; good: number | null; end: YardEnd | null; links: string }[], ...Parameters<typeof fullOf>];
-  return { ...y, now, rev: rev[0]!.n, calm: def[0]!.calm, sessions, shot, open: fullOf(...rows), says, unsaid: unsaid.map(caseIn), ends: new Map(ends.map((x) => [x.n, { ...x, links: JSON.parse(x.links) as string[] }])), told, calls: new Map(calls.map((x) => [x.id, x.at])), lead: await y.leads(sessions) };
+    ENDS(y.project), ...READ(OPEN),
+  ]) as unknown as [{ n: number }[], { calm: number }[], World["told"], { id: string; at: number }[], Say[], Parameters<typeof caseIn>[0][], StoredEnd[], ...Parameters<typeof fullOf>];
+  return { ...y, now, rev: rev[0]!.n, calm: def[0]!.calm, sessions, above: new Set(all.flatMap((s) => s.spec.under ?? [])), shot, open: fullOf(...rows), says, unsaid: unsaid.map(caseIn), ends: endsIn(ends), told, calls: new Map(calls.map((x) => [x.id, x.at])), lead: await y.leads(sessions) };
 }
 export const shown = (v: number): string => String(Number(v.toPrecision(6)));
 /** Взята ли цель: её главное число в цели. Числа нет или оно не снято — не взята. */
 export const taken = (w: Pick<World, "shot">) => (g: Goal): boolean => !!g.main && w.shot.get(g.main)?.out === false;
-/** Час последней сдачи работника: ответы раньше неё не в счёт, а позже — держатся до следующей, сколько бы задач между ними ни сняли. */
-export const sentAt = (f: Pick<Full, "tasks">): number => f.tasks.findLast((t) => isWork(t) && t.end === "done")?.over ?? 0;
 /** Сессия, которая уже делала дело, и она на месте. */
 export const doerOf = (w: Pick<World, "sessions">, f: Pick<Full, "tasks">): string | null => f.tasks.findLast((t) => isWork(t) && !!t.who && !!bySerial(w.sessions, t.who))?.who ?? null;
 
-/** Что сказало число по снимку новее часа floor. Вне цели — «рано»: данные ещё идут; под присмотром (good) оно уже было в цели, и уход — «нет». */
-export function numberSays({ def, shot }: Pick<World, "def" | "shot">, a: { name: string; part?: string }, floor: number, good = false): { word: YardWord; text: string } {
+/** Что сказало число по снимку новее часа floor и самого определения: прежде мерить могли иначе. Вне цели — «рано»: данные ещё идут; под присмотром (good) оно уже было в цели, и уход — «нет». */
+export function numberSays({ def, shot, row }: Pick<World, "def" | "shot" | "row">, a: { name: string; part?: string }, floor: number, good = false): { word: YardWord; text: string } {
   const x = def.numbers[a.name], s = shot.get(a.name), v = a.part === undefined ? s : s?.parts?.find((p) => p.key === a.part);
   if (!x) return { word: "early", text: `числа ${a.name} в определении нет` };
-  if (v?.value === undefined || v.at === undefined || v.at <= floor) return { word: "early", text: s?.quiet ? `мера молчит: ${cut(s.quiet)}` : "после сдачи его ещё не снимали" };
+  if (v?.value === undefined || v.at === undefined || v.at <= Math.max(floor, row.at)) return { word: "early", text: s?.quiet ? `мера молчит: ${cut(s.quiet)}` : "после сдачи его ещё не снимали" };
   return { word: v.out ? (good ? "no" : "early") : "yes", text: `${shown(v.value)} при цели ${x.goal}` };
 }
-/** Что сказало другое дело: сделано (и под присмотром тоже), снято; у дубля — слово основного: на него ведёт последняя ссылка. */
-export function caseSays({ ends }: Pick<World, "ends">, id: string): { word: YardWord; text: string } {
-  for (let at = caseOf(id)?.n, i = 0; at !== undefined && i < 9; i++) {
-    const x = ends.get(at);
-    if (!x) return { word: "early", text: `дела ${id} нет` };
-    if (x.over === null) return x.good === null ? { word: "early", text: "ещё не кончено" } : { word: "yes", text: "сделано, под присмотром" };
-    if (x.end !== "dup") return x.end === "done" ? { word: "yes", text: "сделано" } : { word: "no", text: `${id} снято` };
-    at = caseOf(x.links.at(-1) ?? "")?.n;
-  }
-  return { word: "early", text: `${id} — дубль неизвестно чего` };
+/** Что сказало другое дело: сделано (и под присмотром тоже), снято; у дубля — слово основного. */
+export function caseSays({ ends, open, tree }: Pick<World, "ends" | "open" | "tree">, id: string): { word: YardWord; text: string } {
+  const n = mainOf(ends, caseOf(id)!.n), x = ends.get(n), f = open.find((o) => o.c.n === n && o.c.over === null);
+  if (f && deedOf(tree, f).good !== null) return { word: "yes", text: "сделано, под присмотром" };
+  if (!x || f || x.over === null) return { word: "early", text: x ? "ещё не кончено" : `дела ${id} нет` };
+  return x.end === "done" ? { word: "yes", text: "сделано" } : { word: "no", text: `${id} снято` };
 }
 
 /** Красные числа без своего дела. Дела у них нет, пока не дошла рука: число и есть напоминание. */
@@ -63,10 +66,10 @@ function redsOf(w: World): Red[] {
 }
 /** Места, которые сейчас чинят, — и ради чьей цели. */
 const mendingOf = (w: World): Map<string, string> => new Map(w.open.flatMap((f) => (f.c.tag !== null && f.c.place && f.c.good === null && f.c.after === null ? [[f.c.place, goalOf(w.tree, f.c.tag).tag] as const] : [])));
-/** Чьи цели ждут дела: номер дела → теги тех, у кого оно стоит строкой «готово». */
-export function awaited(w: Pick<World, "open" | "tree">): Map<number, string[]> {
+/** Чьи цели ждут дела: номер дела → теги тех, у кого оно, хотя бы дублем, стоит строкой «готово». */
+export function awaited(w: Pick<World, "open" | "tree" | "ends">): Map<number, string[]> {
   const by = new Map<number, string[]>();
-  for (const { c } of w.open) if (c.tag !== null) for (const l of c.ready) { const a = askerOf(l.ask), n = a.kind === "case" ? caseOf(a.id)?.n : undefined; if (n !== undefined) by.set(n, [...(by.get(n) ?? []), goalOf(w.tree, c.tag).tag]); }
+  for (const { c } of w.open) if (c.tag !== null) for (const l of c.ready) { const a = askerOf(l.ask), n = a.kind === "case" ? mainOf(w.ends, caseOf(a.id)!.n) : undefined; if (n !== undefined) by.set(n, [...(by.get(n) ?? []), goalOf(w.tree, c.tag).tag]); }
   return by;
 }
 /** Дела, которым нужна рука, красные числа и порядок, в котором до них дойдут; now — те, кому рука нашлась сейчас. */

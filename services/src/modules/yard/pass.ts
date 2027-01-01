@@ -1,5 +1,6 @@
 // Проход Верфи: прочесть мир, решить (decide.ts), записать одной пачкой и разослать обращения. Идёт он от часов — правило у проекта одно, — а не внутри запроса: после
-// ответа Worker живёт полминуты, а машина вправе молчать две. Записи с чтения сменились — не пишет ничего и зовёт себя снова: два прохода разом рук сверх предела не откроют.
+// ответа Worker живёт полминуты, а машина вправе молчать две. Записи или определение с чтения сменились — не пишет ничего и зовёт себя снова: два прохода разом рук сверх предела не
+// откроют, а решённое по прежним условиям не ляжет под новые.
 import { YARD } from "@sb/protocol";
 import { on } from "../clock/contract.ts";
 import { active } from "../work/contract.ts";
@@ -11,7 +12,7 @@ export async function pass(p: Place, now = Date.now()): Promise<void> {
   const y = await quietly(p, "проход Верфи не прошёл");
   if (!y) return;
   const w = await worldOf(y, now), { ops, calls, logs, till } = decide(w);
-  const r = await p.d.batchUnless(["SELECT 1 FROM rev WHERE n <> ?", w.rev], ops.length ? [...ops, BUMP] : []);
+  const r = await p.d.batchUnless(["SELECT 1 FROM rev, def WHERE rev.n <> ? OR def.at <> ?", w.rev, y.row.at], ops.length ? [...ops, BUMP] : []);
   if ("stopped" in r) return callPass(p);
   await callOut(p, calls, now);
   // решено — смотреть снова: новые задачи везёт следующий проход, он видит их уже в записях

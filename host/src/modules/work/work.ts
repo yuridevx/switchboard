@@ -112,6 +112,8 @@ export function make(): Module {
           if (!want) throw new Refusal("no_session", `сессии ${cs} нет`);
           s = await host.open(want, { by: from, mkdir: true });
         } else {
+          // имя на машине одно, а проектов много: сессии другого проекта ни модели, ни задачи, ни сводки не дают
+          if (want?.project !== undefined && s.spec.project !== want.project) throw new Refusal("name_taken", `${cs} — сессия ${s.spec.project ? `проекта ${s.spec.project}` : "без проекта"}: имя занято`);
           // остановленную сессию поднимает только просьба по имени: событие её не запускает
           if (s.state === "stopped") throw new Refusal("stopped", `${cs} остановлена: побудка её не поднимает`);
           if (s.state === "stopping") throw new Refusal("stopped", `${cs} останавливается`);

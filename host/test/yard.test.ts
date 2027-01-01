@@ -79,6 +79,19 @@ describe("Верфь зовёт сессию", () => {
 
 // На этих фактах стоит поддельная машина служб (services/test/yard-machine.ts): разошлись — правят оба места. чьё: стопы совета 1 янв. 2027 — стенд служб дважды прятал ошибку Верфи
 describe("что видят службы", () => {
+  // чьё: стоп совета 1 янв. 2027 — побудка ведущей уходила чужой сессии того же имени, а её модель меняли
+  it("имя занято сессией другого проекта: ни задачи, ни сводки, ни модели ей не дают", async () => {
+    const { open, task, row } = await yard();
+    await open();
+    const p = st.proc(CS);
+    await until(() => p.inputs.length === 1, "задача во вводе");
+    await st.turn(CS);
+    const was = row(), other = { spec: { name: "site-y1", cwd: join(st.dir, "site"), project: "shop", model: "claude-haiku-5-5" } };
+    for (const o of [other, { ...other, ticket: undefined }]) expect(await task(9, "Ты ведущая", o)).toMatchObject({ ok: false, error: "name_taken", why: expect.stringContaining("сессия проекта site") });
+    await st.settle(CS);
+    expect([p.inputs.length, row().spec.model]).toEqual([1, was.spec.model]);
+  });
+
   const says = (text: string) => ({ type: "assistant", uuid: text, message: { role: "assistant", content: [{ type: "text", text }] } });
   /** строка сессии, какой она ушла в картину последней */
   const shown = () => st.link.rows(CS).at(-1)!.row as SessionRow | null, rows = () => st.link.rows(CS).map((f) => (f.row as SessionRow | null)?.state);
