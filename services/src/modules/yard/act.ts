@@ -125,7 +125,7 @@ function doer(c: Call, to: string): string {
   const row = c.sessions.find((s) => s.callsign === to);
   if (kindOf(to) !== "session") throw bad(`to — позывной сессии проекта${c.i.do === "task" ? " или human" : ""}: ${to} — не он`);
   if (!ours(c.y, row)) throw new Refusal("not_given", `${to}: такой сессии в проекте нет`);
-  if (row.state === "stopped" ? held(row) : !takesMessages(row.state)) throw new Refusal("not_given", `${to}: она ${row.state === "failed" ? "упала" : "остановлена"}`);
+  if (row.fresh ?? (row.state === "stopped" ? held(row) : !takesMessages(row.state))) throw new Refusal("not_given", `${to}: ${row.fresh ? "это папка" : row.state === "failed" ? "она упала" : "она остановлена"}`);
   const led = [c.y.tree.top, ...c.y.tree.of.values()].find((g) => (g === c.y.tree.top || g.own.lead) && c.lead(g)?.serial === row.serial);
   if (led) throw new Refusal("not_given", `${to} ведёт цель «${led.tag}», задач она не берёт: заведи дело в её цели — do "case", tag: "${led.tag}"`);
   return row.serial;

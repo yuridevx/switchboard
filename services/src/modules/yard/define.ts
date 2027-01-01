@@ -5,7 +5,7 @@ import { type Bound, changed, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { exact } from "../keys/contract.ts";
 import { active, applying, common, parsed, persisted, type Reach, reachOf, source, unreached } from "../work/contract.ts";
-import { callPass, NAME, ours, placeIn, whens, type Yard, yardWith } from "./base.ts";
+import { callPass, FOLDER, NAME, ours, placeIn, whens, type Yard, yardWith } from "./base.ts";
 import { move, plan } from "./move.ts";
 import { badPlan, handFor, termsOf, treeOf } from "./tree.ts";
 
@@ -26,6 +26,7 @@ export function check(text: string, project: string, fleet: Reach): YardDef {
   def.tags.forEach((t, i) => {
     const at = `tags.${i}`;
     if (t.name === TOP) errors.push(`${at}.name: ${TOP} — имя верхней цели, самого проекта: её поля стоят в корне файла`);
+    if (t.lead && t.name === FOLDER(project)) errors.push(`${at}.name: ${t.name} — так зовётся папка работниц, и ведущей цели встать было бы негде. Назови тег иначе`);
     if (t.lead && !LATIN.test(t.name)) errors.push(`${at}.name: у тега «${t.name}» своя ведущая, а имя тега — её позывной: латиница, цифры, дефис. Имя для людей — title`);
     session(`${at}.worker`, t.worker); session(`${at}.judge`, t.judge); session(`${at}.lead`, t.lead); ready(`${at}.ready`, t.ready);
   });
@@ -76,6 +77,8 @@ export const defineHandlers: Bound[] = [
     const same = was?.json === y.row.json && was.persist === (persist ?? null) ? [{ sign: "то же", text: "применено то же, что уже действовало: в файле ничего не сменилось. Правила его только что — машина правку ещё не отправила: повтори через полминуты" }] : [];
     const notes = [...same, ...notesFor(def), ...(await taken(y))], out = { commit: home.commit, goals: tree.of.size, numbers: Object.keys(def.numbers).length, ...(notes.length ? { notes } : {}) };
     if (!own && !i.move) return { ...out, plan: await plan(ctx, y, i.boards ?? {}) };
+    // записали бы заново — числа ждали бы снимка новее этого часа
+    if (same.length) return out;
     // всё, что может отказать, — до смены модели: числа с подключениями тоже
     await applying(ctx, project, def, home, "bad_yard");
     const put: Op = ["INSERT INTO def (one, repo, sha, at, by, json, persist, calm) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (one) DO UPDATE SET repo = ?1, sha = ?2, at = ?3, by = ?4, json = ?5, persist = ?6", place, home.commit, Date.now(), ctx.who.addr, y.row.json, persist ?? null, Date.now() + termsOf(tree.top).quiet], moved = own ? undefined : await move(ctx, y, i.boards ?? {}, put);

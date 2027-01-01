@@ -85,6 +85,21 @@ describe("мелочи первого дня", () => {
     expect(await notes()).toContain("повтори через полминуты");
     x.repo.files[FILE] = JSON.stringify({ project: "site", pace: { size: 3 } });
     expect([await notes(), await notes()]).toEqual([undefined, expect.stringContaining("то же, что уже действовало")]);
+    // чьё: совет 1 янв. 2027, Neon — час определения сдвигался, и строка о числе ждала снимка новее него, у суточного — ещё сутки
+    const at = async () => (await x.db().all<{ at: number }>("SELECT at FROM def"))[0]!.at, was = await at();
+    await x.run(Date.now() + HOUR);
+    await notes();
+    expect(await at()).toBe(was);
+  });
+  // чьё: совет 1 янв. 2027, Astra 182 и 174 — ветка оставалась без ведущей молча, а папку запускали и давали ей дело
+  it("имя папки занято: тег со своей ведущей его не берёт, и исполнительницей папку не назвать", async () => {
+    const x = await moored(), define = (tags: object[]) => { x.repo.files[FILE] = JSON.stringify({ project: "site", tags }); return x.apply(); };
+    await x.does(R, { do: "case", title: "Забор" });
+    await x.run();
+    expect(await define([{ name: "site-hands", lead: {} }])).toMatchObject({ ok: false, error: "bad_yard", why: expect.stringContaining("tags.0.name: site-hands — так зовётся папка работниц") });
+    expect(await define([{ name: "site-hands", title: "Просто тег" }])).toMatchObject({ ok: true });
+    expect(await x.act(R, { do: "case", title: "Ещё", to: FOLDER })).toMatchObject({ ok: false, error: "not_given", why: expect.stringContaining("это папка") });
+    expect(x.row(FOLDER)!.state).toBe("stopped");
   });
   it("ведущая упала — ведущая выше слышит это сразу; поднялась — повода нет; остановил человек — не повод", async () => {
     const x = await moored({ tags: [{ name: "road", lead: {} }] }), heard = () => x.heard().filter((h) => h.to === R && h.text.includes("ведущая цели «road», упала"));
@@ -130,6 +145,17 @@ describe("мелочи первого дня", () => {
     await x.does(H, { do: "case", title: "От соседки" });
     await x.run(at + 3 * HOUR);
     expect(read(x, R)).toContain("«Названной» — ждёт");
+  });
+  // чьё: совет 1 янв. 2027, Astra 175 и Neon — названная была работницей другого дела, и «отдать работнику» оставляло дело ей же
+  it("дело держала работница другого дела — «отдать работнику» открывает свою, и прежняя остаётся при своём", async () => {
+    const x = await moored(), own = await x.does(R, { do: "case", title: "Своё" });
+    await x.run();
+    const id = await x.does(R, { do: "case", title: "Забор", to: W });
+    await x.run();
+    expect((await x.get(id)).who).toBe(W);
+    await x.does(R, { do: "task", ticket: id, to: ".yard", line: "доделай доски" });
+    await x.run();
+    expect([(await x.get(id)).who, (await x.get(own)).who]).toEqual([`${id}@laptop`, W]);
   });
   it("слово о сданном деле: кто вправе дать работу, тому сказано как; прочим — что решит ведущая", async () => {
     const x = await moored({ ready: [CLEAN], tags: [{ name: "road", lead: {} }] }, [session(H, 6)]), id = await x.does(R, { do: "case", title: "Забор", tag: "road" });
