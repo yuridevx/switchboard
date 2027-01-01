@@ -22,9 +22,9 @@ const bad = (why: string) => new Refusal("bad_input", why);
 const need = <T>(v: T | undefined, why: string): T => { if (v === undefined) throw bad(why); return v; };
 const stale = (id: string) => new Refusal("changed", `дело ${id} изменилось, пока шла правка: перечитай его — yard_get {ticket} — и повтори`);
 
-/** Что берёт действие what сверх общего. Лишнее — отказ, а не тишина: этих слов никто бы не прочёл. */
+/** Что берёт действие what сверх общего. Лишнее — отказ, а не тишина: этих слов никто бы не прочёл. Пустое слов не несёт — его модели шлют и без нужды. */
 function takes({ i }: Call, what: string, ...took: (keyof Input)[]): void {
-  const extra = (Object.keys(i) as (keyof Input)[]).filter((k) => i[k] !== undefined && !["do", "project", "ticket", "word", "machine", ...took].includes(k));
+  const extra = (Object.keys(i) as (keyof Input)[]).filter((k) => i[k] && !(Array.isArray(i[k]) && !i[k].length) && !["do", "project", "ticket", "word", "machine", ...took].includes(k));
   if (extra.length) throw bad(`${what} не берёт ${extra.join(", ")}: скажи это в line, подробности — в machine`);
 }
 /** Подробности вызова — в часть для машин: её получит и пришедшая на дело. */

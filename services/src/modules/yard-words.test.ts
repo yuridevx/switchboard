@@ -442,6 +442,7 @@ describe("подробности и лишние поля: что сказано
     const x = await moored({}, people), id = await x.does(A, { do: "case", title: "Вход сломан" }), errand = await x.does(A, { do: "task", to: H, title: "Посчитай" }), ready = [{ text: "верно", ask: "session" }];
     for (const [f, name] of [[{ do: "say", ticket: id, line: "к сведению", gist: "петля ржавая" }, "gist"], [{ do: "task", to: H, title: "Почини", ready }, "ready"], [{ do: "edit", ticket: errand, ready }, "ready"], [{ do: "edit", ticket: errand, tag: "project" }, "tag"], [{ do: "task", ticket: errand, line: "ещё", links: ["team/site#7"] }, "links"]] as const)
       expect(await x.act(A, f), JSON.stringify(f)).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining(`не берёт ${name}`) });
+    await x.does(A, { do: "say", ticket: id, line: "к сведению", gist: "", ready: [], urgent: false });
   });
   it("вопрос человеку: уточнили отвеченный — он видит уточнение; спросили второй раз, не дождавшись, — видит оба", async () => {
     const x = await moored({}, people), man = (ticket: string, line: string) => x.s.ask("yard.do", { project: "site", do: "done", ticket, line }), asked = async () => (await x.page()).asks.map((q) => q.text), term = { in: "3h", or: "не стираю" };
