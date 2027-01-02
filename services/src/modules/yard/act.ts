@@ -297,7 +297,7 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     const heir = human ? undefined : named ?? doerOf({ sessions: c.sessions, tree: y.tree }, f);
     // спросила человека — тоже решила: прерванное ради вопроса после ответа продолжат само. Велела делать — решила и то, о чём он говорил, да не ответил
     const off = lift(c, f, "дали другую", `${id} «${f.c.title}»: ${me.addr} — ${human ? `у человека спросили: «${words}». Остановись: дело ждёт ответа, дальше придёт новой задачей` : `задачу дали другую: «${words}»; эту не доделывай`}`, { heir, instead: `${id} «${f.c.title}»: вместо него — ${words}` });
-    const bid = me.human || heir === me.who ? words : `${me.addr}: ${words}`, { set, ops } = human ? { set: { decided: now }, ops: [...off, ["UPDATE answers SET noes = 0 WHERE n = ?", f.c.n] as Op, taskOp(f.c.n, asking(c, f, words, term), now)] } : rework(c, f, bid, [...off, settledOp(f.c.n)], named);
+    const bid = me.human || heir === me.who || (!named && leads(c, f.c)) ? words : `${me.addr}: ${words}`, { set, ops } = human ? { set: { decided: now }, ops: [...off, ["UPDATE answers SET noes = 0 WHERE n = ?", f.c.n] as Op, taskOp(f.c.n, asking(c, f, words, term), now)] } : rework(c, f, bid, [...off, settledOp(f.c.n)], named);
     // велела делать — значит, сейчас, хотя бы и было отложено
     await write(c, f, { set: { ...set, ...(human ? {} : { after: null }), ...details(c, f) }, ops: [...ops, ...spread(c, f, `${human ? "спросила человека" : "дала задачу"}: ${words}`)], lines: [{ by: me.addr, text: words }, ...spokenLine(c)] });
     log(c, f.c.n, "task", words, { to: i.to });
