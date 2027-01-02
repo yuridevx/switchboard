@@ -1,7 +1,7 @@
 // Эталоны Верфи на записях и часах: ход дела от заведения до присмотра, руки, приёмка, сводки ведущим, уход работницы. Номера — дизайна page/d-workshop-lead.
 // чьё: 1, 2, 11 — слово владельца; 6, 10 — факт; остальное — дизайн, принятый словом «делай».
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { apply, DAY, HOUR, later, MIN, moored, number, session, serial, type Site, YURI } from "../../test/yard.ts";
+import { apply, DAY, HOUR, later, measured, MIN, moored, number, session, serial, type Site, YURI } from "../../test/yard.ts";
 
 const W = "site-y1@laptop";
 afterEach(() => vi.useRealTimers());
@@ -214,7 +214,7 @@ describe("ведущие и человек", () => {
     const main = (tag: string, run: string) => number({ tag, main: true, every: "10m", check: { at: "@laptop", run, for: "30s" } });
     const x = await moored({ tags: [{ name: "road", place: "s/road", lead: {} }, { name: "bonus", place: "s/road/bonus", lead: {} }], numbers: { top: main("road", "top"), low: main("bonus", "low"), cell: number({ tag: "bonus", every: "10m", check: { at: "@laptop", run: "cell", for: "30s" } }) } });
     for (const run of ["top", "low", "cell"]) x.says.set(run, () => "3");
-    await later(x, 11 * MIN);
+    await measured(x);
     expect([x.heard().filter((h) => h.text.includes("вне меры")), (await x.page()).goals.map((g) => [g.tag, g.state])]).toEqual([[], [["project", "go"], ["road", "go"], ["bonus", "go"]]]);
   });
   // чьё: приёмка y93, 2 янв. 2027 — обе цели назвали пустыми: одной дело заведёт сама Верфь, о другой ведущая уже решила
@@ -222,7 +222,7 @@ describe("ведущие и человек", () => {
     const check = (run: string) => ({ every: "10m", check: { at: "@laptop", run, for: "30s" } }), pair = (tag: string) => ({ [`${tag}-main`]: number({ tag, main: true, ...check("red") }), [`${tag}-cell`]: number({ tag, ...check("red") }) });
     const x = await moored({ pace: { size: 1, early: "3h" }, tags: [{ name: "a", place: "s/a" }, { name: "b", place: "s/b" }, { name: "road", place: "s/road", lead: {}, pace: { size: 0 } }, { name: "bonus", place: "s/road/bonus" }], numbers: { ...pair("a"), ...pair("b"), bonus: number({ tag: "bonus", main: true, ...check("red") }) } });
     x.says.set("red", () => "3");
-    await later(x, 11 * MIN);
+    await measured(x);
     const goals = Object.fromEntries((await x.page()).goals.map((g) => [g.tag, [g.state, g.queue]]));
     expect(goals).toMatchObject({ a: ["go", undefined], b: ["waits", 1], bonus: ["waits", undefined] });
     await later(x, 4 * HOUR);
