@@ -452,7 +452,10 @@ describe("мелкое дело — без строк цели", () => {
     const [big, small, tiny, whole] = [await open("Крыльцо"), await open("Ступени", [SMALL]), await open("Перила", [SMALL]), await open("Забор")];
     await x.does(R, { do: "drop", ticket: small, into: big, line: "одна причина" });
     await x.does(R, { do: "drop", ticket: whole, into: tiny, line: "одна причина" });
-    expect([await rows(x, big), await rows(x, tiny)]).toEqual([["сутки без жалоб", "правка слита"], expect.arrayContaining(["правка слита", "сутки без жалоб", "0 блокеров"])]);
+    // мелкого больше нет ни там, ни там: назвали правку — спросят и приёмку цели
+    expect([await rows(x, big), await rows(x, tiny)]).toEqual(Array(2).fill(["сутки без жалоб", "правка слита"]));
+    await x.does(R, { do: "edit", ticket: tiny, links: ["team/site#7"] });
+    expect((await rows(x, tiny)).sort()).toEqual(["0 блокеров", "правка слита", "сутки без жалоб"]);
   });
   it("у строки цели признака не бывает: снимать ей нечего", async () => {
     const x = await moored();

@@ -60,7 +60,7 @@ export function hearer(w: Pick<World, "sessions" | "project" | "now">, f: Full |
   return down(row) || (s.kind === "note" && !isUp(row.state)) ? Infinity : row;
 }
 function words(w: World, p: Plan): void {
-  for (const s of w.says) if (!w.tree.of.has(s.who)) {
+  for (const s of w.says) if (s.kind !== "edit") {
     const to = hearer(w, w.open.find((f) => f.c.n === s.n), s);
     if (to === undefined) p.ops.push(["DELETE FROM says WHERE id = ?", s.id]);
     else if (typeof to === "number") p.soon(to);
@@ -174,7 +174,7 @@ function brief(w: World, p: Plan): void {
   const { now, tree, open } = w, id = (n: number) => caseId(w.project, n), at = (f: Full): Goal => goalOf(tree, f.c.tag), deeds = open.filter((f) => f.c.tag !== null), { news } = p;
   for (const g of tree.of.values()) {
     // чужие правки дел её ветки — один повод, сколько бы их ни было
-    const edits = w.says.filter((x) => tree.of.has(x.who) && leadOf(goalOf(tree, x.who)) === g), rest = [...new Set(edits.slice(SHOWN).map((x) => id(x.n)))];
+    const edits = w.says.filter((x) => x.kind === "edit" && leadOf(tree.of.get(x.who) ?? goalOf(tree, x.tag ?? null)) === g), rest = [...new Set(edits.slice(SHOWN).map((x) => id(x.n)))];
     if (edits.length) news.push({ goal: g, key: `edits:${edits[0]!.id}`, says: edits.map((x) => x.id), text: ["дела твоей ветки правили другие", ...edits.slice(0, SHOWN).map((x) => `· ${x.text}`), ...(rest.length ? [`· и ещё ${rest.length}: ${rest.join(", ")} — кто и почему, в хронологии`] : [])].join("\n  ") });
     const s = g.main ? w.shot.get(g.main) : undefined, goal = g.main ? w.def.numbers[g.main]!.goal : "";
     if (s?.crossed !== undefined && now - s.crossed < DAY) news.push({ goal: g, key: `${s.out ? "left" : "won"}:${g.tag}:${s.crossed}`, text: `цель «${titleOf(g)}» ${s.out ? "ушла" : "взята"}: ${shown(s.value!)} при ${goal}` });

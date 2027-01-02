@@ -27,7 +27,7 @@ export async function worldOf(y: Yard, now: number): Promise<World> {
   // сессии и снимки — раньше записей: решение держится на номере правки, а он читается вместе с делами
   const [all, shot] = await Promise.all([y.everyone(), shots(y.env, y.fleet, y.project)]), sessions = all.filter((s) => ours(y, s));
   const [rev, def, told, calls, says, unsaid, ends, ...rows] = await y.d.batch([
-    ["SELECT n FROM rev"], ["SELECT calm FROM def"], ["SELECT * FROM told"], ["SELECT * FROM calls"], ["SELECT s.*, c.tag IS NULL AND c.over IS NOT NULL AS back FROM says s LEFT JOIN cases c ON c.n = s.n ORDER BY s.id"], ["SELECT * FROM cases WHERE over IS NOT NULL AND answer IS NOT NULL"],
+    ["SELECT n FROM rev"], ["SELECT calm FROM def"], ["SELECT * FROM told"], ["SELECT * FROM calls"], ["SELECT s.*, c.tag IS NULL AND c.over IS NOT NULL AS back, c.tag FROM says s LEFT JOIN cases c ON c.n = s.n ORDER BY s.id"], ["SELECT * FROM cases WHERE over IS NOT NULL AND answer IS NOT NULL"],
     ENDS(y.project), ...READ(OPEN),
   ]) as unknown as [{ n: number }[], { calm: number }[], World["told"], { id: string; at: number }[], Say[], Parameters<typeof caseIn>[0][], StoredEnd[], ...Parameters<typeof fullOf>];
   return { ...y, now, rev: rev[0]!.n, calm: def[0]!.calm, sessions, above: new Set(all.flatMap((s) => s.spec.under ?? [])), shot, open: fullOf(...rows), says, unsaid: unsaid.map(caseIn), ends: endsIn(ends), told, calls: new Map(calls.map((x) => [x.id, x.at])), lead: await y.leads(sessions) };

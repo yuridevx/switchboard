@@ -205,7 +205,7 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
     if (!who) { await summon(y, y.def.call, { title: `Ждёт решения: ${count}`, text, kind: "alert", subject: `yard/${y.project}`, path: shopPath(y.project) }); return { ops }; }
     const g = y.tree.of.get(who), row = g && (await y.leads(await y.sessions()))(g);
     if (!row || !isUp(row.state)) return {};
-    const got = await wake(y, row, text, `digest/${who}/${last}/${keys.join()}`);
+    const got = await wake(y, row, text, `digest/${who}/${last}/${[...keys, ...says].join()}`);
     return done(got, ops);
   },
   async leave(y, i) {
