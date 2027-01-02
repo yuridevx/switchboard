@@ -739,6 +739,18 @@ export function make(o: { /** адрес репозитория для git; те
         if (!g) return { skills: [] };
         return { skills: skillsOf(joined(await readCopy({ ...local(g.repo), dir: dirOf(s), roots: g.roots }, host.signal)).skills).map(({ name, about }) => ({ name, about })) };
       },
+      /** Правка копии — в ветку сейчас, не дожидаясь конца хода; запись, которая уже идёт, доходит раньше. Ответ — что в ветку не ушло. */
+      async "memory.send"({ to }: { to: string }) {
+        const s = host.session(to)!, g = s.store<Given>().get(), dir = dirOf(s);
+        if (!g) return { waits: [] };
+        return inLine(dir, async () => {
+          const left = async () => (existsSync(dir) ? await waiting({ ...local(g.repo), dir, roots: g.roots }, host.signal) : []);
+          // копия чистая — очереди клона, где пишут и другие сессии, не ждать
+          if (!(await left()).length) return { waits: [] };
+          await sent(s, false);
+          return { waits: await left() };
+        });
+      },
       /* Запросы экрана: машина читает свой клон на нынешней ветке; какую машину спросить, решает вход служб. */
       "memory.book": ({ project }: { project: string }) => read(project, ["book"], book),
       "memory.log": (i: { project: string; record?: string; shared?: boolean }) => read(i.project, ["log", i.record, i.shared], (p, r) => journal(p, r, i)),

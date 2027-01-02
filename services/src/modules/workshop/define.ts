@@ -151,10 +151,10 @@ export const defineHandlers: Bound[] = [
     ctx.log.info("определение мастерской применено", { module: NAME, project, repo: place, commit: home.commit, by: ctx.who.addr });
     ctx.after(redefined(p));
     const long = Object.entries(def.roles).filter(([, r]) => r.title.length > NAME_FITS).map(([role, r]) => `${role} — ${r.title.length}`);
-    // правку сессии отправляет её машина, и применение могло её опередить: видно это по определению, которое слово в слово прежнее
+    // правку другой сессии отправляет её машина, и применение могло её опередить: видно это по определению, которое слово в слово прежнее
     const same = was?.row.json === JSON.stringify(def);
     const notes: Note[] = [
-      ...(same ? [{ sign: "повтор" as const, text: `определение то же, что уже применено (коммит ${home.commit.slice(0, 7)}). Правила файл только что — машина его ещё не отправила: повтори workshop_apply следующим шагом` }] : []),
+      ...(same ? [{ sign: "повтор" as const, text: `определение то же, что уже применено (коммит ${home.commit.slice(0, 7)}). Правила файл другая сессия — её машина могла ещё не отправить: повтори workshop_apply через полминуты` }] : []),
       ...(long.length ? [{ sign: "длинно" as const, text: `имена ролей длиннее ${NAME_FITS} знаков: ${long.join(", ")}. В списке такое имя обрежется: оставь роль и предмет, проект и модель показывает сама строка` }] : []),
       ...(stands.length ? [{ sign: "стоит" as const, text: `стоит остановленным: ${stands.join(", ")}. Побудки его обходят; нужен — session_start {to}` }] : []),
       ...mapNotes(def).map((text) => ({ sign: "карта" as const, text })),
