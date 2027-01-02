@@ -6,7 +6,7 @@ import { type Shot, shots } from "../work/contract.ts";
 import { type Case, caseIn, cut, deedOf, down, FLIGHT_MS, type Full, fullOf, goalOf, held, OPEN, ours, READ, type Say, type Seated, withHuman, withMain, type Yard } from "./base.ts";
 import { away, isWork, lastWork, next, opened } from "./flow.ts";
 import { pick, type Red, type Slot, type Want } from "./pick.ts";
-import { type Goal, numbersIn, ownName, placeOf, seatOf, termsOf, upward } from "./tree.ts";
+import { branchOf, type Goal, numbersIn, ownName, placeOf, seatOf, termsOf, upward } from "./tree.ts";
 
 /** Чем кончились дела, которых ждут открытые, и те, с кем их слили. */
 export type Ends = ReadonlyMap<number, { over: number | null; end: YardEnd | null; links: string[] }>;
@@ -35,6 +35,8 @@ export async function worldOf(y: Yard, now: number): Promise<World> {
 export const shown = (v: number): string => String(Number(v.toPrecision(6)));
 /** Взята ли цель: её главное число в цели. Числа нет или оно не снято — не взята. */
 export const taken = (w: Pick<World, "shot">) => (g: Goal): boolean => !!g.main && w.shot.get(g.main)?.out === false;
+/** Главное число вне меры, а у цели и под ней нет ни дела в работе, ни красного числа в очереди (queued — теги целей в ней): сама она не сдвинется. О той, что на паузе, хотя бы и выше, уже решили. */
+export const bare = (w: Pick<World, "shot" | "open" | "tree">, g: Goal, queued: { has(tag: string): boolean }): boolean => { const under = new Set(branchOf(g)); return !!g.main && !!w.shot.get(g.main)?.out && !upward(g).some((x) => x.own.pace?.size === 0) && ![...under].some((x) => queued.has(x.tag)) && !w.open.some(({ c }) => c.tag !== null && c.good === null && under.has(goalOf(w.tree, c.tag))); };
 /** Число, из-за которого новых сессий у цели не открывают: названо в pace.load у неё или выше и вышло из своей цели. Не снято или мера с тех пор молчит — не держит: прежнее показание о
  *  машине уже ничего не говорит. */
 export const loadOf = (w: Pick<World, "shot">, g: Goal): string | undefined => upward(g).flatMap((x) => x.own.pace?.load ?? []).find((name) => { const s = w.shot.get(name); return s?.out && s.quiet === undefined; });

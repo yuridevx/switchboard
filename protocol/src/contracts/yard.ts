@@ -135,8 +135,8 @@ export type YardCase = z.infer<typeof YardCase>;
 
 /* ===== Цель ===== */
 
-/** Что с целью: взята; чинят; стоит — в ветке ничего не делают либо ждут ведущую; ждёт очереди; на паузе — рук ей не дают; без числа. */
-export const GoalState = z.enum(["won", "go", "stands", "waits", "paused", "blank"]);
+/** Что с целью: взята; чинят; стоит — ждут ведущую; idle — вне меры, а у неё и под ней нет ни дел, ни чисел в очереди; ждёт очереди; на паузе — рук ей не дают; без числа. */
+export const GoalState = z.enum(["won", "go", "stands", "idle", "waits", "paused", "blank"]);
 export type GoalState = z.infer<typeof GoalState>;
 /** Клетка: число цели tag о месте place — чем она держится; from — чьё это место, когда оно цель. */
 export const YardCell = z.object({ number: z.string(), title: z.string(), tag: z.string(), place: z.string().optional(), from: z.string().optional(), value: z.number().optional(), at: z.number().optional(), goal: z.string(), out: z.boolean().optional(), urgent: z.boolean().optional(), case: z.string().optional() });

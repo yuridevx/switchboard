@@ -11,7 +11,7 @@ type Bit = { text: string; tint?: Tint; bold?: true; /** рука: рисует�
 /** Слово у места: tag — чья это цель; glow — место зажжено этой краской, lit — не гаснет вместе с остальной картой. */
 export type Mark = { bits: Bit[]; say: string; tag: string; glow?: Tint; lit?: true };
 
-const TINT: Record<Goal["state"], Tint> = { go: "blue", stands: "amber", won: "go", paused: "muted", waits: "muted", blank: "muted" };
+const TINT: Record<Goal["state"], Tint> = { go: "blue", stands: "amber", idle: "amber", won: "go", paused: "muted", waits: "muted", blank: "muted" };
 const bold = (text: string, tint: Tint): Bit => ({ text, tint, bold: true }), soft = (text: string): Bit => ({ text, tint: "muted" });
 /** Показать на карте есть что: цель держат числа других мест, или её место держит других. */
 export const onMap = (g: Goal): boolean => branch(g).some((x) => x.cells.some((c) => c.place)) || g.holds.length > 0;

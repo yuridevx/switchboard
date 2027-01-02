@@ -8,7 +8,7 @@ import { askOf, isWork, keyOf, next, opened, seen, unsettled } from "./flow.ts";
 import type { Slot } from "./pick.ts";
 import { type Goal, leadOf, POST, postsOf, seatOf, termsOf, titleOf, type Tree, underLead } from "./tree.ts";
 import { dueOp, hushed, madeTask, walk, wordsFor } from "./walk.ts";
-import { caseSays, loadOf, loadText, queueOf, shown, type World } from "./world.ts";
+import { bare, caseSays, loadOf, loadText, queueOf, shown, type World } from "./world.ts";
 
 const MIN = 60_000, DAY = 24 * 60 * MIN;
 /** Что решил проход: ops — записи; calls — обращения; till — раньше какого часа прийти снова; logs — строки истории. */
@@ -171,15 +171,15 @@ function sweep(w: World, p: Plan): void {
 
 /** Сводки: новое и вставшее — ведущим, а что стоит у верхней слишком долго — человеку. Без повода — ни одной. */
 function brief(w: World, p: Plan): void {
-  const { now, tree, open } = w, id = (n: number) => caseId(w.project, n), at = (f: Full): Goal => goalOf(tree, f.c.tag), deeds = open.filter((f) => f.c.tag !== null), { news } = p;
+  const { now, tree, open } = w, id = (n: number) => caseId(w.project, n), at = (f: Full): Goal => goalOf(tree, f.c.tag), deeds = open.filter((f) => f.c.tag !== null), { news } = p, queued = new Set(queueOf(w).order.map((s) => (s.want ?? s.red).tag));
   for (const g of tree.of.values()) {
     // чужие правки дел её ветки — один повод, сколько бы их ни было
     const edits = w.says.filter((x) => x.kind === "edit" && leadOf(tree.of.get(x.who) ?? goalOf(tree, x.tag ?? null)) === g), rest = [...new Set(edits.slice(SHOWN).map((x) => id(x.n)))];
     if (edits.length) news.push({ goal: g, key: `edits:${edits[0]!.id}`, says: edits.map((x) => x.id), text: ["дела твоей ветки правили другие", ...edits.slice(0, SHOWN).map((x) => `· ${x.text}`), ...(rest.length ? [`· и ещё ${rest.length}: ${rest.join(", ")} — кто и почему, в хронологии`] : [])].join("\n  ") });
     const s = g.main ? w.shot.get(g.main) : undefined, goal = g.main ? w.def.numbers[g.main]!.goal : "";
     if (s?.crossed !== undefined && now - s.crossed < DAY) news.push({ goal: g, key: `${s.out ? "left" : "won"}:${g.tag}:${s.crossed}`, text: `цель «${titleOf(g)}» ${s.out ? "ушла" : "взята"}: ${shown(s.value!)} при ${goal}` });
-    // не взята, а в ветке ничего не делают — самый дорогой простой: руки ушли не туда
-    if ((g.own.lead || !g.up) && s?.out && !deeds.some((f) => f.c.good === null && underLead(g).includes(at(f)))) news.push({ goal: g, key: `idle:${g.tag}`, stands: true, text: `цель «${titleOf(g)}» не взята, а в ветке ничего не делают: заведи дело, поправь порядок целей или число рук` });
+    // самый дорогой простой. Дела из главного числа сами не заводятся: что делать, решает ведущая, а своей у цели нет — ближайшая сверху
+    if (bare(w, g, queued)) news.push({ goal: g, key: `idle:${g.tag}`, stands: true, text: `цель «${titleOf(g)}» вне меры (${shown(s!.value!)} при ${goal}), а дел нет ни у неё, ни под ней, и сами они не заведутся: заведи дело, а не сейчас — поставь на паузу (pace.size: 0)` });
   }
   // постоянная упала — место её пусто, пока её не поднимут: остановленную человеком он и поднимет
   for (const [name, { g, who }] of postsOf(tree)) if (w.sessions.some((s) => sessionName(s.callsign) === name && s.state === "failed")) news.push({ goal: who === "lead" ? g.up! : g, key: `down:${name}`, stands: true, text: `${name}, ${POST[who]} цели «${titleOf(g)}», упала: ${who === "lead" ? "что нового в её ветке, не слышит никто" : "её дела берут пришедшие"}` });

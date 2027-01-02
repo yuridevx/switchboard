@@ -60,13 +60,14 @@ export function wordsOf(y: Yard, g: Goal): string {
   if (g.state === "paused") return "На паузе";
   const hot = branch(g).flatMap((x) => x.own).filter((c) => c.state !== "over" && c.state !== "watch").sort((a, b) => RANK[a.state] - RANK[b.state] || b.moved - a.moved)[0];
   if (g.state === "won") return "В цели";
+  if (g.state === "idle") return "Вне цели, а дел нет";
   if (g.state === "waits") return `Ждёт рук: ${nthOf(y, g)}-я в очереди`;
   return hot ? (hot.state === "go" ? hot.title : hot.state === "you" ? capital(hot.step) : `${hot.title}: ${hot.step}`) : holding(g) ? `Место, которое ${heldWord(holding(g))}` : "";
 }
 
 /* ===== Проект одной строкой ===== */
 
-const WORD: Partial<Record<YardGoal["state"], Verdict>> = { won: { word: "цель взята", tone: "ok" }, paused: { word: "на паузе", tone: "stop" }, go: { word: "в работе", tone: "ok" }, stands: { word: "стоит", tone: "stop" }, waits: { word: "стоит", tone: "stop" } };
+const WORD: Partial<Record<YardGoal["state"], Verdict>> = { won: { word: "цель взята", tone: "ok" }, paused: { word: "на паузе", tone: "stop" }, go: { word: "в работе", tone: "ok" }, stands: { word: "стоит", tone: "stop" }, idle: { word: "дел нет", tone: "stop" }, waits: { word: "стоит", tone: "stop" } };
 /** Проект на Верфи строкой списка: идёт, пока кто-то работает; иначе — что с верхней целью. Дел и чисел у него нет — ничего. */
 export function briefOf({ goals = [], mine = [] }: OutputOf<typeof yardGet>, going: boolean): Brief | undefined {
   const top = goals[0], word = going ? { word: "идёт", tone: "go" as const } : top && WORD[top.state];
