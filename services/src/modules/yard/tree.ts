@@ -61,10 +61,10 @@ export function handFor(g: Goal, who: "worker" | "judge" | "lead", root: Pick<Sp
 /** Темы памяти сессии: названные темы, теги цели и места; тем не назвал никто — вся память. */
 export const tagsFor = (hand: SessionDef, ...goals: (Goal | undefined)[]): string[] | undefined => (hand.tags ? [...new Set([...hand.tags, ...goals.flatMap((g) => (g && g.up ? g.tag : []))])] : undefined);
 
-type Rows = { tag: string; place?: string | null; ready: ReadyLine[] };
-/** Строки «готово» дела, действуют они сейчас или нет: проект, цели сверху вниз, цель места правки, свои; у мелкого дела (only) — одни свои. */
+type Rows = { tag: string; place?: string | null; ready: ReadyLine[]; links?: string[] };
+/** Строки «готово» дела, действуют они сейчас или нет: проект, цели сверху вниз, цель места правки, свои; у мелкого дела — одни свои: only при строке, которая действует. */
 export function rowsOf(tree: Tree, c: Rows): Line[] {
-  if (c.ready.some((l) => l.only)) return c.ready;
+  if (c.ready.some((l) => l.only && (!onCode(l) || editsOf(c.links ?? []).length))) return c.ready;
   const g = tree.of.get(c.tag) ?? tree.top, seat = seatOf(tree, c.place ?? undefined), from = (x: Goal): Line[] => (x.own.ready ?? []).map((l) => ({ ...l, from: x.tag }));
   return [...upward(g).reverse().flatMap(from), ...(seat && !upward(g).includes(seat) ? from(seat) : []), ...c.ready];
 }

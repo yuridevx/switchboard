@@ -1,7 +1,7 @@
 // Дело правит, снимает и передаёт любая сессия проекта, а кого это задело, тот слышит: кто, что и почему.
 // чьё: слово владельца 2 янв. 2027, после первого часа большого проекта на Верфи — сессия что-то делает, значит, её просили или есть причина; запрещать незачем, нужно сказать тем, кто делом занят.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HOUR, later, MIN, moored, session, type Site } from "../../test/yard.ts";
+import { apply, HOUR, later, MIN, moored, number, session, type Site, YURI } from "../../test/yard.ts";
 
 afterEach(() => void vi.useRealTimers());
 const R = "root@laptop", L = "road@laptop", H = "helper@laptop", A = "coder@laptop", B = "asker@laptop", W = "site-y1@laptop", J = "site-y1-judge@laptop";
@@ -76,6 +76,75 @@ describe("чужое поручение", () => {
     await x.does(H, { do: "drop", ticket: id, line: "сборку отменили" });
     await x.run();
     expect(heard(B)).toEqual([expect.stringContaining("helper@laptop — снято: сборку отменили")]);
+  });
+});
+
+// чьё: совет prod178, 2 янв. 2027 (y98) — Astra 203, Opus D1, E1, E2 и T1: весть ведущей стирали непрочитанной, а чужой срок снимал команду держащей
+describe("весть ведущей не пропадает", () => {
+  it.each([["переименовали", ".workshop"], ["сняли", YURI]])("цель %s раньше сводки: слышит ведущая нынешней цели дела, а нет её — верхняя", async (how, by) => {
+    const x = await moored({ tags: [{ name: "road", lead: {} }] }, [session(H, 6), session(L, 9, { by })]), ids: string[] = [];
+    for (const title of ["Столб", "Забор"]) ids.push(await x.does(R, { do: "case", title, tag: "road", in: "9h" }));
+    await later(x, HOUR);
+    const heard = since(x);
+    // сводки ждут: с обеими говорит человек
+    for (const who of [L, R]) x.put(who, { humanAt: Date.now() });
+    for (const ticket of ids) await x.does(H, { do: "edit", ticket, gist: "новая", line: `правила ${ticket}` });
+    await x.run();
+    await apply(x, { tags: how === "сняли" ? [] : [{ name: "way", lead: {} }] });
+    if (how !== "сняли") await x.does(R, { do: "edit", ticket: ids[0]!, tag: "way" });
+    await later(x, HOUR);
+    await later(x, HOUR);
+    const got = (who: string) => ids.map((id) => heard(who).some((t) => t.includes(`правила ${id}`)));
+    expect([got(R), got("way@laptop")]).toEqual(how === "сняли" ? [[true, true], [false, false]] : [[false, true], [true, false]]);
+  });
+  it("ответ машины на сводку потерялся, и дело правили ещё раз: вторая весть доходит", async () => {
+    const x = await yard(), id = await x.does(R, { do: "case", title: "Столб", tag: "road", in: "9h" });
+    await later(x, HOUR);
+    const heard = since(x), { deliver } = x.s.platform;
+    let lost = 0;
+    x.s.platform.deliver = async (fleet, f) => { const r = await deliver(fleet, f); return f.type === "role.wake" && !lost && (f as { text?: string }).text?.includes("правили другие") && ++lost ? { ok: false, type: "reply", id: f.id!, error: "timeout", why: "ответа нет" } : r; };
+    await x.does(H, { do: "edit", ticket: id, gist: "раз", line: "ПЕРВАЯ" });
+    await x.run();
+    await x.does(H, { do: "edit", ticket: id, gist: "два", line: "ВТОРАЯ" });
+    for (let i = 0; i < 4; i++) await later(x, 16 * MIN);
+    expect([lost, heard(L).join().includes("ПЕРВАЯ"), heard(L).filter((t) => t.includes("ВТОРАЯ")).length, await x.db().all("SELECT id FROM says WHERE who <> ''")]).toEqual([1, true, 1, []]);
+  });
+  it("дело перевели между целями, чьих ведущих ещё нет: весть ждёт обеих", async () => {
+    const x = await moored({ tags: ["a", "b"].map((name) => ({ name, lead: {} })) }, [session(H, 6)]), id = await x.does(R, { do: "case", title: "Столб", tag: "a", in: "9h" });
+    x.s.state.sessions = x.s.state.sessions.filter((s) => !["a@laptop", "b@laptop"].includes(s.callsign));
+    await x.does(H, { do: "edit", ticket: id, tag: "b", line: "туда" });
+    expect((await x.db().all<{ who: string }>("SELECT who FROM says WHERE who <> ''")).map((s) => s.who).sort()).toEqual(["a", "b"]);
+  });
+});
+
+// чьё: совет prod178, 2 янв. 2027 (y97) — Astra 201 и 202
+describe("что осталось смыслом", () => {
+  const SELF = { text: "Мелочь", ask: "human", only: true };
+  it("та, что делает дело, строк цели с него не снимает; другая — снимает, и ведущая это видит; only при строке, что не действует, не отменяет ничего", async () => {
+    const x = await moored({ ready: [CLEAN], tags: [{ name: "road", lead: {} }] }, [session(H, 6)]), id = await x.does(R, { do: "case", title: "Столб", tag: "road" }), rows = async () => (await x.get(id)).ready.map((l) => l.text);
+    await x.run();
+    for (const ready of [[SELF], [{ ...SELF, code: true }]]) expect(await x.act(W, { do: "edit", ticket: id, ready })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("only") });
+    await x.does(W, { do: "edit", ticket: id, ready: [{ text: "столб цел", ask: "human" }] });
+    await x.does(H, { do: "edit", ticket: id, ready: [{ ...SELF, code: true }] });
+    expect(await rows()).toEqual(["0 блокеров", "Мелочь"]);
+    await x.does(H, { do: "edit", ticket: id, ready: [SELF], line: "это опечатка" });
+    expect(await rows()).toEqual(["Мелочь"]);
+  });
+  it("команду срока ставит только та, на чьей машине она пойдёт; чужой срок её команды не снимает", async () => {
+    const x = await yard(), when = { run: "ready", for: "30s", every: "5m" }, wait = await x.does(B, { do: "task", to: B, title: "жду сборку", in: "5h", or: "гляну" }), again = { do: "task", ticket: wait, to: B, line: "уточни", in: "1h", or: "гляну", when };
+    expect([await x.act(H, again), await x.act(H, { do: "say", ticket: wait, in: "1h", or: "гляну", when })]).toEqual(Array(2).fill(expect.objectContaining({ ok: false, error: "bad_input" })));
+    await x.does(B, again);
+    const id = await x.does(R, { do: "case", title: "Столб", to: A });
+    await x.run();
+    await x.does(A, { do: "say", ticket: id, in: "3h", or: "гляну", when });
+    await x.does(H, { do: "say", ticket: id, in: "5h", or: "глянь позже" });
+    expect(await x.db().all("SELECT cond, word FROM tasks WHERE over IS NULL ORDER BY k")).toEqual(["гляну", "глянь позже"].map((word) => ({ word, cond: JSON.stringify(when) })));
+  });
+  it("обычное дело влили в мелкое: числовая строка цели у него есть", async () => {
+    const x = await moored({ tags: [{ name: "road", ready: [{ text: "быстро", ask: "number:wait" }] }], numbers: { wait: number({ tag: "road" }) } });
+    const small = await x.does(R, { do: "case", title: "Опечатка", tag: "road", in: "9h", ready: [{ text: "слито", ask: "pr", only: true }] }), big = await x.does(R, { do: "case", title: "Переделка", tag: "road", in: "9h" });
+    await x.does(R, { do: "drop", ticket: big, into: small, line: "одно" });
+    expect((await x.get(small)).ready.map((l) => l.ask).sort()).toEqual(["number:wait", "pr"]);
   });
 });
 
