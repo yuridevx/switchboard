@@ -159,6 +159,18 @@ describe("своя приёмщица", () => {
     await done(x, DEV, id);
     expect((await x.get(id)).who).toBe("site-y1-judge@laptop");
   });
+  it("первую строку приняла, и с нею заговорил человек: вторая ждёт часа его тишины, а не другую приёмщицу", async () => {
+    const x = await moored({ ...def, ready: [...READY, { text: "видно на телефоне", ask: "session" }] }, [dev(), session(J, 31)]), id = await roll(x, "Раз");
+    await x.run();
+    await done(x, DEV, id);
+    expect((await x.get(id)).who).toBe(J);
+    x.put(J, { humanAt: Date.now() });
+    await done(x, J, id, { line: "чисто" });
+    expect([(await x.get(id)).who, (await x.get(id)).step]).toEqual([undefined, "видно на телефоне — ещё не спрошено"]);
+    await later(x, HOUR);
+    await later(x, 11 * MIN);
+    expect((await x.get(id)).who).toBe(J);
+  });
   // чьё: совет 2 янв. 2027, Astra (y100) — имя приёмщицы отдали руке, и своё дело она приняла сама
   it("кто делал, тот не принимает, и наоборот — в каком бы порядке ей ни достались роли", async () => {
     const roles = { ready: READY, judge: { name: "eye" } }, x = await moored(roles, [session(J, 31), session("talk@laptop", 5)]), one = await x.does(R, { do: "case", title: "Раз", to: "talk@laptop" });
@@ -213,6 +225,20 @@ describe("машина занята", () => {
     await later(x, 11 * MIN);
     await later(x, 11 * MIN);
     expect([(await x.get(id)).who, x.row("data-dev@laptop")?.by, (await x.page()).goals[0]!.load]).toEqual([w(1), ".yard", undefined]);
+  });
+  // чьё: совет 2 янв. 2027, «потом» (y102) — мера не укладывается в свой предел как раз на занятой машине
+  it("мера не ответила — новых ещё три её срока не открывают; дальше прежнее показание не держит", async () => {
+    const x = await moored({ pace: { load: "wait" }, numbers: { wait: number({ goal: "≤ 2", every: "10m", check: { at: "@laptop", run: "wait", for: "30s" } }) } });
+    x.says.set("wait", () => "8");
+    await later(x, 11 * MIN);
+    x.says.set("wait", () => "1!не успела");
+    const id = await x.does(R, { do: "case", title: "Раз" });
+    await later(x, 11 * MIN);
+    await later(x, 5 * MIN);
+    expect((await x.get(id)).who).toBeUndefined();
+    await later(x, 20 * MIN);
+    await later(x, 11 * MIN);
+    expect((await x.get(id)).who).toBe(w(1));
   });
 });
 

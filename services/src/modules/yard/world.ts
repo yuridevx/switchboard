@@ -1,6 +1,6 @@
 // Мир Верфи на один вопрос: цели, числа, открытые дела, сессии и номер правки, при котором всё это прочитано. Из него и проход, и чтение выводят одно и то же: взята ли
 // цель, что красное и кому следующая рука. Записей и сети дальше этого файла у решений нет.
-import { askerOf, bySerial, caseOf, isUp, sessionName, type SessionRow, YARD, type YardEnd, type YardWord } from "@sb/protocol";
+import { askerOf, bySerial, caseOf, isUp, sessionName, type SessionRow, termMs, YARD, type YardEnd, type YardWord } from "@sb/protocol";
 import type { Op } from "../../records.ts";
 import { type Shot, shots } from "../work/contract.ts";
 import { type Case, caseIn, cut, deedOf, down, FLIGHT_MS, type Full, fullOf, goalOf, held, OPEN, ours, READ, type Say, type Seated, withHuman, withMain, type Yard } from "./base.ts";
@@ -37,11 +37,11 @@ export const shown = (v: number): string => String(Number(v.toPrecision(6)));
 export const taken = (w: Pick<World, "shot">) => (g: Goal): boolean => !!g.main && w.shot.get(g.main)?.out === false;
 /** Главное число вне меры, а у цели и под ней нет ни дела в работе, ни красного числа в очереди (queued — теги целей в ней): сама она не сдвинется. О той, что на паузе, хотя бы и выше, уже решили. */
 export const bare = (w: Pick<World, "shot" | "open" | "tree">, g: Goal, queued: { has(tag: string): boolean }): boolean => { const under = new Set(branchOf(g)); return !!g.main && !!w.shot.get(g.main)?.out && !upward(g).some((x) => x.own.pace?.size === 0) && ![...under].some((x) => queued.has(x.tag)) && !w.open.some(({ c }) => c.tag !== null && c.good === null && under.has(goalOf(w.tree, c.tag))); };
-/** Число, из-за которого новых сессий у цели не открывают: названо в pace.load у неё или выше и вышло из своей цели. Не снято или мера с тех пор молчит — не держит: прежнее показание о
- *  машине уже ничего не говорит. */
-export const loadOf = (w: Pick<World, "shot">, g: Goal): string | undefined => upward(g).flatMap((x) => x.own.pace?.load ?? []).find((name) => { const s = w.shot.get(name); return s?.out && s.quiet === undefined; });
+/** Число, из-за которого новых сессий у цели не открывают: названо в pace.load у неё или выше и вышло из своей цели. Не снято или «рано» — не держит, а не ответила мера — держит
+ *  ещё три её срока: на занятой машине она и молчит. */
+export const loadOf = (w: Pick<World, "shot" | "def" | "now">, g: Goal): string | undefined => upward(g).flatMap((x) => x.own.pace?.load ?? []).find((name) => { const s = w.shot.get(name); return s?.out && !s.early && (s.quiet === undefined || w.now - s.at! < 3 * termMs(w.def.numbers[name]!.every)); });
 /** Оно же словами. */
-export const loadText = (w: Pick<World, "shot" | "def">, g: Goal): string | undefined => { const name = loadOf(w, g), v = name === undefined ? undefined : w.shot.get(name)!.value; return name && `«${w.def.numbers[name]!.title}»${v === undefined ? "" : ` ${shown(v)}`} при цели ${w.def.numbers[name]!.goal}`; };
+export const loadText = (w: Parameters<typeof loadOf>[0], g: Goal): string | undefined => { const name = loadOf(w, g), v = name === undefined ? undefined : w.shot.get(name)!.value; return name && `«${w.def.numbers[name]!.title}»${v === undefined ? "" : ` ${shown(v)}`} при цели ${w.def.numbers[name]!.goal}`; };
 /** Постоянная делу: рука — у места, где чинят, а нет у него — у цели; приёмщица — у цели. Её сессии ещё нет, ввода ей не дают или это дело она уже держала с другой стороны — пусто: кто делал,
  *  тот не принимает, и наоборот. */
 export function ownOf(w: Pick<World, "sessions" | "tree">, { c, tasks }: { c: Pick<Case, "tag" | "place">; tasks: Full["tasks"] }, who: "worker" | "judge"): SessionRow | undefined {
@@ -66,8 +66,10 @@ export function caseSays({ ends, open, tree }: Pick<World, "ends" | "open" | "tr
   return x.end === "done" ? { word: "yes", text: "сделано" } : { word: "no", text: `${id} снято` };
 }
 
-/** Постоянная, которой дело можно дать: с нею говорит человек — не ей. */
-export const ownFree = (w: Pick<World, "sessions" | "tree" | "now">, f: Parameters<typeof ownOf>[1], who: "worker" | "judge"): string | undefined => { const s = ownOf(w, f, who); return s && withHuman(s, termsOf(goalOf(w.tree, f.c.tag)).quiet) <= w.now ? s.serial : undefined; };
+/** Говорит ли с сессией человек: нового ей тогда не дают. */
+export const talking = (w: Pick<World, "tree" | "now">, s: SessionRow, tag: string | null): boolean => withHuman(s, termsOf(goalOf(w.tree, tag)).quiet) > w.now;
+/** Постоянная, которой дело можно дать. */
+export const ownFree = (w: Pick<World, "sessions" | "tree" | "now">, f: Parameters<typeof ownOf>[1], who: "worker" | "judge"): string | undefined => { const s = ownOf(w, f, who); return s && !talking(w, s, f.c.tag) ? s.serial : undefined; };
 /** Красные числа без своего дела. Дела у них нет, пока не дошла рука: число и есть напоминание. */
 function redsOf(w: World): Red[] {
   const own = new Set(w.open.flatMap((f) => numbersIn(f.c.ready)));

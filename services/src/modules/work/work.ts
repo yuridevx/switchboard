@@ -134,8 +134,8 @@ export async function raise(env: Env, w: Outside, fleet: string, i: { project: s
 
 /** Числа проекта — книге. */
 export const numbersOf = async (env: Env, w: Outside, fleet: string, project: string, live = false): Promise<Numbers | null> => (await of(env, fleet, project)).numbers(env, w, fleet, project, live);
-/** Снимок числа глазами модели: значение и час, вне цели ли, когда переходило через цель; quiet — почему мера молчит; parts — предметы, от худшего. */
-export type Shot = { value?: number; at?: number; out?: boolean; crossed?: number; quiet?: string; parts?: { key: string; value: number; at: number; out: boolean }[] };
+/** Снимок числа глазами модели: значение и час, вне цели ли, когда переходило через цель; quiet — почему мера молчит, early — сказала «рано»; parts — предметы, от худшего. */
+export type Shot = { value?: number; at?: number; out?: boolean; crossed?: number; quiet?: string; early?: true; parts?: { key: string; value: number; at: number; out: boolean }[] };
 let SHOTS: (env: Env, fleet: string, project: string) => Promise<Map<string, Shot>> = async () => new Map();
 /** Снимки даёт книга: она уже зависит от работы проекта, обратный импорт — круг. */
 export const shotsBy = (read: typeof SHOTS): void => void (SHOTS = read);
