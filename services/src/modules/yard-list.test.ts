@@ -1,12 +1,12 @@
 // Работницы «Верфи» в списке сессий: имя называет дело, под корневой их держит одна папка, принявшая уходит. Здесь же мелочи первого дня, до переезда следующего проекта.
 // чьё: вопрос владельца 1 янв. 2027 — что делает куча сессий внизу списка, где у всех десяти имя «работник: весь проект» (y61); остальное — y20 и y36, нашла ведущая проекта.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { YardCase } from "@sb/protocol";
+import { ok, type YardCase } from "@sb/protocol";
 import { records } from "../records.ts";
 import { drop, list } from "./clock/contract.ts";
 import { basePassword, shopDb } from "../../test/workshop.ts";
 import { post, shop } from "../../test/yard-shop.ts";
-import { FILE, HOUR, MIN, moored, read, session, type Site, YURI } from "../../test/yard.ts";
+import { FILE, HOUR, MIN, moored, number, read, session, type Site, YURI } from "../../test/yard.ts";
 
 const R = "root@laptop", W = "site-y1@laptop", J = "site-y1-judge@laptop", H = "helper@laptop", FOLDER = "site-hands@laptop", CLEAN = { text: "0 блокеров", ask: "session" };
 afterEach(() => void vi.useRealTimers());
@@ -95,6 +95,39 @@ describe("мелочи первого дня", () => {
     await x.run(Date.now() + HOUR);
     await notes();
     expect(await at()).toBe(was);
+  });
+  // чьё: дело pmx6r0757-y85 — пять ведущих POE2 звали применение дважды: машина отправляла правку позже, чем служба читала файл
+  it("ведущая применяет сразу после правки: служба ждёт, пока машина отправит файл, и действует он; не ушёл или машина молчит — отказ словами, действует прежнее", async () => {
+    const x = await moored(), size = async () => JSON.parse((await x.db().all<{ json: string }>("SELECT json FROM def"))[0]!.json).pace?.size as number | undefined;
+    const apply = () => x.as(R, "yard.apply", { project: "site" }), def = (n: number, o: object = {}) => JSON.stringify({ project: "site", pace: { size: n }, ...o });
+    x.late.set("memory.send", async () => { x.repo.files[FILE] = def(3); });
+    expect([x.need<Said>(await apply()).notes, await size(), x.sent("memory.send").map((f) => f.to)]).toEqual([undefined, 3, [R]]);
+    x.late.clear();
+    // в git лежит новое, но не то, что правила ведущая: её правку проверка памяти не приняла
+    x.repo.files[FILE] = def(4);
+    const answer = x.s.state.answer, left = (...waits: string[]) => void (x.s.state.answer = (f) => (f.type === "memory.send" ? ok(f.id!, { waits }) : answer(f)));
+    left(FILE);
+    expect([await apply(), await size()]).toMatchObject([{ ok: false, error: "bad_yard", why: expect.stringContaining("твоя правка yard.json в git не ушла") }, 3]);
+    // не ушёл файл, который определение называет, — то же; посторонняя правка применению не мешает
+    x.repo.files[FILE] = def(5, { persist: "persist.md" }); x.repo.files["persist.md"] = "Работай";
+    left("persist.md");
+    expect([await apply(), await size()]).toMatchObject([{ ok: false, error: "bad_yard", why: expect.stringContaining("твоя правка persist.md в git не ушла") }, 3]);
+    left("memory/plan.md");
+    expect([(await apply()).ok, await size()]).toEqual([true, 5]);
+    x.s.state.answer = answer;
+    x.broken.set("memory.send", "связи нет");
+    x.repo.files[FILE] = def(6);
+    expect([await apply(), await size()]).toMatchObject([{ ok: false, error: "bad_yard", why: expect.stringMatching(/машина не сказала.*связи нет.*повтори yard_apply/) }, 5]);
+    // человек копии памяти не держит: ждать некого
+    expect([(await x.apply()).ok, await size()]).toEqual([true, 6]);
+  });
+  // чьё: дело pmx6r0757-y85 — у POE2 175 чисел из 248 были ничьими и выглядели живыми
+  it("числа без цели ответ считает и называет первые; у каждого есть цель — молчит", async () => {
+    const x = await moored(), stray = async (numbers: object) => { x.repo.files[FILE] = JSON.stringify({ project: "site", numbers }); return x.need<Said>(await x.apply()).notes?.find((n) => n.sign === "без цели")?.text; };
+    const many = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`n${i + 1}`, number()]));
+    expect(await stray({ own: number({ tag: "project" }), ...many(7) })).toContain("чисел без цели: 7 из 8 — n1, n2, n3, n4, n5 и другие.");
+    expect(await stray({ own: number({ tag: "project" }), ...many(2) })).toContain("2 из 3 — n1, n2.");
+    expect(await stray({ own: number({ tag: "project" }) })).toBeUndefined();
   });
   // чьё: совет 1 янв. 2027, Opus — применение оборвалось, едва записав определение: правил часов нет, а повтор того же файла их не ставил
   it("определение записано, а до часов дело не дошло: повтор того же файла ставит и проход, и команду срока", async () => {

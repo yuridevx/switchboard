@@ -1,15 +1,30 @@
 // Определение проекта из git: файл в его папке, файлы, которые он называет, и сверка того, что у обеих моделей работы одно: машины, подключения, меры чисел,
 // проверки, люди. Свои части определения модель сверяет сама.
-import { CALL_MS, canReach, goalUnit, type MeasureDef, type Project, PROD_UNITS, Refusal, splitFolder, within, type WorkshopDef, type z } from "@sb/protocol";
+import { CALL_MS, canReach, goalUnit, kindOf, type MeasureDef, type memorySend, type OutputOf, type Project, PROD_UNITS, Refusal, splitFolder, within, type WorkshopDef, type z } from "@sb/protocol";
 import type { Ctx } from "../../env.ts";
+import { ask } from "../../machine.ts";
 import { projectFor } from "../../project.ts";
 import type { Db } from "../../records.ts";
 import { file, fleetRepos } from "../github/contract.ts";
 
 /** Слово отказа: определение какой модели не принято. */
 export type Bad = "bad_workshop" | "bad_yard";
-/** Откуда определение: репозиторий, папка в нём (в корне — пустая) и коммит. */
-export type Home = { repo: string; folder: string; commit: string };
+/** Откуда определение: репозиторий, папка в нём (в корне — пустая) и коммит; waits — файлы, чью правку машина вызвавшей сессии в git не отправила. */
+export type Home = { repo: string; folder: string; commit: string; waits: string[] };
+/** Сколько применение ждёт отправки: оно само идёт в пределе одного запроса, и остаток — на чтение файлов, каталоги моделей и запись. */
+const SEND_MS = CALL_MS / 2;
+/** Определение правит сессия в своей копии памяти, а в git его отправляет её машина: правка уходит до чтения. Машина не ответила — не применено ничего. */
+async function sent(ctx: Ctx, name: string, bad: Bad, how: string): Promise<string[]> {
+  if (kindOf(ctx.who.addr) !== "session") return [];
+  const no = (why: string) => new Refusal(bad, `машина не сказала, ушла ли в git твоя правка ${name}, — ${why}. Действует прежнее: повтори ${how}`);
+  const r = await within(ask(ctx, ctx.fleet, ctx.trace, ".work", { type: "memory.send", to: ctx.who.addr }), SEND_MS, () => no(`ответа нет ${SEND_MS / 1000} с`));
+  if (!r.ok) throw no(r.why);
+  return (r.result as OutputOf<typeof memorySend>).waits;
+}
+/** Файл определения, чья правка до git не дошла: прежний текст вместо неё не применяют. */
+function arrived(waits: string[], path: string, bad: Bad): void {
+  if (waits.includes(path)) throw new Refusal(bad, `твоя правка ${path} в git не ушла, действует прежнее. Почему — в сообщении флота о записи памяти; не было его — машина не успела, повтори`);
+}
 
 /** Файл определения name из папки проекта: папку называет запись проекта у объекта флота, читается в момент применения. */
 export async function source(ctx: Ctx, asked: string | undefined, name: string, bad: Bad, how: string): Promise<{ project: string; place: string; members: string[]; root: Project["root"]; home: Home; text: string }> {
@@ -18,12 +33,15 @@ export async function source(ctx: Ctx, asked: string | undefined, name: string, 
   // где лежит файл: репозиторий проекта — в корне; папка проекта в нём — в этой папке
   const folder = splitFolder(place), repo = folder?.repo ?? place;
   if (!(await fleetRepos(ctx.env, ctx.fleet)).includes(repo)) throw new Refusal(bad, `репозитория ${repo} нет в списке репозиториев флота (Настройки → GitHub)`);
-  const got = await file(ctx, repo, folder ? `${folder.folder}/${name}` : name);
-  return { project, place, members, root, home: { repo, folder: folder?.folder ?? "", commit: got.commit }, text: got.text };
+  const path = folder ? `${folder.folder}/${name}` : name, waits = await sent(ctx, name, bad, how);
+  arrived(waits, path, bad);
+  const got = await file(ctx, repo, path);
+  return { project, place, members, root, home: { repo, folder: folder?.folder ?? "", commit: got.commit, waits }, text: got.text };
 }
 /** Текст файла, который называет определение, — от его папки; at — место в определении: файла нет — определение не принято. */
-export async function named(ctx: Ctx, from: Pick<Home, "repo" | "folder">, at: string, name: string, bad: Bad): Promise<string> {
+export async function named(ctx: Ctx, from: Pick<Home, "repo" | "folder" | "waits">, at: string, name: string, bad: Bad): Promise<string> {
   const path = [from.folder, name].filter(Boolean).join("/");
+  arrived(from.waits, path, bad);
   try {
     return (await file(ctx, from.repo, path)).text;
   } catch (e) {
