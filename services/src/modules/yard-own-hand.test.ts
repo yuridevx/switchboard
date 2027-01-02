@@ -290,8 +290,15 @@ describe("разговор постоянной", () => {
     const order = x.s.seen.delivered.flatMap((f) => (f.to === DEV && (f.type === "session.call" || (f as unknown as { ticket?: string }).ticket === "site-y2") ? f.type : []));
     expect(order).toEqual(["session.call", "notice"]);
   });
-  it("машине окна названы по именам: рука и приёмщица — 300 тысяч, если своего нет; ведущая — только названное", async () => {
+  // чьё: слово владельца 2 янв. 2027 — работаем с окном в миллион, малое ухудшает результат
+  it("окна ей не назвали — перед новым делом не сжимают и большой разговор", async () => {
+    const x = await moored(YARD, [dev({ cache: { size: 900_000 } })]);
+    const id = await roll(x, "Раз");
+    await x.run();
+    expect([(await x.get(id)).who, packs(x)]).toEqual([DEV, []]);
+  });
+  it("машине названы только окна из определения: не названо — имени нет, и сессия живёт по окну проекта", async () => {
     const x = await moored({ ...YARD, judge: { name: "eye" }, tags: [...YARD.tags, { name: "data", lead: { compact: 500_000 }, worker: { name: "data-dev", compact: 200_000 } }, { name: "solo", lead: {}, worker: { name: "solo", compact: 250_000 } }] });
-    expect(x.need<{ windows: object }>(await x.s.ask(workDictionary.name, { project: "site" }, "klaptop")).windows).toEqual({ eye: 300_000, "roll-dev": 300_000, data: 500_000, "data-dev": 200_000, solo: 250_000 });
+    expect(x.need<{ windows: object }>(await x.s.ask(workDictionary.name, { project: "site" }, "klaptop")).windows).toEqual({ data: 500_000, "data-dev": 200_000, solo: 250_000 });
   });
 });

@@ -34,14 +34,12 @@ export const workPath = (id: string): string => (caseOf(id) ? casePath(id) : tic
 /* ===== Определение ===== */
 
 /** Чем открыть сессию. Чего не названо — у цели выше, а нет и наверху — у корневой сессии проекта. model — слова семейства или точное имя, как у роли. compact — окно
- *  сжатия постоянной сессии: у ведущей не названо — как у проекта, у руки и приёмщицы — PACK. */
+ *  сжатия постоянной сессии; не названо — как у проекта. */
 export const SessionDef = z.strictObject({ at: MachineAddr, cwd: z.string().min(1), key: z.string().min(1), model: z.string().min(1), effort: Effort, tags: z.array(z.string()), compact: CompactAt }).partial();
 export type SessionDef = z.infer<typeof SessionDef>;
 /** Рука или приёмщица цели. name — позывной: она постоянная, одна на все дела цели и берёт их первой, по одному; нет его — приходит на дело и уходит. */
 export const HandDef = SessionDef.extend({ name: Name.optional() });
 export type HandDef = z.infer<typeof HandDef>;
-/** Дешевле всего окно в 240–300 тысяч: разговор растёт на 3,4 тысячи за вызов, и каждый вызов его перечитывает (POE2, 30 дек. – 2 янв.; page/d-yard-first-day). */
-export const PACK = 300_000;
 
 const ASK = new RegExp(`^(?:pr|human|session(?::([a-z0-9][\\w.-]*)/(.+))?|check:(${NAME_IS})|number:(${NAME_IS})(?:/(.+))?|((?:${NAME_IS}-)?y[1-9]\\d*))$`);
 /** Кто отвечает на строку «готово»: pr — запросы и коммиты, названные в деле; check:имя — проверка проекта; number:имя — число книги, у числа со
