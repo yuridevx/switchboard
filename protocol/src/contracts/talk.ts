@@ -133,10 +133,10 @@ export const copiedFrom = (first: TalkRecord | undefined): { talk: string; befor
  *  Запись находит служба среди последних его слов: регистр, знаки и «ё» не важны, слова — целиком; подошло несколько — новая. */
 export const WordAt = z.object({ text: z.string().min(2), session: Callsign.optional() });
 export type WordAt = z.infer<typeof WordAt>;
-/** Есть ли в словах человека said названные text — тем же правилом у всех, кто сверяет. */
-export function saysIt(said: string, text: string): boolean {
+/** Есть ли в словах человека said названные text — тем же правилом у всех, кто сверяет; first — только с первого слова. */
+export function saysIt(said: string, text: string, first = false): boolean {
   const plain = (s: string) => ` ${s.toLowerCase().replace(/ё/g, "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `, want = plain(text);
-  return want.trim() !== "" && plain(said).includes(want);
+  return want.trim() !== "" && (first ? plain(said).startsWith(want) : plain(said).includes(want));
 }
 /** Слово человека в записи разговора: его сообщение либо его ответ на вопрос сессии — у ответа слова несут и вопрос: «вопрос → ответ», по строке
  *  на вопрос. who — адрес, с которого сказано; id — номер сообщения или вопроса. Сказал не человек, вопрос снят ходом, решалось разрешение,

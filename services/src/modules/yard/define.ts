@@ -39,11 +39,15 @@ export function check(text: string, project: string, fleet: Reach): YardDef {
   if (errors.length) throw new Refusal("bad_yard", errors.join("; "));
   return def;
 }
-/** О чём сказать, не отказывая: цель, которую нечем мерить; место, которого нет в словаре. */
+/** Сколько имён идёт замечанием: остальные — счётом. */
+const NAMED = 5;
+/** О чём сказать, не отказывая: цель, которую нечем мерить; число, которое ничьё; место, которого нет в словаре. */
 function notesFor(def: YardDef): Note[] {
   const goals = [...treeOf(def).of.values()].filter((g) => g.up), blind = goals.filter((g) => !g.main && !g.kids.length && !g.cells.length).map((g) => g.tag), roots = def.places.map((p) => p.path);
   const lost = [...def.tags.flatMap((t) => t.place ?? []), ...Object.values(def.numbers).flatMap((x) => x.place ?? [])].filter((p) => !roots.some((r) => p === r || (p.startsWith(r) && /[/.~]/.test(p[r.length]!))));
+  const all = Object.entries(def.numbers), stray = all.filter(([, x]) => !x.tag).map(([name]) => name);
   return [
+    ...(stray.length ? [{ sign: "без цели", text: `чисел без цели: ${stray.length} из ${all.length} — ${stray.slice(0, NAMED).join(", ")}${stray.length > NAMED ? " и другие" : ""}. Они снимаются, но дел не заводят: чьё число, говорит его tag` }] : []),
     ...(blind.length ? [{ sign: "без числа", text: `у целей нет главного числа (main): ${blind.join(", ")}. Взяты ли они, сказать нечем` }] : []),
     ...(lost.length ? [{ sign: "место", text: `мест нет в places: ${[...new Set(lost)].join(", ")}. Цель будет в списке, а не на карте` }] : []),
   ];
@@ -82,8 +86,8 @@ export const defineHandlers: Bound[] = [
     // переехавшие сроки ждут и своей команды: правила часов у нового номера ещё нет. И прежнее применение могло оборваться, едва записав определение: правила ставит повтор
     await whens(p, (await p.d.all<{ n: number; cond: string }>("SELECT n, cond FROM tasks WHERE over IS NULL AND cond IS NOT NULL")).map((t) => ({ n: t.n, cond: JSON.parse(t.cond) as WsWhen })));
     await callPass(p);
-    // файл отправляет машина, и правка могла ещё не дойти: действует прежнее, и ответ так и говорит. Определение не писали: сдвинулся бы его час, и строки о числах ждали бы нового снимка
-    if (same) return { ...out, notes: [{ sign: "то же", text: `${YARD_FILE} тот же, что уже действует. Правила его только что — машина правку ещё не отправила: повтори через полминуты` }, ...notes] };
+    // своя правка уже в git, а чужая могла ещё не дойти: действует прежнее, и ответ так и говорит. Определение не писали: сдвинулся бы его час, и строки о числах ждали бы нового снимка
+    if (same) return { ...out, notes: [{ sign: "то же", text: `${YARD_FILE} тот же, что уже действует. Правила его другая сессия — её машина могла ещё не отправить: повтори через полминуты` }, ...notes] };
     ctx.log.info("определение Верфи применено", { module: NAME, project, repo: place, commit: home.commit, by: ctx.who.addr, ...(moved ? { cases: moved.cases } : {}) });
     // сменились и дела, и словарь проекта: страницы перечитывают всё, что о нём знают
     ctx.after(changed(ctx, NAME));

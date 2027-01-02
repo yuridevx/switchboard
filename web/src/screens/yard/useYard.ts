@@ -12,7 +12,7 @@ export const askKey = (project: string, a: YardAsk) => `${project} ${a.question}
 
 export type YardOn = { project: string; y: Yard; now: number; points: Record<string, Array<[number, number]>>; /** корневая сессия: ей говорят о проекте целиком */ root?: string; /** первая страница целей */ home: string };
 export function useYard({ id: project, name, root: serial }: Project, map: boolean): { on?: YardOn; root?: string; error?: unknown; retry: () => void } {
-  const got = useCall(yardGet, { project, full: true }), points = useCall(bookHistory, { project }, { quiet: true }).data?.points, root = useFleet((f) => bySerial(Object.values(f.sessions), serial)?.callsign), now = useMinute(), page = got.data?.page;
+  const got = useCall(yardGet, { project, page: true }), points = useCall(bookHistory, { project }, { quiet: true }).data?.points, root = useFleet((f) => bySerial(Object.values(f.sessions), serial)?.callsign), now = useMinute(), page = got.data?.page;
   const y = useMemo(() => page && yardOf(page, name), [page, name]);
   // вопрос решили или сменили, пока человек писал: карточки больше нет, а слова его целы — строкой наверху, как у опоздавшего ответа
   useEffect(() => {

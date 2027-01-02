@@ -12,7 +12,7 @@
 // двойник модели видео не смотрит).
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
-import { CALL_REPLY, effortPick, effortsOf, fleetTool, PROC_FILES } from "@sb/protocol";
+import { CALL_REPLY, effortPick, effortsOf, fleetTool } from "@sb/protocol";
 import { PROJECT as DOCS, TAG as DOCS_TAG } from "../box/docs.mjs";
 import { MEMORY } from "../box/github.mjs";
 import { answerOf, callOf, callsOf, check, Failed, resultOf, short, Strayed, TOOLS } from "./harness.mjs";
@@ -317,16 +317,10 @@ await check(async (t) => {
   const launches = async (s, at) => (await t.journal({ session: s.callsign, ...(at ? { since: at + 1 } : {}) })).filter((x) => x.msg === "launch").map((x) => x.t);
   /** Процесс сессии убит, как его убила бы ОС. */
   const kill = async (s) => {
-    const { serial } = await s.row();
-    // записи процессов — в папке флота на машине; её называет SB_HOME, а нет — место по умолчанию. Читается одна, своя: чужие сессии уходят, пока
-    // папку перебирают, и файла уже нет
-    const r = await t.must("shell.run", { to: "@" + machine, shell: "node", wait: 30, script: `
-      import fs from "node:fs"; import os from "node:os"; import path from "node:path";
-      const dir = path.join(process.env.SB_HOME ?? path.join(os.homedir(), ".switchboard2", ${JSON.stringify(t.fleet)}), "procs");
-      const r = JSON.parse(fs.readFileSync(path.join(dir, ${JSON.stringify(PROC_FILES.record.replace("{id}", serial))}), "utf8"));
-      process.kill(r.pid, "SIGKILL"), console.log("убит", r.pid);` });
-    if (r.code) throw new Failed(`процесс не убит: ${short(r.out, 200)}`);
-    return r.out.trim();
+    const { pid, who } = await s.proc();
+    if (!pid) throw new Failed(`убивать некого: ${who}`);
+    await t.node(machine, `process.kill(${pid}, "SIGKILL")`);
+    return `убит ${who}`;
   };
   await partAsk("процесс убит, пока ход ждал ответа человека: новый один, ход сам не продолжается; действие не выполнено", async () => {
     const h = await t.session({ name: "eng-held", mode: "ask" }), file = `held-${tag}.txt`;

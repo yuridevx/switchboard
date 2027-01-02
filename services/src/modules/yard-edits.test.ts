@@ -2,7 +2,7 @@
 // чьё: 5 — дизайн, принятый словом «делай»; остальное — круги совета и случайная проба, названы у тестов.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { github, hook } from "../../test/coders.ts";
-import { atWrite, ciFailed, cut, MIN, moored, read, review, session, shut, type Site, YURI } from "../../test/yard.ts";
+import { atWrite, ciFailed, cut, FILE, MIN, moored, read, review, session, shut, type Site, YURI } from "../../test/yard.ts";
 import { hooked } from "./work/contract.ts";
 
 afterEach(() => void vi.useRealTimers());
@@ -427,5 +427,36 @@ describe("слова GitHub, ревью и CI", () => {
     await x.does(R, { do: "drop", ticket: dup, into: id, line: "одно" });
     await x.run();
     expect([(await x.get(id)).who, read(x, W).split("угол не обойдён").length]).toEqual([W, 2]);
+  });
+});
+
+// чьё: слово владельца 2 янв. 2027 (y90) — мелочь ждала живой меры наравне с большой переделкой
+describe("мелкое дело — без строк цели", () => {
+  const SMALL = { ...MERGE, only: true }, GOAL = { ready: [{ ...CLEAN, code: true }, PR, { text: "сутки без жалоб", ask: "human" }] };
+  const rows = async (x: Site, id: string) => (await x.get(id)).ready.map((l) => l.text);
+
+  it("кончается слиянием правки: ни приёмки, ни вопроса человеку; сняли признак — строки цели вернулись", async () => {
+    const x = await moored(GOAL), id = await x.does(R, { do: "case", title: "Опечатка", ready: [SMALL] }), other = await x.does(R, { do: "case", title: "Кнопка", ready: [SMALL] });
+    await x.run();
+    await x.does(W, { do: "done", ticket: id, line: "исправила", links: ["team/site#7"] });
+    await x.run();
+    expect([x.row(J), (await x.get(id)).ready]).toEqual([undefined, [expect.objectContaining({ ...SMALL, word: "early" })]]);
+    x.prs.set(7, () => ({ state: "closed", merged: true, merged_at: new Date().toISOString() }));
+    await x.run(Date.now() + 40 * MIN);
+    expect((await x.get(id)).end).toBe("done");
+    await x.does(R, { do: "edit", ticket: other, ready: [MERGE] });
+    expect(await rows(x, other)).toEqual(["сутки без жалоб", "правка слита"]);
+  });
+  it("слили с обычным — обычное мелким не стало; влили обычное в мелкое — его условия перешли", async () => {
+    const x = await moored(GOAL), open = (title: string, ready: object[] = []) => x.does(R, { do: "case", title, in: "9h", ready });
+    const [big, small, tiny, whole] = [await open("Крыльцо"), await open("Ступени", [SMALL]), await open("Перила", [SMALL]), await open("Забор")];
+    await x.does(R, { do: "drop", ticket: small, into: big, line: "одна причина" });
+    await x.does(R, { do: "drop", ticket: whole, into: tiny, line: "одна причина" });
+    expect([await rows(x, big), await rows(x, tiny)]).toEqual([["сутки без жалоб", "правка слита"], expect.arrayContaining(["правка слита", "сутки без жалоб", "0 блокеров"])]);
+  });
+  it("у строки цели признака не бывает: снимать ей нечего", async () => {
+    const x = await moored();
+    x.repo.files[FILE] = JSON.stringify({ project: "site", ready: [SMALL] });
+    expect(await x.apply()).toMatchObject({ ok: false, error: "bad_yard", why: expect.stringContaining("only") });
   });
 });

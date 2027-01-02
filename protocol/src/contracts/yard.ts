@@ -49,8 +49,9 @@ export function askerOf(ask: string): Asker {
   if (m[3]) return { kind: "check", name: m[3] };
   return ask === "pr" || ask === "human" ? { kind: ask } : { kind: "session", ...(m[1] ? { key: m[1], model: m[2]! } : {}) };
 }
-/** Строка «готово»: условие словами и тот, кто на неё отвечает. plan — строка замысла: её спрашивают раньше работы; code — действует, когда в деле названа правка. */
-export const ReadyLine = z.strictObject({ text: z.string().min(1), ask: z.string().regex(ASK, "ask — кто ответит: pr, check:имя, number:имя, номер дела (y12), session, session:ключ/модель или human"), plan: z.literal(true).optional(), code: z.literal(true).optional() });
+/** Строка «готово»: условие словами и тот, кто на неё отвечает. plan — строка замысла: её спрашивают раньше работы; code — действует, когда в деле названа правка; only — у своей строки дела:
+ *  строки целей к нему не прибавляются, принимают по своим. */
+export const ReadyLine = z.strictObject({ text: z.string().min(1), ask: z.string().regex(ASK, "ask — кто ответит: pr, check:имя, number:имя, номер дела (y12), session, session:ключ/модель или human"), plan: z.literal(true).optional(), code: z.literal(true).optional(), only: z.literal(true).optional() });
 export type ReadyLine = z.infer<typeof ReadyLine>;
 
 /** Сроки: чего не названо — у цели выше, наверху — PACE. size не наследуется: место нужно у цели и у каждой выше. */
@@ -75,7 +76,7 @@ export const PACE = { quiet: "1h", beat: "30m", early: "24h", watch: "3d", round
 export const SIZE = 4, SIZE_ALL = 8;
 
 /** Что у цели: чем открыть работника и чужую сессию, строки, которые проверяют всегда, сроки и адрес для событий снаружи. */
-const GoalDef = { worker: SessionDef.optional(), judge: SessionDef.optional(), ready: z.array(ReadyLine).optional(), pace: Pace.optional(), hook: Name.optional() };
+const GoalDef = { worker: SessionDef.optional(), judge: SessionDef.optional(), ready: z.array(ReadyLine.omit({ only: true })).optional(), pace: Pace.optional(), hook: Name.optional() };
 /** Тег: метка памяти, а с местом, ведущей, числом или строками — цель. place — адрес карты любой глубины; lead — своя ведущая ветки: имя тега — её
  *  позывной, чего в нём не названо — у worker. Порядок тегов — порядок соседних целей. */
 export const YardTag = TagDef.extend({ ...GoalDef, place: z.string().min(1).optional(), lead: SessionDef.optional() });
@@ -152,17 +153,17 @@ export type YardAsk = z.infer<typeof YardAsk>;
 /** Цель одной строкой: hands, cases и day — рук, открытых дел и сделанных за сутки у неё со всем, что под ней. */
 const GoalBrief = z.object({ tag: z.string(), title: z.string(), number: z.string().optional(), state: GoalState, hands: z.number().optional(), cases: z.number().optional(), day: z.number().optional(), lead: z.string().optional() });
 export type GoalBrief = z.infer<typeof GoalBrief>;
-/** moved — у найденного по словам: ищут и среди законченных. */
-const CaseBrief = YardRow.pick({ id: true, tag: true, title: true, state: true, step: true, who: true, asker: true, urgent: true, till: true }).extend({ moved: z.number().optional() });
+/** moved — у найденного по словам: ищут и среди законченных; step нет только в полном списке. */
+const CaseBrief = YardRow.pick({ id: true, tag: true, title: true, state: true, step: true, who: true, asker: true, urgent: true, till: true }).partial({ step: true }).extend({ moved: z.number().optional() });
 
 export const yardGet = request("yard.get", {
-  owner: "yard", target: "service", atHand: true, reads: true,
-  tool: "Работа проекта на Верфи: цели и дела. Без полей — mine: твои открытые задачи; goals: чем заняты и что следующее по порядку, прочее — счётом. tag — одна цель: её число, чем держится (cells), цели под ней, дела; project — весь проект. ticket — дело целиком: «готово» строками с ответами, задачи, хронология; и прежний тикет — w41. find — слова, и у законченных. Бери перед работой: не делают ли это уже.",
+  owner: "yard", target: "service", atHand: true, reads: true, hidden: ["page"], long: { list: "cases" },
+  tool: "Работа проекта на Верфи: цели и дела. Без полей — mine: твои открытые задачи; goals: чем заняты и что следующее по порядку, прочее — счётом. tag — одна цель: её число, чем держится (cells), цели под ней, дела; project — весь проект. ticket — дело целиком: «готово» с ответами, задачи, хронология; и прежний тикет — w41. find — слова, и у законченных. full — все открытые дела строками, с tag — его ветки; cut — вошло не всё: дальше full: номер последнего. Бери перед работой: не делают ли это уже.",
   example: { tag: "sekhema" },
-  /** full — без сокращений: дело со всей историей прежнего тикета, а без ticket — ответ для страницы: все цели и открытые дела */
-  input: z.object({ project: z.string().optional(), tag: z.string().optional(), ticket: z.string().optional(), find: z.string().min(1).optional(), full: z.literal(true).optional() }),
+  /** full — с ticket: дело со всей историей прежнего тикета; без него — открытые дела по порядку номеров, номер — только те, что после него. page — ответ для страницы: все цели и открытые дела */
+  input: z.object({ project: z.string().optional(), tag: z.string().optional(), ticket: z.string().optional(), find: z.string().min(1).optional(), full: z.union([z.literal(true), z.string()]).optional(), page: z.literal(true).optional() }),
   output: z.object({
-    mine: z.array(CaseBrief).optional(), goals: z.array(GoalBrief).optional(), cells: z.array(YardCell).optional(), cases: z.array(CaseBrief).optional(), more: z.string().optional(), case: YardCase.optional(),
+    mine: z.array(CaseBrief).optional(), goals: z.array(GoalBrief).optional(), cells: z.array(YardCell).optional(), cases: z.array(CaseBrief).optional(), /** конец cases не вошёл в ход модели */ cut: z.boolean().optional(), more: z.string().optional(), case: YardCase.optional(),
     page: z.object({ goals: z.array(YardGoal), cells: z.array(YardCell), cases: z.array(YardRow), asks: z.array(YardAsk), at: z.number(), commit: z.string() }).optional(),
   }),
 });
@@ -171,7 +172,7 @@ export const YardDo = z.enum(["case", "task", "done", "say", "edit", "drop"]);
 export type YardDo = z.infer<typeof YardDo>;
 export const yardDo = request("yard.do", {
   owner: "yard", target: "service", atHand: true,
-  tool: "Действие на Верфи — do; ticket — номер дела или поручения (y12). case — завести дело: tag — чья цель (не знаешь — не называй), title (что болит, просто), gist (что и зачем, без «как»), ready — строки «готово»: [{text, ask}], ask — кто ответит: pr, check:имя, number:имя, y12, session (чужая сессия), human; place — где чинят, links, to — кто делает (не названа — придёт работник), in — отложить. Ответ называет similar: тот же случай — строка туда, а своё сними (drop, into). task — дать задачу: с ticket — в деле (ведущая); без него — поручение: to, title, gist — ответ вернётся тебе; to: \"human\" — вопрос человеку: options, in и or — что сделаешь без ответа; себе (to — свой позывной) — ожидание: in, or, when. done — сдать свою задачу: line — что вышло, links — правка: владелец/репозиторий#номер или владелец/репозиторий@коммит, правки не было — []; не выходит или не принимаешь — no: true, line — почему. Ответ человека — word и question, номер вопроса из yard_get; он принял дело целиком — all: true. say — строка в дело; с in и or — срок своей задаче: в час or придёт тебе; when: {run, for, every} — команда на твоей машине раз в every, не чаще 1m: код 0 — придёт раньше, 75 — «рано». edit — переписать title, gist, ready, tag, place, links, pace, in, urgent. drop — снять: line — почему; into — дубль этого. word: {text} — начало слов человека, session — если сказал не тебе. notes — замечания, запись прошла.",
+  tool: "Действие на Верфи — do; ticket — номер дела или поручения (y12). case — завести дело: tag — чья цель (не знаешь — не называй), title (что болит, просто), gist (что и зачем, без «как»), ready — строки «готово»: [{text, ask}], ask — кто ответит: pr, check:имя, number:имя, y12, session (чужая сессия), human; only: true — без строк цели, мелкому; place — где чинят, to — кто делает (нет — придёт работник), in — отложить. В ответе similar: тот же случай — строка туда, своё сними (drop, into). task — дать задачу: с ticket — в деле: to — кому, и себе; без него — поручение: to, title, gist — ответ вернётся тебе; to: \"human\" — вопрос человеку: options, in и or — что сделаешь без ответа; себе (to — свой позывной) — ожидание: in, or, when. done — сдать свою задачу: line — что вышло, links — правка: владелец/репозиторий#номер или владелец/репозиторий@коммит, правки не было — []; не выходит или не принимаешь — no: true, line — почему. Ответ человека — word и question, номер вопроса из yard_get; он принял дело целиком — all: true. say — строка в дело; с in и or — срок задаче: в час or придёт той, у кого она; when: {run, for, every} — команда на твоей машине раз в every, не чаще 1m: код 0 — придёт раньше, 75 — «рано». edit — переписать title, gist, ready, tag, place, links, pace, in, urgent. drop — снять: line — почему; into — дубль этого. Править, снять и передать можно любое дело проекта: line — почему, её услышат те, кто им занят, и ведущая. word: {text} — начало слов человека, session — если сказал не тебе. notes — замечания, запись прошла.",
   example: { do: "done", ticket: "y12", line: "Герой обходит столб: 40 проходов из 40", links: ["acme/bot#418"] },
   input: z.object({
     do: YardDo, project: z.string().optional(), ticket: z.string().optional(), tag: z.string().optional(), title: z.string().min(1).optional(), gist: z.string().optional(), ready: z.array(ReadyLine).optional(), place: z.string().optional(),
@@ -186,7 +187,7 @@ export const YardMove = z.object({ cases: z.number(), errands: z.number(), quest
 export type YardMove = z.infer<typeof YardMove>;
 export const yardApply = request("yard.apply", {
   owner: "yard", target: "service",
-  tool: "Применить определение Верфи — yard.json в папке проекта твоей памяти: правь там, в git его отправит машина. Проект ещё на мастерской — ответ plan: что куда ляжет; ничего не пишет. С move: true — переезд: открытые тикеты станут делами с прежним номером рядом, поручения, вопросы и сроки останутся, сессии ролей с именем тега станут ведущими; обратной команды нет. boards: {доска: тег} — чья цель у тикетов доски; не названа — тег с её именем, иначе project. Поля файла — fleet://guide/yard. Ошибка — bad_yard с путём, действует прежнее.",
+  tool: "Применить определение Верфи — yard.json в папке проекта твоей памяти: правь там, отправки в git дождётся. Проект ещё на мастерской — ответ plan: что куда ляжет; ничего не пишет. С move: true — переезд: открытые тикеты станут делами с прежним номером рядом, поручения, вопросы и сроки останутся, сессии ролей с именем тега станут ведущими; обратной команды нет. boards: {доска: тег} — чья цель у тикетов доски; не названа — тег с её именем, иначе project. Поля файла — fleet://guide/yard. Ошибка — bad_yard с путём, действует прежнее.",
   example: { move: true },
   input: z.object({ project: z.string().optional(), move: z.literal(true).optional(), boards: z.record(z.string(), z.string()).optional() }),
   /** plan — переезда ещё не было: так он пройдёт; moved — прошёл */

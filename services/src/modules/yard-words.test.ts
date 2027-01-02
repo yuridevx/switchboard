@@ -98,7 +98,7 @@ describe("слово о деле — той, кто его делает, кто 
     await x.does("other@laptop", { do: "say", ticket: ask, line: "на нём держится отчёт" });
     x.need(await x.answers(ask, "не стирай"));
     await x.run();
-    for (const said of ["выложено, смотри", "переписала — суть", "на нём держится отчёт", "не стирай"]) expect(read(x, H).split(said), said).toHaveLength(2);
+    for (const said of ["выложено, смотри", "переписала: суть", "на нём держится отчёт", "не стирай"]) expect(read(x, H).split(said), said).toHaveLength(2);
   });
   it("сказанное между сдачей и приёмкой приёмщица получает вместе с работой", async () => {
     const x = await moored({ ready: [{ text: "правка слита", ask: "pr", code: true }, { text: "0 блокеров", ask: "session" }] }), at = Date.now(), id = await x.does("root@laptop", { do: "case", title: "Обойти столб" });
@@ -143,7 +143,7 @@ describe("слово о деле — той, кто его делает, кто 
     await rewrites("столб — в воде");
     await x.does(W, { do: "done", ticket: id, line: "готово", links: [] });
     await rewrites("столб — на берегу");
-    expect([read(x), read(x, "site-y1-judge@laptop")]).toEqual([expect.stringContaining("переписала — суть"), expect.stringContaining("переписала — суть")]);
+    expect([read(x), read(x, "site-y1-judge@laptop")]).toEqual([expect.stringContaining("переписала: суть"), expect.stringContaining("переписала: суть")]);
   });
 });
 
