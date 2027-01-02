@@ -1,6 +1,6 @@
 // Верфь: сказано дважды, дело слито с другим, у строки сменился ответчик — слова, условия и работа не теряются. Источники — у групп: круги совета и замеры.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FILE, HOUR, MIN, moored, session, type Site } from "../../test/yard.ts";
+import { FILE, HOUR, MIN, moored, number, session, type Site } from "../../test/yard.ts";
 import { placeOf } from "./yard/base.ts";
 import { landed, pr } from "./yard/events.ts";
 
@@ -55,16 +55,16 @@ describe("сказано дважды, слито, ждут слитого", () 
     for (const id of [main, waits]) { await hands(x, id); await later(x, 1); }
     expect([(await x.get(main)).end, (await x.get(waits)).end]).toEqual(["done", "done"]);
   });
-  it.each([["которое ждёт дубля", true], ["которого ждал дубль", false]] as const)("дубль слит с делом, %s: само себя дело не ждёт — строка снята, прочее цело", async (_, awaits) => {
+  it.each([["которое ждёт дубля", true], ["которого ждал дубль", false]] as const)("дубль слит с делом, %s: само себя дело не ждёт — ни строкой, ни советом её взять, а прочее цело", async (_, awaits) => {
     const x = await moored(), one = await open(x, "Крыльцо"), two = await open(x, "Дверь", { in: "9h", ready: [{ text: "крыльцо готово", ask: one }, HUMAN] }), [dup, into] = awaits ? [one, two] : [two, one];
     await x.run();
-    x.need(await merges(x, dup, into));
-    expect((await x.get(into)).ready.map((l) => l.text)).toEqual(["человек принял"]);
+    const notes = JSON.stringify(x.need<{ notes?: unknown }>(await merges(x, dup, into)).notes ?? "");
+    expect([(await x.get(into)).ready.map((l) => l.text), notes.includes("человек принял"), notes.includes("крыльцо готово")]).toEqual([awaits ? ["человек принял"] : [], !awaits, false]);
     await x.does(R, { do: "task", ticket: into, title: "доделай" });
     await x.run();
     await hands(x, into);
     await x.run();
-    x.need(await x.answers(into, "да"));
+    if (awaits) x.need(await x.answers(into, "да"));
     await x.run();
     expect((await x.get(into)).end).toBe("done");
   });
@@ -73,6 +73,19 @@ describe("сказано дважды, слито, ждут слитого", () 
     await x.does(R, { do: "edit", ticket: mid, ready: [{ text: "дубль готов", ask: dup }] });
     expect(await merges(x, dup, into)).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining(`${into} → ${mid} → ${into}`) });
     expect((await x.get(dup)).state).toBe("wait");
+  });
+  // чьё: pmx6r0757-y92 — «готово» у дубля не берут, а красное число завело бы такое же дело следом за слиянием
+  it("дело о красном числе влито в другое: «готово» основного прежнее, а нового дела о числе нет, пока основное открыто", async () => {
+    const x = await moored({ numbers: { a: number({ tag: "project", check: { at: "@laptop", run: "a", for: "30s" } }) } });
+    x.says.set("a", () => "4");
+    await later(x, HOUR / MIN + 1);
+    const red = (await x.page()).cases[0]!.id, main = await open(x, "Крыльцо", { ready: [HUMAN] });
+    expect(JSON.stringify(x.need<{ notes?: unknown }>(await merges(x, red, main)).notes)).toContain("number:a");
+    await later(x, 5);
+    expect([(await x.get(main)).ready.map((l) => l.text), (await x.page()).cases.filter((c) => !c.end).map((c) => c.id)]).toEqual([["человек принял"], [main]]);
+    x.need(await x.answers(main, "готово", { all: true }));
+    await later(x, 5);
+    expect((await x.page()).cases.filter((c) => !c.end)).toHaveLength(1);
   });
   it("дубль — это его основное: действие по его номеру называет основное, событие с его ключом ложится туда, «Закрывает» о нём — правка основного", async () => {
     const x = await moored(), place = placeOf(x.s.env, x.outside, x.s.fleet, "site"), e = { key: "nightly", title: "Ночная упала", text: "ночная упала: сборка", by: ".builds" }, main = await open(x, "Сборка падает"), { id: dup } = await landed(place, "project", e);
@@ -86,10 +99,11 @@ describe("сказано дважды, слито, ждут слитого", () 
     await pr(x.s.env, x.outside, x.s.fleet, "site", { pr: "team/site#9", outcome: "merged", body: `Закрывает: ${dup}`, by: "rev" } as Parameters<typeof pr>[4], "t1");
     expect(await x.get(main)).toMatchObject({ links: ["team/site#9"], lines: expect.arrayContaining([expect.objectContaining({ text: "снова — ночная упала: память" })]) });
   });
-  it("у дубля то же условие, но отвечает на него человек: слияние его не теряет — у основного обе строки, и каждая спрошена у своего", async () => {
+  it("у дубля то же условие, но отвечает на него человек: ответ называет его строку, а взяли её — обе у основного, и каждая спрошена у своего", async () => {
     const TEXT = "дверь закрывается", x = await moored(), main = await open(x, "Дверь", { ready: [{ text: TEXT, ask: "session" }] }), dup = await open(x, "Дверь хлопает", { in: "9h", ready: [{ text: TEXT, ask: "human" }, { text: TEXT, ask: "session" }] });
     await x.run();
-    x.need(await merges(x, dup, main));
+    expect(x.need<{ notes?: { text: string }[] }>(await merges(x, dup, main)).notes!.map((n) => n.text)).toEqual([expect.stringContaining(JSON.stringify([{ text: TEXT, ask: "human" }]))]);
+    await x.does(R, { do: "edit", ticket: main, ready: [{ text: TEXT, ask: "session" }, { text: TEXT, ask: "human" }] });
     await x.run();
     await hands(x, main);
     await x.run();
@@ -97,10 +111,11 @@ describe("сказано дважды, слито, ждут слитого", () 
     await x.run();
     expect(await x.get(main)).toMatchObject({ state: "you", ready: [{ ask: "session", word: "yes" }, { ask: "human" }] });
   });
-  it("у дубля была строка замысла, а основное уже делают: её спросят, и «нет» на неё работница слышит", async () => {
+  it("у дубля была строка замысла, и её взяли, а основное уже делают: её спросят, и «нет» на неё работница слышит", async () => {
     const x = await moored(), main = await open(x, "Почистить базу"), dup = await open(x, "Стереть старое", { in: "9h", ready: [{ text: "замысел принят", ask: "human", plan: true }] });
     await x.run();
     x.need(await merges(x, dup, main));
+    await x.does(R, { do: "edit", ticket: main, ready: [{ text: "замысел принят", ask: "human", plan: true }] });
     await x.run();
     await hands(x, main);
     await x.run();
@@ -255,7 +270,7 @@ describe("подробности и лишние поля: что сказано
       expect(await x.act(A, f), JSON.stringify(f)).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining(`не берёт ${name}`) });
     await x.does(A, { do: "say", ticket: id, line: "к сведению", gist: "", ready: [], urgent: false });
   });
-  it("вопрос человеку: уточнили отвеченный — он видит уточнение; спросили второй раз, не дождавшись, — видит оба", async () => {
+  it("вопрос человеку: уточнили отвеченный — он видит уточнение; спросили второй раз, не дождавшись, — видит только новый, а прежний остаётся в хронологии", async () => {
     const x = await moored({}, people), man = x.answers, asked = async () => (await x.page()).asks.map((q) => q.text), term = { in: "3h", or: "не стираю" };
     const ask = await x.does(A, { do: "task", to: "human", title: "Стереть старое?", ...term });
     await x.run();
@@ -264,11 +279,12 @@ describe("подробности и лишние поля: что сказано
     expect((await x.act(A, { do: "task", ticket: ask, title: "Журналы за ноябрь" })).why).toContain("вопрос человеку — с in и or");
     await x.does(A, { do: "task", ticket: ask, title: "Журналы за ноябрь", ...term });
     await x.does(A, { do: "task", ticket: ask, title: "и копии?", ...term });
-    expect(await asked()).toEqual(["Журналы за ноябрь и копии?"]);
+    expect(await asked()).toEqual(["и копии?"]);
     x.need(await man(ask, "стирай"));
     const id = await x.does("root@laptop", { do: "case", title: "Вход" });
     for (const title of ["Красить?", "И какой краской?"]) await x.does("root@laptop", { do: "task", ticket: id, to: "human", title, ...term });
-    expect(await asked()).toEqual(["Красить? И какой краской?"]);
+    expect(await asked()).toEqual(["И какой краской?"]);
+    expect((await x.get(id)).lines.map((l) => l.text)).toEqual(expect.arrayContaining(["Красить?", "И какой краской?"]));
   });
   it("поручение отдали человеку — спрашивают его, а прежней сказано остановиться; ожиданию себе нужен час, чужой задаче его не называют", async () => {
     const x = await moored({}, people), id = await x.does(A, { do: "task", to: H, title: "Реши, красить ли" }), wait = await x.does(A, { do: "task", to: A, title: "Жду краску", in: "1h", or: "спрошу" }), term = { in: "3h", or: "не крашу" };

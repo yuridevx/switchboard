@@ -447,12 +447,13 @@ describe("мелкое дело — без строк цели", () => {
     await x.does(R, { do: "edit", ticket: other, ready: [MERGE] });
     expect(await rows(x, other)).toEqual(["сутки без жалоб", "правка слита"]);
   });
-  it("слили с обычным — обычное мелким не стало; влили обычное в мелкое — его условия перешли", async () => {
+  it("слили с обычным — обычное мелким не стало; влили обычное в мелкое — мелкое прежнее, а чего в нём нет, назвал ответ", async () => {
     const x = await moored(GOAL), open = (title: string, ready: object[] = []) => x.does(R, { do: "case", title, in: "9h", ready });
     const [big, small, tiny, whole] = [await open("Крыльцо"), await open("Ступени", [SMALL]), await open("Перила", [SMALL]), await open("Забор")];
     await x.does(R, { do: "drop", ticket: small, into: big, line: "одна причина" });
-    await x.does(R, { do: "drop", ticket: whole, into: tiny, line: "одна причина" });
-    expect([await rows(x, big), await rows(x, tiny)]).toEqual([["сутки без жалоб", "правка слита"], expect.arrayContaining(["правка слита", "сутки без жалоб", "0 блокеров"])]);
+    const notes = x.need<{ notes?: { text: string }[] }>(await x.act(R, { do: "drop", ticket: whole, into: tiny, line: "одна причина" })).notes;
+    expect([await rows(x, big), await rows(x, tiny)]).toEqual([["сутки без жалоб"], ["правка слита"]]);
+    expect(notes).toEqual([expect.objectContaining({ sign: "«готово» не перешло", text: expect.stringMatching(/0 блокеров[^]*сутки без жалоб/) })]);
   });
   it("у строки цели признака не бывает: снимать ей нечего", async () => {
     const x = await moored();

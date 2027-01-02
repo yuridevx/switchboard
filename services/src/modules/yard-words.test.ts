@@ -184,6 +184,8 @@ describe("дело сделано или сдано: добавленная ра
       await x.does("root@laptop", { do: "say", ticket: dup, line: "дверь не трогай", links: ["team/site#8"] });
       await pr(x.s.env, x.outside, x.s.fleet, "site", { pr: "team/site#8", outcome: "changes", text: "нужен тест", by: "rev" }, "t1");
       await x.does("root@laptop", { do: "drop", ticket: dup, into: id, line: "то же" });
+      expect((await x.get(id)).ready.map((l) => l.ask)).toEqual([N.ask]);
+      await x.does("root@laptop", { do: "edit", ticket: id, ready: [N, LOOP] });
     } else await x.does("root@laptop", { ticket: id, ...(how === "edit" ? { do: "edit", ready: [N, LOOP] } : { do: "task", title: "петля скрипит" }) });
     await x.run();
     if (how !== "edit") {

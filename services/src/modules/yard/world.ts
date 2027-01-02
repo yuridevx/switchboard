@@ -1,6 +1,6 @@
 // Мир Верфи на один вопрос: цели, числа, открытые дела, сессии и номер правки, при котором всё это прочитано. Из него и проход, и чтение выводят одно и то же: взята ли
 // цель, что красное и кому следующая рука. Записей и сети дальше этого файла у решений нет.
-import { askerOf, bySerial, caseOf, isUp, type SessionRow, YARD, type YardEnd, type YardWord } from "@sb/protocol";
+import { askerOf, bySerial, caseOf, isUp, type ReadyLine, type SessionRow, YARD, type YardEnd, type YardWord } from "@sb/protocol";
 import type { Op } from "../../records.ts";
 import { type Shot, shots } from "../work/contract.ts";
 import { caseIn, cut, deedOf, FLIGHT_MS, type Full, fullOf, goalOf, held, OPEN, ours, READ, type Say, type Seated, withMain, type Yard } from "./base.ts";
@@ -9,11 +9,11 @@ import { pick, type Red, type Slot, type Want } from "./pick.ts";
 import { type Goal, numbersIn, placeOf, termsOf } from "./tree.ts";
 
 /** Чем кончились дела, которых ждут открытые, и те, с кем их слили. */
-export type Ends = ReadonlyMap<number, { over: number | null; end: YardEnd | null; links: string[] }>;
-type StoredEnd = { n: number; over: number | null; end: YardEnd | null; links: string };
-/** Ждут дела строкой «готово», а ожидание себе — ссылкой. more — номера из ещё не записанных строк. Номер в строке — полный или короткий; буква «y» бывает и в имени проекта. */
-export const ENDS = (project: string, more: number[] = []): Op => [`${withMain(project, `SELECT value FROM json_each(?) UNION SELECT CAST(substr(named, 2) AS INTEGER) FROM (SELECT replace(id, ?, 'y') AS named FROM (SELECT json_extract(x.value, '$.ask') AS id FROM cases c, json_each(c.ready) x WHERE c.${OPEN} UNION SELECT x.value FROM cases c, json_each(c.links) x WHERE c.${OPEN})) WHERE named GLOB 'y[1-9]*'`)} SELECT n, over, end, links FROM cases WHERE n IN (SELECT n FROM at)`, JSON.stringify(more), `${project}-y`];
-export const endsIn = (rows: StoredEnd[]) => new Map(rows.map((x) => [x.n, { ...x, links: JSON.parse(x.links) as string[] }]));
+export type Ends = ReadonlyMap<number, { over: number | null; end: YardEnd | null; links: string[]; ready: ReadyLine[] }>;
+type StoredEnd = { n: number; over: number | null; end: YardEnd | null; links: string; ready: string };
+/** Ждут дела строкой «готово», а ожидание себе — ссылкой; дубль о числе нужен и без ждущих: число его чинит основное. more — номера из ещё не записанных строк. Номер в строке — полный или короткий; буква «y» бывает и в имени проекта. */
+export const ENDS = (project: string, more: number[] = []): Op => [`${withMain(project, `SELECT value FROM json_each(?) UNION SELECT n FROM cases WHERE end = 'dup' AND ready LIKE '%"number:%' UNION SELECT CAST(substr(named, 2) AS INTEGER) FROM (SELECT replace(id, ?, 'y') AS named FROM (SELECT json_extract(x.value, '$.ask') AS id FROM cases c, json_each(c.ready) x WHERE c.${OPEN} UNION SELECT x.value FROM cases c, json_each(c.links) x WHERE c.${OPEN})) WHERE named GLOB 'y[1-9]*'`)} SELECT n, over, end, links, ready FROM cases WHERE n IN (SELECT n FROM at)`, JSON.stringify(more), `${project}-y`];
+export const endsIn = (rows: StoredEnd[]) => new Map(rows.map((x) => [x.n, { ...x, links: JSON.parse(x.links) as string[], ready: JSON.parse(x.ready) as ReadyLine[] }]));
 /** Кого ждут на самом деле: дубль — это его основное, до конца цепочки. */
 export function mainOf(ends: Ends, n: number): number { const x = ends.get(n), to = x?.end === "dup" ? caseOf(x.links[0] ?? "")?.n : undefined; return to === undefined ? n : mainOf(ends, to); }
 
@@ -53,9 +53,14 @@ export function caseSays({ ends, open, tree }: Pick<World, "ends" | "open" | "tr
   return x.end === "done" ? { word: "yes", text: "сделано" } : { word: "no", text: `${id} снято` };
 }
 
+/** Какое открытое дело чинит число: названо своей строкой у него или у дубля, что в него влили, — иначе число завело бы дубль снова. */
+export const mendsOf = ({ open, ends }: Pick<World, "open" | "ends">): ReadonlyMap<string, number> => {
+  const live = new Set(open.map((f) => f.c.n)), dups = [...ends].flatMap(([n, x]) => { const main = mainOf(ends, n); return x.end === "dup" && live.has(main) ? numbersIn(x.ready).map((k) => [k, main] as const) : []; });
+  return new Map([...dups, ...open.flatMap((f) => numbersIn(f.c.ready).map((k) => [k, f.c.n] as const))]);
+};
 /** Красные числа без своего дела. Дела у них нет, пока не дошла рука: число и есть напоминание. */
 function redsOf(w: World): Red[] {
-  const own = new Set(w.open.flatMap((f) => numbersIn(f.c.ready)));
+  const own = mendsOf(w);
   const cells = Object.entries(w.def.numbers).flatMap(([name, x]) => (x.tag && !x.main && w.tree.of.has(x.tag) ? [{ name, x, tag: x.tag, place: placeOf(w.tree, x), s: w.shot.get(name) }] : []));
   const holds = (place?: string) => new Set(cells.flatMap((c) => (place !== undefined && c.place === place && c.s?.out ? c.tag : []))).size;
   return cells.flatMap(({ name, x, tag, place, s }): Red[] => {
