@@ -5,8 +5,8 @@ import { type Bound, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { prOutcome } from "../github/contract.ts";
 import { keyless, loop, notesOf, similar, spoken } from "../work/contract.ts";
-import { add, after, answerOp, askText, broughtOps, callPass, type Case, casesBy, claim, cut, deedOf, edit, editOps, type Edit, type Fresh, freshIn, type Full, goalOf, held, history, idle, nameOf, onto, OPEN, ours, overOp, said, saidOps, sayOp, seatName, type Seated, settledOp, type Task, taskOp, whens, wordOps, type Yard, yardIn } from "./base.ts";
-import { caughtUp, machineText, pastOf, report } from "./calls.ts";
+import { add, after, answerOp, askText, broughtOps, BUMP, callPass, type Case, casesBy, claim, cut, deedOf, edit, editOps, type Edit, type Fresh, freshIn, type Full, goalOf, held, history, idle, nameOf, onto, OPEN, ours, overOp, said, saidOps, sayOp, seatName, type Seated, settledOp, type Task, taskOp, UNREAD, whens, wordOps, type Yard, yardIn } from "./base.ts";
+import { machineText, pastOf, report, unread } from "./calls.ts";
 import { answered, isWork, keyOf, lastWork, opened, SAID, saidOf, sentAt, unsettled } from "./flow.ts";
 import { rowOf } from "./read.ts";
 import { badPlan, type Goal, goalRows, isEdit, leadOf as leadGoal, numbersIn, rowsOf, seatOf, upward, wantsEdit } from "./tree.ts";
@@ -58,13 +58,27 @@ function alive({ y }: Call, f: Full): Full {
   if (f.c.end === "dup") throw new Refusal("closed", `${caseId(y.project, f.c.n)} слито с ${f.c.links[0]}: там его делают, там о нём и говорят — назови этот номер`);
   return f;
 }
-/** Дело, с которым пришли. Новых слов о нём — задачи, срока, слова ведущей — она ещё не прочла: вызов писала без них, и его не исполняют, каким бы он ни был. Поэтому срок бывает только
- *  у отвезённой задачи, и новых слов он не затрёт. */
-async function enter(c: Call, why: string): Promise<Full> {
+/** Дело, с которым пришли, и новое о нём — задача, срок, слово ведущей, — чего вызвавшая ещё не прочла. Не отвезено — отказ: срок бывает только у отвезённой задачи, и новых слов он не затрёт. */
+async function come(c: Call, why: string): Promise<{ f: Full; news: { words: string[]; key: string; ops: Op[] } }> {
   const { y, sessions, me } = c, f = alive(c, await load(c, need(c.i.ticket, why)));
   await claim(y, sessions, [f]);
-  if (await caughtUp(y, sessions, f, me.who)) return f;
-  throw new Refusal("changed", `вызов не исполнен: о ${caseId(y.project, f.c.n)} есть новые слова, они придут тебе вводом. Прочти их; если вызов уже о них — повтори его`);
+  const news = await unread(y, sessions, f, me.who);
+  if (!news) throw new Refusal("changed", `вызов не исполнен: о ${caseId(y.project, f.c.n)} есть новые слова, они придут тебе вводом. Прочти их; если вызов уже о них — повтори его`);
+  return { f, news };
+}
+const TWICE = "Они придут и вводом: второй раз их не исполняй";
+/** Отдавали ли уже эти слова ответом на такое же действие; нет — с этого мига отдали. Считают по действию: соседний вызов того же шага написан до ответа и слов не видел. */
+async function shown({ i, y, now }: Call, key: string): Promise<boolean> {
+  const id = `seen/${i.do}/${key}`, was = !!(await y.d.first("SELECT 1 FROM calls WHERE id = ?", id));
+  if (!was) await y.d.run("INSERT INTO calls (id, at) VALUES (?, ?)", id, now);
+  return was;
+}
+/** То же для действия, которое решает: писали его без новых слов, и его не исполняют. Слова — в самом отказе: повтор пишут уже с ними, и он проходит. */
+async function enter(c: Call, why: string): Promise<Full> {
+  const { f, news: { words, key, ops } } = await come(c, why);
+  if (!words.length) return f;
+  if (await shown(c, key)) { await c.y.d.batch([...ops, BUMP]); return f; }
+  throw new Refusal("changed", `вызов не исполнен: о ${caseId(c.y.project, f.c.n)} есть новые слова — прочти их; если вызов уже о них — повтори его. ${TWICE}.\n\n${words.join("\n\n")}`);
 }
 /** Открытая задача вызвавшей. */
 const mine = (c: Call, f: Full): Task | undefined => f.tasks.find((t) => t.over === null && t.who === c.me.who);
@@ -334,7 +348,7 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
 
   async say(c) {
     takes(c, "say", "line", "links", "in", "or", "when");
-    const { i, y, me } = c, f = await enter(c, "о каком деле: ticket"), { now } = c, id = caseId(y.project, f.c.n), term = termIn(c), t = mine(c, f), fresh = freshIn(f, i.links ?? []), words = [i.line, i.machine, fresh.length && `Правка: ${fresh.join(", ")}`].filter(Boolean).join("\n");
+    const { i, y, me } = c, { f, news } = await come(c, "о каком деле: ticket"), { now } = c, id = caseId(y.project, f.c.n), term = termIn(c), t = mine(c, f), fresh = freshIn(f, i.links ?? []), words = [i.line, i.machine, fresh.length && `Правка: ${fresh.join(", ")}`].filter(Boolean).join("\n");
     if (c.spoke && !i.line) throw bad("word — ссылка на слово человека, а смысл его — в line: о чём речь, что он решил и зачем");
     if (!words && !term && !i.links?.length) throw bad("сказать нечего: line, machine, links или срок (in и or)");
     if (f.c.tag !== null) await vetted(c, i.links, f.c.links);
@@ -345,7 +359,8 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     const text = `${id} «${f.c.title}»: ${c.spoke?.by ?? me.addr} — ${words}`, { still, ops: asks } = overheard(c, f, text);
     // подробности без слов — тоже строка: приёмщица, которую ещё открывают, прочтёт в ней, где их искать
     const lines: NonNullable<Edit["lines"]> = [...((i.line || i.machine) && !c.spoke ? [{ by: me.addr, text: i.line ?? "подробности — в части для машин" }] : []), ...spokenLine(c), ...(until ? [{ by: me.addr, text: until }] : [])];
-    const ops: Op[] = t ? [["UPDATE tasks SET heard = ?, told = 0, line = coalesce(?, line) WHERE k = ?", now, i.line ?? null, t.k]] : [];
+    // новые слова строке и сроку не помеха: их отдаёт ответ, а непрочитанными они остаются — сдачу прежнего ещё остановят
+    const ops: Op[] = t ? [["UPDATE tasks SET heard = ?, told = iif(told = ?, told, 0), line = coalesce(?, line) WHERE k = ?", now, UNREAD, i.line ?? null, t.k]] : [];
     if (at) ops.push(["UPDATE tasks SET heard = ?, till = ?, word = ?, cond = ? WHERE k = ?", now, term.till, term.or, cond ? JSON.stringify(cond) : null, at.k]);
     ops.push(...asks);
     if (still) ops.push(...(f.c.tag === null ? [] : [sayOp(f.c.n, "", "word", text, now)]));
@@ -354,7 +369,7 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     // правка, названная до сдачи: с этого часа слова GitHub и CI о ней идут сюда
     await write(c, f, { set: { ...(i.links?.length ? { links: [...new Set([...f.c.links, ...i.links])] } : {}), ...details(c, f) }, ops, lines });
     watch(c, f.c.n);
-    return done(c, f.c.n, { notes: still ? [{ sign: "вопрос открыт", text: still }] : i.line || i.machine ? unheard(c, f) : [] });
+    return done(c, f.c.n, { notes: [...(news.words.length && !(await shown(c, news.key)) ? [{ sign: "новые слова", text: `Этого ты ещё не читала. ${TWICE}.\n\n${news.words.join("\n\n")}` }] : []), ...(still ? [{ sign: "вопрос открыт", text: still }] : i.line || i.machine ? unheard(c, f) : [])] });
   },
 
   async edit(c) {
