@@ -263,6 +263,17 @@ describe("переезд", () => {
     expect(await x.s.ask("workshop.apply", { project: "site" })).toMatchObject({ ok: false, why: expect.stringContaining("Верфи") });
   });
 
+  // чьё: факт — 2 янв. 2027 после переезда POE2 дело открывали прежним инструментом, и отказ говорил «тикета нет»
+  it("прежний вызов с номером дела: на Верфи отказ называет yard_get с этим номером, на мастерской такого тикета нет", async () => {
+    const x = await shop(), t = await full(x), old = (at: { ticket: string; project?: string }) => Promise.all([
+      x.s.ask("board.get", at), act(x.s, "coder@laptop", { do: "add", ...at, line: "дошёл" }), x.s.ask("role.knock", { role: "coder", ...at, text: "посмотри" }),
+    ]);
+    for (const r of await old({ ticket: "site-y1" })) expect(r).toMatchObject({ ok: false, error: "no_ticket" });
+    x.need(await x.apply({ move: true }));
+    const { id } = await x.get(t.held);
+    for (const at of [{ ticket: id }, { ticket: id.replace("site-", ""), project: "site" }]) for (const r of await old(at)) expect(r, at.ticket).toMatchObject({ ok: false, error: "other_model", why: expect.stringContaining(`yard_get {ticket: "${id}"}`) });
+  });
+
   // чьё: дизайн — всё, что может отказать, проверено до смены модели; отказ называет то определение, которое не приняли
   it("пароля подключения нет в сейфе — переезда не было: отказ о Верфи, проект на мастерской", async () => {
     const x = await shop({ ...YARD, connections: { ch: { kind: "clickhouse", url: "https://ch.test:8443/", user: "bot", key: "no-such-key" } } }), id = await post(x, "root@laptop", { title: "Герой стоит у двери" });
