@@ -23,7 +23,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { applyFrame, contract, emptyPicture, httpTransport, isRecord, machineOf, newId, visible } from "@sb/protocol";
+import { applyFrame, contract, emptyPicture, httpTransport, isRecord, machineOf, newId, PROC_FILES, visible } from "@sb/protocol";
 import { fleetEnv, fleetName, local, pass } from "../dev.mjs";
 import { mcp as mcpCall } from "./mcp.mjs";
 import { appendSteps, ENVIRONMENT, sealed, UNKNOWN } from "./steps.mjs";
@@ -606,6 +606,15 @@ export function kit(o) {
           last = h.records.at(-1)?.seq ?? 0;
           return last >= seq && h;
         }, () => `последняя запись в истории — ${last || "нет"}`);
+      },
+      /** Процесс программы сессии — по записи его держателя на машине, а не по словам команды: слово claude есть и у чужих процессов. who — программа,
+       *  номер и время запуска: тот же процесс — те же слова; записи нет — who так и говорит, а pid нет. */
+      async proc() {
+        const { serial } = await row();
+        const out = await node(machine, `const f=(process.env.SB_HOME??os.homedir()+"/.switchboard2/${o.fleet}")+"/procs/${PROC_FILES.record.replace("{id}", serial)}";if(fs.existsSync(f)){const {pid,start,programs}=JSON.parse(fs.readFileSync(f,"utf8"));process.stdout.write(JSON.stringify({pid,start,programs}))}`);
+        if (!out) return { who: "процесса нет" };
+        const { pid, start, programs } = JSON.parse(out);
+        return { pid, who: `${programs.filter((p) => p.name !== "holder").map((p) => `${p.name} ${p.version}`).join(", ")}, процесс ${pid}, запущен ${new Date(start).toISOString()}` };
       },
       /** Содержимое файла папки сессии глазами машины; файла нет — пустая строка. */
       file: (name) => node(machine, `const p=${JSON.stringify(cwd + "/" + name)};process.stdout.write(fs.existsSync(p)?fs.readFileSync(p,"utf8"):"")`),

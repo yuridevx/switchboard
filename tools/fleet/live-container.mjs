@@ -18,8 +18,6 @@ await check(async (t) => {
   const def = { kind: "container", machine: t.machine, ...(local() ? { loopback: true } : {}), sizes: { small: { price: 0, cpu: 2, ram: RAM } } };
   /** Скрипт в самом контейнере — его же Keeper. */
   const inside = (name, script) => t.call("shell.run", { to: "@" + name, shell: "bash", script, wait: 30 });
-  /** Номера процессов Claude Code в контейнере. */
-  const model = async (name) => (await inside(name, "pgrep -f '[c]laude' | sort -n | tr '\\n' ' '")).result?.out?.trim();
   const keeper = async (name) => partIn((await t.call("keeper.state", { to: ".keeper@" + name })).result, "keeper")?.pid;
 
   async function round(n) {
@@ -33,8 +31,8 @@ await check(async (t) => {
     const first = await s.ended();
     if (!first.has(w(1))) throw new Failed(first.quote);
     times.push(Date.now() - at);
-    const was = await model(name);
-    if (!was) throw new Failed("процесса Claude Code в контейнере нет");
+    const was = await s.proc();
+    if (!was.pid) throw new Failed("записи о процессе сессии в контейнере нет");
     // потолок сессий — три четверти памяти места: предел контейнера виден его службе; пик частей машины — чтобы заметить, что остатка мало
     const [limit, peak] = String((await inside(name, "cat /sys/fs/cgroup/p/memory.max /sys/fs/cgroup/parts/memory.peak")).result?.out).trim().split("\n").map((v) => Number(v) / 2 ** 30);
     if (limit !== RAM * 0.75) throw new Failed(`потолок сессий в месте на ${RAM} ГБ: ${limit} ГБ`);
@@ -45,8 +43,8 @@ await check(async (t) => {
     await t.wait("Keeper места поднят снова", async () => { const now = await keeper(name); return now && now !== pid; });
     const next = await s.turn(turn(say(w(2))));
     if (!next.has(w(2))) throw new Failed(next.quote);
-    const now = await model(name);
-    if (now !== was) throw new Failed(`процесс сессии сменился: был ${was}, стал ${now}`);
+    const now = await s.proc();
+    if (now.who !== was.who) throw new Failed(`процесс сессии сменился: был ${was.who}; стал ${now.who}`);
     await t.must("hire.release", { name });
     held.delete(name);
   }
