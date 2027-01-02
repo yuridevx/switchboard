@@ -1,6 +1,6 @@
 // Дерево целей и руки: эталоны 7–10, 16 и 17 дизайна «Верфь» (page/d-workshop-lead), что решаются без записей.
 // чьё: 10 — факт, Кампания без рук; 16 — слово владельца, «метрик может быть 100+»; остальное — дизайн, принятый словом «делай».
-import { YardDef } from "@sb/protocol";
+import { YardDef, yardDo } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { lineUp, pick, type Red, type Want } from "./yard/pick.ts";
 import { branchOf, type Goal, handFor, isEdit, leadOf, placeOf, readyOf, seatOf, sizeOf, tagsFor, termsOf, treeOf, underLead, upward, wantsEdit } from "./yard/tree.ts";
@@ -37,6 +37,10 @@ describe("дерево целей", () => {
     expect(of([]).map(([text]) => text)).toEqual(["замысел", "записанные бои пройдены", "ни у кого не дольше", "приёмка", "Зарох не бьёт"]);
     expect([wantsEdit(tree, { tag: "zarokh", ready: [] }), wantsEdit(treeOf(def()), { tag: "project", ready: [] })]).toEqual([true, false]);
     expect(["acme/bot#4", "https://github.com/acme/bot/pull/4", "acme/bot@0a1b2c3", "site-y4", "check:x", "acme/bot"].map(isEdit)).toEqual([true, true, true, false, false, false]);
+  });
+  it("правка, названная так, как велит описание инструмента, — правка", () => {
+    const forms = /links — правка: (.+?), правки не было/.exec(yardDo.tool!)![1]!.split(" или ");
+    expect(forms.map((f) => [f, isEdit(f.replace("владелец/репозиторий", "acme/bot").replace("номер", "4").replace("коммит", "1d30a83fde8"))])).toEqual([["владелец/репозиторий#номер", true], ["владелец/репозиторий@коммит", true]]);
   });
   it("эталон 8 · память сессии — темы, цель и место; тем не назвал никто — вся", () => {
     const root = { at: "@laptop", cwd: "~/bot", key: "claude", model: "claude-opus-5-6" };
