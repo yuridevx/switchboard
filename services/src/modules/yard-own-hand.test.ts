@@ -6,7 +6,7 @@ import { apply, HOUR, later, MIN, moored, number, read, session, type Site, YURI
 
 const R = "root@laptop", LEAD = "fight@laptop", DEV = "roll-dev@laptop", J = "eye@laptop", w = (n: number) => `site-y${n}@laptop`;
 /** «Бой» со своей ведущей, под ним «Кувырок» со своей рукой, и «Кампания» рядом: её дела бывают о кувырке. */
-const YARD = { pace: { size: 8 }, tags: [{ name: "fight", title: "Бой", place: "s/fight", lead: {}, pace: { size: 2 } }, { name: "roll", title: "Кувырок", place: "s/fight/roll", worker: { name: "roll-dev" } }, { name: "campaign", place: "s/campaign" }] };
+const YARD = { pace: { size: 8 }, tags: [{ name: "fight", title: "Бой", place: "s/fight", lead: {}, pace: { size: 1 } }, { name: "roll", title: "Кувырок", place: "s/fight/roll", worker: { name: "roll-dev" } }, { name: "campaign", place: "s/campaign" }] };
 const dev = (o: object = {}) => session(DEV, 21, { by: LEAD, ...o });
 afterEach(() => void vi.useRealTimers());
 
@@ -22,7 +22,7 @@ describe("своя рука места", () => {
     busy(x);
     const ids = [await roll(x, "Стоит под стаей", { ready: [{ text: "видно", ask: "human" }] }), await roll(x, "Встал в телах"), await roll(x, "Шагает мимо")];
     await x.run();
-    expect([await who(x), (await x.page()).goals.find((g) => g.tag === "roll")!.hands]).toEqual([{ y1: "roll-dev", y2: "site-y2", y3: "ждёт рук" }, 2]);
+    expect([await who(x), (await x.page()).goals.find((g) => g.tag === "roll")!.hands]).toEqual([{ y1: "roll-dev", y2: "site-y2", y3: "ждёт рук" }, 1]);
     await done(x, DEV, ids[0]!);
     expect((await who(x)).y3).toBe("roll-dev");
     x.need(await x.answers(ids[0]!, "криво", { no: true }));
@@ -30,6 +30,20 @@ describe("своя рука места", () => {
     expect((await who(x)).y1).toMatch(/^«нет»/);
     await done(x, DEV, ids[2]!);
     expect([await who(x), x.m.read.filter((r) => r.to === DEV).map((r) => (r.frame as { ticket?: string }).ticket)]).toEqual([{ y1: "roll-dev", y2: "site-y2" }, [ids[0], ids[2], ids[0]]]);
+  });
+  // чьё: живая проверка у POE2 2 янв. 2027 (y123) — пять своих рук стояли, пока их дела ждали за двадцатью чужими
+  it("места в пределе не занимает: пришедшие заняли его весь и стоят раньше в очереди, а ей дело идёт сразу; на паузе — ни ей", async () => {
+    const def = (o: object = {}) => ({ pace: { size: 1 }, tags: [{ name: "first", place: "s/first" }, { name: "roll", place: "s/roll", worker: { name: "roll-dev" }, ...o }] }), x = await moored(def(), [dev()]), one = await roll(x, "Стоит под стаей");
+    busy(x);
+    await x.run();
+    for (const title of ["Раз", "Два"]) await x.does(R, { do: "case", title, tag: "first" });
+    await roll(x, "Встал в телах");
+    await done(x, DEV, one);
+    expect([await who(x), (await x.page()).goals.map((g) => g.hands)]).toEqual([{ y2: "site-y2", y3: "ждёт рук", y4: "roll-dev" }, [0, 1, 0]]);
+    await apply(x, def({ pace: { size: 0 } }));
+    await roll(x, "Шагает мимо");
+    await done(x, DEV, "site-y4");
+    expect(await who(x)).toEqual({ y2: "site-y2", y3: "ждёт рук", y5: "ждёт рук" });
   });
   it("дело чужой цели, которое чинят на её месте, — у неё; своей руки у места нет — у руки цели; под своей ведущей чужая рука не служит", async () => {
     const x = await moored({ ...YARD, worker: { name: "any-dev" } }, [dev(), session("any-dev@laptop", 22)]);
@@ -127,11 +141,11 @@ describe("своя рука места", () => {
     const x = await moored({ tags: [{ name: "breach", title: "Бреш", lead: {}, worker: { name: "breach" }, pace: { size: 1 } }] });
     await x.run();
     busy(x);
-    for (const title of ["Эш", "Тул"]) await x.does(R, { do: "case", title, tag: "breach" });
+    for (const title of ["Эш", "Тул", "Ксешт"]) await x.does(R, { do: "case", title, tag: "breach" });
     await x.run();
-    expect([await who(x), x.row("breach@laptop")!.spec.title]).toEqual([{ y1: "breach", y2: "ждёт рук" }, "ведущая: Бреш"]);
+    expect([await who(x), x.row("breach@laptop")!.spec.title]).toEqual([{ y1: "breach", y2: "site-y2", y3: "ждёт рук" }, "ведущая: Бреш"]);
     await done(x, "breach@laptop", "site-y1");
-    expect(await who(x)).toEqual({ y2: "breach" });
+    expect(await who(x)).toEqual({ y2: "site-y2", y3: "breach" });
   });
 });
 

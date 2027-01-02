@@ -261,7 +261,7 @@ describe("дело сделано или сдано: добавленная ра
     x.m.read.length = 0;
     await x.does("root@laptop", { do: "edit", ticket: id, urgent: true });
     await x.run();
-    expect(read(x, H)).toContain("Сейчас: петлю не трогай");
+    expect(read(x, H)).toContain("Сейчас: root@laptop: петлю не трогай");
   });
   it("дубль сливают, а основное дело в тот же миг сменили или кончили: слияние не прошло, и ничего не стёрто", async () => {
     const x = await moored(), id = await x.does("root@laptop", { do: "case", title: "Вход" }), dup = await x.does("root@laptop", { do: "case", title: "Дверь", in: "5h", ready: [LOOP] }), merge = { do: "drop", ticket: dup, into: id, line: "одно" };

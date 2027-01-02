@@ -112,7 +112,7 @@ export const readHandlers: Bound[] = [
     if (i.tag !== undefined && !g) throw new Refusal("not_found", `цели ${i.tag} нет; есть: ${[...w.tree.of.keys()].join(", ")}`);
     if (i.full) {
       // следующая страница — по номеру, а не по счёту: дела кончаются и между вызовами, и счёт пропустил бы соседние
-      const after = i.full === true ? 0 : caseOf(i.full)?.n, under = new Set(branchOf(g ?? w.tree.top));
+      const after = /* от Claude true приходит и строкой */ String(i.full) === "true" ? 0 : caseOf(String(i.full))?.n, under = new Set(branchOf(g ?? w.tree.top));
       if (after === undefined) throw new Refusal("bad_input", `full — true или номер последнего прочитанного дела, y41, а не ${i.full}`);
       return { cases: deeds.filter(({ c }) => c.n > after && under.has(goalOf(w.tree, c.tag))).map((f) => { const { id, tag, title, state, who } = row(f); return { id, tag, title, state, who }; }) };
     }

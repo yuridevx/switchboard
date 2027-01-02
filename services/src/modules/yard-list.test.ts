@@ -315,7 +315,7 @@ describe("все дела проекта", () => {
   it("в строке — номер, цель, состояние, кто держит и заголовок; продолжают номером дела; странице, и снятой от имени сессии, — её ответ", async () => {
     const x = await moored(), id = await x.does(R, { do: "case", title: "Забор" });
     await x.run();
-    expect((await told(x, { full: true })).cases).toEqual([{ id, tag: "project", title: "Забор", state: "go", who: W }]);
+    for (const full of [true, "true"]) expect((await told(x, { full })).cases).toEqual([{ id, tag: "project", title: "Забор", state: "go", who: W }]);
     expect((await told(x, { full: id })).cases).toEqual([]);
     expect(await x.as(R, "yard.get", { full: "дальше" })).toMatchObject({ ok: false, error: "bad_input" });
     expect(x.need<{ page?: object }>(await x.as(R, "yard.get", { page: true })).page).toBeDefined();

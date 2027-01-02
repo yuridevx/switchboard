@@ -297,7 +297,7 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     const heir = human ? undefined : named ?? doerOf({ sessions: c.sessions, tree: y.tree }, f);
     // спросила человека — тоже решила: прерванное ради вопроса после ответа продолжат само. Велела делать — решила и то, о чём он говорил, да не ответил
     const off = lift(c, f, "дали другую", `${id} «${f.c.title}»: ${me.addr} — ${human ? `у человека спросили: «${words}». Остановись: дело ждёт ответа, дальше придёт новой задачей` : `задачу дали другую: «${words}»; эту не доделывай`}`, { heir, instead: `${id} «${f.c.title}»: вместо него — ${words}` });
-    const bid = leads(c, f.c) || heir === me.who ? words : `${me.addr}: ${words}`, { set, ops } = human ? { set: { decided: now }, ops: [...off, ["UPDATE answers SET noes = 0 WHERE n = ?", f.c.n] as Op, taskOp(f.c.n, asking(c, f, words, term), now)] } : rework(c, f, bid, [...off, settledOp(f.c.n)], named);
+    const bid = me.human || heir === me.who || (!named && leads(c, f.c)) ? words : `${me.addr}: ${words}`, { set, ops } = human ? { set: { decided: now }, ops: [...off, ["UPDATE answers SET noes = 0 WHERE n = ?", f.c.n] as Op, taskOp(f.c.n, asking(c, f, words, term), now)] } : rework(c, f, bid, [...off, settledOp(f.c.n)], named);
     // велела делать — значит, сейчас, хотя бы и было отложено
     await write(c, f, { set: { ...set, ...(human ? {} : { after: null }), ...details(c, f) }, ops: [...ops, ...spread(c, f, `${human ? "спросила человека" : "дала задачу"}: ${words}`)], lines: [{ by: me.addr, text: words }, ...spokenLine(c)] });
     log(c, f.c.n, "task", words, { to: i.to });
@@ -346,7 +346,7 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     if (f.c.tag !== null) await vetted(c, i.links, f.c.links);
     // чужой задаче час назовёт любая, и держащая его услышит, а команда у неё останется своя; не отвезённая слов ещё не несла, а вопросу человеку срок даёт сам вопрос
     const cond = t ? i.when : opened(f)?.cond, at = term && (t ?? f.tasks.find((x) => x.over === null && x.kind !== "ask" && x.sent !== null)), until = term && `ждёт до ${utcWord(term.till)}: ${term.or}`;
-    if (term && !at) throw bad(`срок называют задаче, что у кого-то в руках, а в ${id} такой сейчас нет; отложить дело — do "edit" с in, ждать снова — do "task" с этим ticket, to и in`);
+    if (term && !at) throw bad(`срок называют задаче, что у кого-то в руках, а в ${id} такой сейчас нет; отложить дело — do "edit" с in, ждать снова — do "task" с этим ticket, to, title, in и or`);
     if (i.when && (!term || !t)) throw bad("when — к сроку своей задачи, in и or: команда идёт на машине той, у кого она");
     const text = `${id} «${f.c.title}»: ${c.spoke?.by ?? me.addr} — ${words}`, { still, ops: asks } = overheard(c, f, text);
     // подробности без слов — тоже строка: приёмщица, которую ещё открывают, прочтёт в ней, где их искать
