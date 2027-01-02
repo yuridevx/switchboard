@@ -99,13 +99,15 @@ describe("поручения, вопросы, сроки", () => {
   });
   it("ожидание себе: в свой час сессии скажут её слова; раньше — по команде", async () => {
     const x = await moored({}, [session("a@laptop", 5)]), at = Date.now();
-    await x.does("a@laptop", { do: "task", to: "a@laptop", title: "жду CI", in: "3h", or: "проверю CI", when: { run: "ci", for: "10s", every: "5m" } });
+    // прежний вызов: в for писали, сколько ждать, и каждый девятый получал отказ; предел запуска от него не зависит
+    await x.does("a@laptop", { do: "task", to: "a@laptop", title: "жду CI", in: "3h", or: "проверю CI", when: { run: "ci", for: "3h", every: "5m" } });
     let ci = "75!рано";
     x.says.set("ci", () => ci);
     await x.run(at + 6 * MIN);
     expect(x.heard()).toEqual([]);
     ci = "зелёный";
     await x.run(at + 12 * MIN);
+    expect(x.sent("shell.run")).toMatchObject([{ script: "ci", timeout: 90 }]);
     expect(x.heard()).toEqual([{ to: "a@laptop", text: expect.stringContaining("условие выполнено раньше срока: зелёный") }]);
   });
 });

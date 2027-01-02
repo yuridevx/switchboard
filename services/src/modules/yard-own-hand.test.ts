@@ -248,7 +248,8 @@ describe("машина занята", () => {
     const id = await x.does(R, { do: "case", title: "Раз" });
     await later(x, 11 * MIN);
     await later(x, 5 * MIN);
-    expect((await x.get(id)).who).toBeUndefined();
+    // держит число, а не то, что прохода ещё не было
+    expect([(await x.get(id)).who, (await x.page()).goals[0]!.load]).toEqual([undefined, expect.stringContaining("8 при цели ≤ 2")]);
     await later(x, 20 * MIN);
     await later(x, 11 * MIN);
     expect((await x.get(id)).who).toBe(w(1));

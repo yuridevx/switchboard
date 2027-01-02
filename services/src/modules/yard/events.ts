@@ -1,5 +1,5 @@
 // Что приходит Верфи со стороны: событие службы и адреса с секретом — делом цели, исход запроса на слияние — вопросом тем, кто его ждёт; конец хода сессии.
-import { bySerial, caseId, caseOf, errFields, type InputOf, machineOf, prOf, Refusal, TOP, type workGive, utcWord, type WsWhen, WS_TITLE_MAX, YARD } from "@sb/protocol";
+import { bySerial, caseId, caseOf, COMMAND_MS, errFields, type InputOf, machineOf, prOf, Refusal, TOP, type workGive, utcWord, WS_TITLE_MAX, YARD } from "@sb/protocol";
 import type { Ctx, Env, Outside } from "../../env.ts";
 import { ran, told } from "../../machine.ts";
 import type { Op } from "../../records.ts";
@@ -192,7 +192,7 @@ on(WHEN, async (env, fleet, input, w) => {
   if (!y || !f || !t) return drop(env, fleet, { id: w.id });
   const row = bySerial(await y.sessions(), t.who);
   if (!row) return;
-  const r = await ran(w, fleet, p.trace, YARD, { ...(t.cond as WsWhen), at: `@${machineOf(row.callsign)}`, cwd: row.spec.cwd });
+  const r = await ran(w, fleet, p.trace, YARD, { run: t.cond!.run, for: `${COMMAND_MS / 1000}s`, at: `@${machineOf(row.callsign)}`, cwd: row.spec.cwd });
   if ("why" in r) return w.log.warn("команда срока не запущена", { module: NAME, fleet, project, case: caseId(project, n), why: r.why });
   if (r.word === "early") return;
   // не легло: дело тем временем сменили — команду спросят снова через её шаг

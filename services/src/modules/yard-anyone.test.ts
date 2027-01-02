@@ -214,8 +214,15 @@ describe("что осталось смыслом", () => {
     await x.does(W, { ticket: id, ...f });
     expect(await x.act(W, { do: "edit", ticket: id, tag: "project" })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("вид сверен (session)") });
   });
+  it("взять дело — его номер и свой позывной, слова не нужны; вопросу человеку нужны", async () => {
+    const x = await yard(), id = await x.does(R, { do: "case", title: "Столб", in: "5h" });
+    await x.does(A, { do: "task", ticket: id, to: A });
+    await x.run();
+    expect([await x.get(id), x.m.read.find((r) => r.to === A)?.frame]).toMatchObject([{ state: "go", who: A }, { text: expect.stringContaining("Сейчас: сделай дело") }]);
+    expect(await x.act(A, { do: "task", ticket: id, to: "human", in: "1h", or: "синий" })).toMatchObject({ ok: false, error: "bad_input" });
+  });
   it("команду срока ставит только та, на чьей машине она пойдёт; чужой срок её команды не снимает", async () => {
-    const x = await yard(), when = { run: "ready", for: "30s", every: "5m" }, wait = await x.does(B, { do: "task", to: B, title: "жду сборку", in: "5h", or: "гляну" }), again = { do: "task", ticket: wait, to: B, line: "уточни", in: "1h", or: "гляну", when };
+    const x = await yard(), when = { run: "ready", every: "5m" }, wait = await x.does(B, { do: "task", to: B, title: "жду сборку", in: "5h", or: "гляну" }), again = { do: "task", ticket: wait, to: B, line: "уточни", in: "1h", or: "гляну", when };
     expect([await x.act(H, again), await x.act(H, { do: "say", ticket: wait, in: "1h", or: "гляну", when })]).toEqual(Array(2).fill(expect.objectContaining({ ok: false, error: "bad_input" })));
     await x.does(B, again);
     const id = await x.does(R, { do: "case", title: "Столб", to: A });

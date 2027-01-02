@@ -1,11 +1,11 @@
 // Определение Верфи: yard.json сверен целиком и применён — дерево целей, числа, проход. Проект ещё на мастерской — ответ планом переезда, а с move — сам переезд (move.ts).
 // Сессий применение не открывает: ведущих поднимает проход, каждую своим обращением.
-import { askerOf, machineOf, type Model, type Note, Refusal, type SessionDef, sessionName, TOP, type WsWhen, YARD_FILE, yardApply, YardDef } from "@sb/protocol";
+import { askerOf, machineOf, type Model, type Note, Refusal, type SessionDef, sessionName, TOP, YARD_FILE, yardApply, YardDef } from "@sb/protocol";
 import { type Bound, changed, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { exact } from "../keys/contract.ts";
 import { active, applying, common, parsed, persisted, type Reach, reachOf, source, unreached } from "../work/contract.ts";
-import { callPass, FOLDER, NAME, ours, placeIn, whens, type Yard, yardWith } from "./base.ts";
+import { callPass, FOLDER, NAME, ours, placeIn, type When, whens, type Yard, yardWith } from "./base.ts";
 import { move, plan } from "./move.ts";
 import { badPlan, handFor, postsOf, termsOf, treeOf } from "./tree.ts";
 
@@ -89,7 +89,7 @@ export const defineHandlers: Bound[] = [
     const put: Op = ["INSERT INTO def (one, repo, sha, at, by, json, persist, calm) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (one) DO UPDATE SET repo = ?1, sha = ?2, at = ?3, by = ?4, json = ?5, persist = ?6", place, home.commit, Date.now(), ctx.who.addr, y.row.json, persist ?? null, Date.now() + termsOf(tree.top).quiet], moved = own ? undefined : await move(ctx, y, i.boards ?? {}, put);
     if (own && !same) await p.d.run(...put);
     // переехавшие сроки ждут и своей команды: правила часов у нового номера ещё нет. И прежнее применение могло оборваться, едва записав определение: правила ставит повтор
-    await whens(p, (await p.d.all<{ n: number; cond: string }>("SELECT n, cond FROM tasks WHERE over IS NULL AND cond IS NOT NULL")).map((t) => ({ n: t.n, cond: JSON.parse(t.cond) as WsWhen })));
+    await whens(p, (await p.d.all<{ n: number; cond: string }>("SELECT n, cond FROM tasks WHERE over IS NULL AND cond IS NOT NULL")).map((t) => ({ n: t.n, cond: JSON.parse(t.cond) as When })));
     await callPass(p);
     // своя правка уже в git, а чужая могла ещё не дойти: действует прежнее, и ответ так и говорит. Определение не писали: сдвинулся бы его час, и строки о числах ждали бы нового снимка
     if (same) return { ...out, notes: [{ sign: "то же", text: `${YARD_FILE} тот же, что уже действует. Правила его другая сессия — её машина могла ещё не отправить: повтори через полминуты` }, ...notes] };
