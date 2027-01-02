@@ -63,9 +63,11 @@ function clickhouse(s: Stand) {
     }
     if (q.includes("talk IN (SELECT talk")) {
       // последние слова человека в разговорах сессии, новые первыми: его сообщения и ответы на вопросы
-      const talks = new Set(mine.filter((r) => r.session === p.get("param_session")).map((r) => r.talk)), of = (r: Row) => JSON.parse(String(r.data)) as { what?: string; from?: string };
+      // чужой проект: разговор — последний с часа открытия сессии, слова — после последнего ответа в ином проекте
+      const since = p.get("param_since"), its = mine.filter((r) => r.session === p.get("param_session") && Number(r.at) * 1000 >= Number(since ?? 0)).sort((a, b) => Number(b.at) - Number(a.at));
+      const talks = new Set((since ? its.slice(0, 1) : its).map((r) => r.talk)), after = since ? Math.max(0, ...mine.filter((r) => talks.has(r.talk) && r.kind === "out" && r.project !== p.get("param_project")).map((r) => Number(r.seq))) : 0, of = (r: Row) => JSON.parse(String(r.data)) as { what?: string; from?: string };
       const said = (r: Row) => (r.kind === "in" ? of(r).from!.includes("~") : r.kind === "mark" && of(r).what === "answer");
-      return Response.json({ data: mine.filter((r) => talks.has(r.talk) && said(r)).sort((a, b) => Number(b.at) - Number(a.at)).slice(0, +/LIMIT (\d+)/.exec(q)![1]!).map((r) => ({ data: r.data })) });
+      return Response.json({ data: mine.filter((r) => talks.has(r.talk) && Number(r.seq) > after && said(r)).sort((a, b) => Number(b.at) - Number(a.at)).slice(0, +/LIMIT (\d+)/.exec(q)![1]!).map((r) => ({ data: r.data })) });
     }
     if (q.startsWith("SELECT talk, machine, session")) {
       // чей разговор: по номеру — он сам, по сессии — её последний
@@ -473,6 +475,21 @@ describe("session.history: разговор записями из истории
     const ask = (text: string) => spoken(s.env, s.deps.fetch!, s.fleet, { session: "site@server", text });
     expect(await ask("сделай раз")).toMatchObject({ words: "сделай раз", id: "m1" });
     expect(await ask("сделай чужое")).toBeNull();
+  });
+
+  // чьё: совет prod178 (дело pmx6r0757-y101) — «да» из чужого разговора сходило за согласие здесь
+  it("слово сессии чужого проекта: только нынешней сессии с этим именем, только сказанное в этом её проекте и не короче четырёх слов", async () => {
+    const s = stand(undefined, { env: CH });
+    clickhouse(s);
+    const who = "~yuri@example.com", said = (talk: string, seq: number, text: string): TalkRecord => ({ ...base(talk, seq), kind: "in", id: `${talk}-${seq}`, from: who, text });
+    const out = (talk: string, seq: number, project: string): TalkRecord => ({ ...base(talk, seq), kind: "out", harness: "claude", project, parts: [] });
+    const was = [said("t-1", 1, "обойди столб слева и молча"), out("t-1", 2, "there")];
+    const now = [said("t-2", 11, "обойди столб сверху и быстро"), out("t-2", 12, "before"), said("t-2", 13, "да"), said("t-2", 14, "обойди столб справа и тихо"), out("t-2", 15, "there")];
+    expect((await write(s, [...was, ...now])).ok).toBe(true);
+    const ask = async (text: string, since = now[0]!.at) => (await spoken(s.env, s.deps.fetch!, s.fleet, { session: "site@laptop", text, far: { only: [who], project: "there", since } }))?.id;
+    expect([await ask("обойди столб справа и"), await ask("обойди столб сверху и"), await ask("обойди столб слева и"), await ask("обойди столб справа"), await ask("да")]).toEqual(["t-2-14", undefined, undefined, undefined, undefined]);
+    // новая сессия с прежним именем ещё молчит: слова прежней — не её
+    expect(await ask("обойди столб справа и", now.at(-1)!.at + 1)).toBeUndefined();
   });
 
   // чьё: живой случай 22 дек. — решением четырёх секций дизайна записали фразу «задай все вопросы», а решением был ответ «После уборки» на вопрос сессии

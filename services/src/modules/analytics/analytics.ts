@@ -1,6 +1,6 @@
 // История — ClickHouse: записи разговоров и строки журналов машин. Машина шлёт свои файлы пачками с места остановки; расход считается
 // прямо из записей ответа модели — отдельной таблицы вызовов нет. Его отказ ломает только отчёты и чтение истории: точки и подъём от него не зависят.
-import { analyticsQuery, analyticsState, canReach, FIND_FROM, hiddenBy, kindOf, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, useAdd, useGet, type UseKey, machineOf, personOf, Refusal, saysIt, TALK_FILE, TalkRecord, wordOf, type LogLine, type FleetLine, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
+import { analyticsQuery, analyticsState, canReach, FIND_FROM, FIRST_WORDS, hiddenBy, kindOf, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, useAdd, useGet, type UseKey, machineOf, personOf, Refusal, saysIt, TALK_FILE, TalkRecord, wordOf, type LogLine, type FleetLine, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
 import { type Ctx, type Env, type Module, changed, handle } from "../../env.ts";
 import { clickhouse, fleetBase } from "../../clickhouse.ts";
 import { projects } from "../../project.ts";
@@ -110,15 +110,18 @@ export async function readTalk(env: Env, f: typeof fetch, fleet: string, i: { ta
 const SAID = 300;
 /** Слово человека в разговорах сессии по его началу (saysIt), новое первым: кто, что сказал и номер записи — из самой записи истории, её пишет ядро
  *  Host. Не нашлось — null. Ищут в разговорах сессии: ключ таблицы — разговор, отбор по одному позывному читал бы историю всего флота; и слово,
- *  сказанное до переезда сессии, лежит в том же разговоре под прежним позывным. only — разговор чужого проекта: годится лишь сообщение этих людей и лишь
- *  с первого слова; ответ на вопрос начинается словами сессии, а не человека, и не годится. */
-export async function spoken(env: Env, f: typeof fetch, fleet: string, i: { session: string; text: string; only?: string[] }): Promise<{ who: string; words: string; id: string } | null> {
-  const query = `SELECT data FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND talk IN (SELECT talk FROM ${TALK} WHERE fleet = {fleet:String} AND session = {session:String}) AND ((kind = 'in' AND position(JSONExtractString(data, 'from'), '~') > 0) OR (kind = 'mark' AND JSONExtractString(data, 'what') = 'answer')) ORDER BY at DESC, seq DESC LIMIT ${SAID}`;
-  for (const { data } of await rowsOf<{ data: string }>(env, f, TALK, query, { fleet, session: i.session })) {
+ *  сказанное до переезда сессии, лежит в том же разговоре под прежним позывным. far — сессия чужого проекта: годится лишь сообщение этих людей (only) и лишь
+ *  с первого слова; ответ на вопрос начинается словами сессии, а не человека, и не годится. Разговор — один, нынешней сессии: прежняя под тем же именем писала
+ *  до её открытия (since). Проект записи называют ответы модели: слово — после последнего её ответа в ином проекте. */
+export async function spoken(env: Env, f: typeof fetch, fleet: string, i: { session: string; text: string; far?: { only: string[]; project: string; since: number } }): Promise<{ who: string; words: string; id: string } | null> {
+  const { far } = i, talks = `fleet = {fleet:String} AND talk IN (SELECT talk FROM ${TALK} WHERE fleet = {fleet:String} AND session = {session:String}${far ? " AND at >= fromUnixTimestamp64Milli({since:Int64}) ORDER BY at DESC, seq DESC LIMIT 1" : ""})`;
+  const here = far ? ` AND seq > (SELECT max(seq) FROM ${TALK} WHERE ${talks} AND kind = 'out' AND project <> {project:String})` : "";
+  const query = `SELECT data FROM ${TALK} FINAL WHERE ${talks}${here} AND ((kind = 'in' AND position(JSONExtractString(data, 'from'), '~') > 0) OR (kind = 'mark' AND JSONExtractString(data, 'what') = 'answer')) ORDER BY at DESC, seq DESC LIMIT ${SAID}`;
+  for (const { data } of await rowsOf<{ data: string }>(env, f, TALK, query, { fleet, session: i.session, ...(far ? { since: String(far.since), project: far.project } : {}) })) {
     const r = JSON.parse(data) as TalkRecord, word = wordOf(r);
-    if (!word?.id || !saysIt(word.words, i.text, !!i.only)) continue;
+    if (!word?.id || !saysIt(word.words, i.text, !!far)) continue;
     const who = personOf(word.who)!;
-    if (!i.only || (r.kind === "in" && i.only.includes(who))) return { who, words: word.words, id: word.id };
+    if (!far || (r.kind === "in" && far.only.includes(who))) return { who, words: word.words, id: word.id };
   }
   return null;
 }
@@ -127,16 +130,16 @@ export async function spoken(env: Env, f: typeof fetch, fleet: string, i: { sess
  *  Сессия другого проекта — годится слово участника обоих проектов. Читать тот разговор спросившая не вправе: в ответе — её же текст, а отказ один на все
  *  причины, чтобы не узнать по нему, есть ли такая сессия и говорил ли это кто-то другой. sessions — картина всего флота.
  *  Не сошлось — отказ no_word: что не сошлось и hint. */
-export async function cited(c: Pick<Ctx, "env" | "fetch" | "fleet" | "platform">, sessions: Array<{ callsign: string; spec: { project?: string | null } }>, project: string, at: { session: string; text: string }, /** что делать спросившему при отказе */ hint: string): Promise<{ who: string; words: string; id: string }> {
-  const home = sessions.find((s) => s.callsign === at.session)?.spec.project;
+export async function cited(c: Pick<Ctx, "env" | "fetch" | "fleet" | "platform">, sessions: Array<{ callsign: string; since: number; spec: { project?: string | null } }>, project: string, at: { session: string; text: string }, /** что делать спросившему при отказе */ hint: string): Promise<{ who: string; words: string; id: string }> {
+  const row = sessions.find((s) => s.callsign === at.session), home = row?.spec.project;
   if (home === project) {
     const said = await spoken(c.env, c.fetch, c.fleet, at);
     if (!said) throw new Refusal("no_word", `среди последних слов человека сессии ${at.session} нет «${at.text}»: приведи начало его сообщения дословно; сказал другой сессии — назови её в session; пришло только что — повтори через несколько секунд. ${hint}`);
     return said;
   }
   const all = await projects(c, c.fleet), [here, there] = [project, home].map((id) => all.find((p) => p.id === id)?.members ?? []), only = here!.filter((m) => there!.includes(m));
-  const said = only.length ? await spoken(c.env, c.fetch, c.fleet, { ...at, only }) : null;
-  if (!said) throw new Refusal("no_word", `сессии ${at.session} в этом проекте нет, а из другого проекта принимается только сообщение участника обоих проектов, с первого его слова: такого среди последних нет. ${hint}`);
+  const said = row && home && only.length ? await spoken(c.env, c.fetch, c.fleet, { ...at, far: { only, project: home, since: row.since } }) : null;
+  if (!said) throw new Refusal("no_word", `сессии ${at.session} в этом проекте нет, а из другого проекта принимается только сообщение участника обоих проектов, с первого его слова и не меньше ${FIRST_WORDS} слов: такого среди последних нет. ${hint}`);
   return { ...said, words: at.text };
 }
 

@@ -24,11 +24,11 @@ const isOwn = (i: Past): boolean => isAsk(i) && (!!i.holder || !i.question);
 /** Поручение, вопрос и ожидание остаются собой; прочее — дело цели. */
 const isErrand = (i: Past): boolean => isAsk(i) || (!!i.asker && !!i.holder);
 /** Поручение вернулось, и часа ему давшая не назвала: ответ уже у неё. */
-const PAUSE = "pause:term", BACK = 'поручение вернулось ещё в мастерской, ответ — в его хронологии (yard_get). Принимаешь — делать нечего; не то — дай заново: do "task", ticket и to';
+const LIST = "yard_do в списке инструментов нет — позови board_get: он откажет, и список обновится", PAUSE = "pause:term", BACK = `поручение вернулось ещё в мастерской, ответ — в его хронологии (yard_get). Принимаешь — делать нечего; не то — дай заново: do "task", ticket и to. ${LIST}`;
 const isBack = (i: Past): boolean => !isAsk(i) && !i.term && !!i.passes && i.asker === i.holder;
 /** Задача без своего часа получает его — через час тишины, а ждущая другого дела — через early: её разбудит его конец. Иначе о ней не напомнил бы никто. links — чего ждал тикет, новыми номерами. */
 const hourFor = (i: Past, links: string[]): string => isBack(i) ? BACK
-  : `проект переехал на Верфь${links.length ? `, ждала: ${links.join(", ")}` : ""}. ${i.asker === i.holder ? 'Не дождалась — поставь себе новый срок: do "task", to — ты сама, in и or' : 'Сделано — сдай: do "done"; ждёшь дальше — назови срок: do "say", in и or'}`;
+  : `проект переехал на Верфь${links.length ? `, ждала: ${links.join(", ")}` : ""}. ${i.asker === i.holder ? 'Не дождалась — поставь себе новый срок: do "task", to — ты сама, in и or' : 'Сделано — сдай: do "done"; ждёшь дальше — назови срок: do "say", in и or'}. ${LIST}`;
 /** «Готово, когда» и ссылки — строками. У ссылки ответчик известен; на слова ответит чужая сессия, а у тикета числа они о том же, что строка числа, и не нужны. */
 export function readyFrom(y: Yard, i: Past, moved: ReadonlyMap<string, string>): ReadyLine[] {
   const numbers = numbersOf(y, i), checks = i.links.flatMap((l) => { const x = l.startsWith("check:") ? y.def.checks[l.slice(6)] : undefined; return x ? [{ text: x.title, ask: l }] : []; });

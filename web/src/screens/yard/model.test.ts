@@ -24,6 +24,7 @@ describe("цель словами", () => {
   it("слова о цели, когда ведущая молчит: место в очереди — среди целей; стоит — за чем", () => {
     expect([wordsOf(y, g("cart")), wordsOf(y, g("yards")), nthOf(y, g("yards"))]).toEqual(["Ждёт рук: 1-я в очереди", "Ждёт рук: 3-я в очереди", 3]);
     expect([wordsOf(y, g("letters")), wordsOf(y, g("stock")), wordsOf(y, g("points"))]).toEqual(["На паузе", "В цели", ""]);
+    expect(wordsOf(y, { ...g("cart"), state: "idle" })).toBe("Вне цели, а дел нет");
     expect(wordsOf(y, g("pay"))).toBe("Ждёт вас: Подключать второй банк?");
     expect([1, 2, 5, 11, 21, 22].map(heldWord)).toEqual(["держит 1 цель", "держит 2 цели", "держит 5 целей", "держит 11 целей", "держит 21 цель", "держит 22 цели"]);
   });

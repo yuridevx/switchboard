@@ -28,7 +28,7 @@ export function useYard({ id: project, name, root: serial }: Project, map: boole
 export const goalPath = ({ home }: Pick<YardOn, "home">, tag: string): string => `${home}?g=${encodeURIComponent(tag)}`;
 /** Слова о цели — её ведущей: что она сейчас делает и чего ждёт, говорит она сама; молчит или ведёт не она — что видно по делам. */
 export function useWords({ y }: Pick<YardOn, "y">, g: Goal): string {
-  const own = useFleet((f) => (g.lead && g.state !== "paused" && g.state !== "waits" ? f.sessions[g.lead]?.now?.text : undefined));
+  const own = useFleet((f) => (g.lead && !["paused", "waits", "idle"].includes(g.state) ? f.sessions[g.lead]?.now?.text : undefined));
   return own ?? wordsOf(y, g);
 }
 /** Кому говорить о цели: её ведущей, а сессии нет — корневой. */
