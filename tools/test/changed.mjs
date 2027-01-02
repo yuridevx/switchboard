@@ -15,7 +15,7 @@ import { PACKAGES, PARTS, usesOf } from "../gate/packages.mjs";
 /** Части, чей код зависит от системы: идут ещё и на Windows. Память — её Host зовёт там с настоящим git. */
 const WINDOWS = ["host", "proxy", "keeper", "memory"];
 /** Части, чей набор долгий: его доли идут своими работами, разом. */
-const SHARDS = { services: ["1/3", "2/3", "3/3"] };
+const SHARDS = { services: ["1/4", "2/4", "3/4", "4/4"] };
 /** Что входит в коробку: код этих частей и инструменты, которыми она собирается, ставится и проверяется. */
 const BOX = ["protocol", "platform", "services", "host", "proxy", "web", "memory", "keeper"], BOX_TOOLS = /^tools\/(box|fleet|build|deploy|dev\.mjs)(\/|$)/;
 /** Ни одна часть этого не читает, кроме tools. */
