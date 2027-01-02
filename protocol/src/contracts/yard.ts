@@ -6,7 +6,7 @@ import { NAME_IS } from "../frame.ts";
 import { Note } from "./note.ts";
 import { Effort } from "./session.ts";
 import { WordAt } from "./talk.ts";
-import { MeasureDef, PlaceDef, ProjectDef, TagDef, Term, WsWhen } from "./work.ts";
+import { CompactAt, MeasureDef, PlaceDef, ProjectDef, TagDef, Term, WsWhen } from "./work.ts";
 import { shopPath, ticketPath } from "./workshop.ts";
 
 /** Адрес службы «Верфь»: от него идут побудки, задачи и строки-факты. */
@@ -33,9 +33,15 @@ export const workPath = (id: string): string => (caseOf(id) ? casePath(id) : tic
 
 /* ===== Определение ===== */
 
-/** Чем открыть сессию. Чего не названо — у цели выше, а нет и наверху — у корневой сессии проекта. model — слова семейства или точное имя, как у роли. */
-export const SessionDef = z.strictObject({ at: MachineAddr, cwd: z.string().min(1), key: z.string().min(1), model: z.string().min(1), effort: Effort, tags: z.array(z.string()) }).partial();
+/** Чем открыть сессию. Чего не названо — у цели выше, а нет и наверху — у корневой сессии проекта. model — слова семейства или точное имя, как у роли. compact — окно
+ *  сжатия постоянной сессии: у ведущей не названо — как у проекта, у руки и приёмщицы — PACK. */
+export const SessionDef = z.strictObject({ at: MachineAddr, cwd: z.string().min(1), key: z.string().min(1), model: z.string().min(1), effort: Effort, tags: z.array(z.string()), compact: CompactAt }).partial();
 export type SessionDef = z.infer<typeof SessionDef>;
+/** Рука или приёмщица цели. name — позывной: она постоянная, одна на все дела цели и берёт их первой, по одному; нет его — приходит на дело и уходит. */
+export const HandDef = SessionDef.extend({ name: Name.optional() });
+export type HandDef = z.infer<typeof HandDef>;
+/** Дешевле всего окно в 240–300 тысяч: разговор растёт на 3,4 тысячи за вызов, и каждый вызов его перечитывает (POE2, 30 дек. – 2 янв.; page/d-yard-first-day). */
+export const PACK = 300_000;
 
 const ASK = new RegExp(`^(?:pr|human|session(?::([a-z0-9][\\w.-]*)/(.+))?|check:(${NAME_IS})|number:(${NAME_IS})(?:/(.+))?|((?:${NAME_IS}-)?y[1-9]\\d*))$`);
 /** Кто отвечает на строку «готово»: pr — запросы и коммиты, названные в деле; check:имя — проверка проекта; number:имя — число книги, у числа со
@@ -68,6 +74,8 @@ export const Pace = z.strictObject({
   rounds: z.number().int().min(1),
   /** сколько рук разом у цели со всем, что под ней; 0 — задач не давать */
   size: z.number().int().min(0),
+  /** число книги: пока оно вне своей цели, новых работниц и приёмщиц здесь и под ней не открывают — машина занята. Не снято — открывают */
+  load: Name,
 }).partial();
 export type Pace = z.infer<typeof Pace>;
 /** Общие сроки: замеры — page/d-workshop-lead. */
@@ -76,7 +84,7 @@ export const PACE = { quiet: "1h", beat: "30m", early: "24h", watch: "3d", round
 export const SIZE = 4, SIZE_ALL = 8;
 
 /** Что у цели: чем открыть работника и чужую сессию, строки, которые проверяют всегда, сроки и адрес для событий снаружи. */
-const GoalDef = { worker: SessionDef.optional(), judge: SessionDef.optional(), ready: z.array(ReadyLine.omit({ only: true })).optional(), pace: Pace.optional(), hook: Name.optional() };
+const GoalDef = { worker: HandDef.optional(), judge: HandDef.optional(), ready: z.array(ReadyLine.omit({ only: true })).optional(), pace: Pace.optional(), hook: Name.optional() };
 /** Тег: метка памяти, а с местом, ведущей, числом или строками — цель. place — адрес карты любой глубины; lead — своя ведущая ветки: имя тега — её
  *  позывной, чего в нём не названо — у worker. Порядок тегов — порядок соседних целей. */
 export const YardTag = TagDef.extend({ ...GoalDef, place: z.string().min(1).optional(), lead: SessionDef.optional() });
@@ -138,10 +146,10 @@ export type YardCell = z.infer<typeof YardCell>;
 export const YardGoal = z.object({
   tag: z.string(), title: z.string(), about: z.string().optional(), place: z.string().optional(), up: z.string().optional(), state: GoalState, number: z.string().optional(), what: z.string().optional(), value: z.number().optional(), at: z.number().optional(), goal: z.string().optional(),
   parts: z.array(z.object({ key: z.string(), value: z.number(), out: z.boolean().optional(), case: z.string().optional() })).optional(),
-  lead: z.string().optional(), hands: z.number(), cases: z.number(), queue: z.number().optional(),
+  lead: z.string().optional(), hands: z.number(), cases: z.number(), queue: z.number().optional(), /** число, из-за которого новых сессий здесь не открывают */ load: z.string().optional(),
   /** нагрузка ведущей: сколько раз за сутки ей было что решать и с какого часа ждёт её самый старый вопрос */
   day: z.number().optional(), waits: z.number().optional(),
-  rules: z.object({ worker: SessionDef.optional(), judge: SessionDef.optional(), ready: z.array(z.string()).optional(), pace: Pace.optional() }).optional(),
+  rules: z.object({ worker: HandDef.optional(), judge: HandDef.optional(), ready: z.array(z.string()).optional(), pace: Pace.optional() }).optional(),
 });
 export type YardGoal = z.infer<typeof YardGoal>;
 
@@ -177,7 +185,7 @@ export const yardDo = request("yard.do", {
   input: z.object({
     do: YardDo, project: z.string().optional(), ticket: z.string().optional(), tag: z.string().optional(), title: z.string().min(1).optional(), gist: z.string().optional(), ready: z.array(ReadyLine).optional(), place: z.string().optional(),
     links: z.array(z.string().min(1)).optional(), to: z.string().min(1).optional(), line: z.string().min(1).optional(), no: z.boolean().optional(), question: z.number().int().optional(), all: z.boolean().optional(), machine: z.string().optional(),
-    in: Term.optional(), or: z.string().min(1).optional(), when: WsWhen.optional(), options: z.array(z.string().min(1)).max(4).optional(), pace: Pace.optional(), into: z.string().optional(), urgent: z.boolean().optional(), word: WordAt.optional(),
+    in: Term.optional(), or: z.string().min(1).optional(), when: WsWhen.optional(), options: z.array(z.string().min(1)).max(4).optional(), pace: Pace.omit({ size: true, load: true }).optional(), into: z.string().optional(), urgent: z.boolean().optional(), word: WordAt.optional(),
   }),
   output: z.object({ id: z.string(), state: YardState, step: z.string().optional(), said: z.object({ by: z.string(), text: z.string() }).optional(), similar: z.array(CaseBrief).optional(), notes: z.array(Note).optional() }),
 });

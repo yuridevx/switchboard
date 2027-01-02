@@ -277,7 +277,7 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     const named = i.to === YARD ? null : i.to && !human ? doer(c, i.to) : bySerial(c.sessions, f.c.who)?.serial ?? null;
     // номер открытой приёмщицы мог ещё не лечь в записи: тогда её выдаёт место
     if (named && f.tasks.some((t) => t.kind === "judge" && (t.who === named || (t.who === null && i.to?.startsWith(`${seatName(y.project, f, t)}@`))))) throw new Refusal("not_given", `${i.to}: она принимает это дело, а кто принимает, тот не делает. Назови другую, а не назовёшь — сделает работница`);
-    const heir = human ? undefined : named ?? doerOf(c, f);
+    const heir = human ? undefined : named ?? doerOf({ sessions: c.sessions, tree: y.tree }, f);
     // спросила человека — тоже решила: прерванное ради вопроса после ответа продолжат само. Велела делать — решила и то, о чём он говорил, да не ответил
     const off = lift(c, f, "дали другую", `${id} «${f.c.title}»: ${me.addr} — ${human ? `у человека спросили: «${words}». Остановись: дело ждёт ответа, дальше придёт новой задачей` : `задачу дали другую: «${words}»; эту не доделывай`}`, { heir, instead: `${id} «${f.c.title}»: вместо него — ${words}` });
     const bid = leads(c, f.c) || heir === me.who ? words : `${me.addr}: ${words}`, { set, ops } = human ? { set: { decided: now }, ops: [...off, ["UPDATE answers SET noes = 0 WHERE n = ?", f.c.n] as Op, taskOp(f.c.n, asking(c, f, words, term), now)] } : rework(c, f, bid, [...off, settledOp(f.c.n)], named);
