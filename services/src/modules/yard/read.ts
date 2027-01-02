@@ -7,7 +7,7 @@ import { askText, casesBy, cut, deedOf, type Full, goalOf, nameOf, type Yard, ya
 import { isWork, keyOf, type Line, opened, seen, unsettled } from "./flow.ts";
 import { branchOf, type Goal, isEdit, numbersIn, placeOf, seatOf, titleOf } from "./tree.ts";
 import { newest, WHOLE, wholeBy } from "./words.ts";
-import { atWork, awaited, bare, inHand, loadText, mendsOf, queueOf, shown, taken, type World, worldOf } from "./world.ts";
+import { atWork, awaited, bare, inHand, loadText, queueOf, shown, taken, type World, worldOf } from "./world.ts";
 
 type Answer = OutputOf<typeof yardGet>;
 /** NEXT — сколько следующих по порядку в ответе сессии, FOUND — сколько найденных, LOOKED — среди скольких последних дел ищут. */
@@ -53,12 +53,12 @@ function fitted(one: YardCase): Pick<Answer, "more" | "case"> {
 }
 /** Клетка числа: значение, цель и дело о нём. */
 function cellOf(w: World, name: string): YardCell {
-  const x = w.def.numbers[name]!, s = w.shot.get(name), place = placeOf(w.tree, x), seat = seatOf(w.tree, place), own = [...mendsOf(w)].find(([k]) => k === name || k.startsWith(`${name}/`))?.[1];
+  const x = w.def.numbers[name]!, s = w.shot.get(name), place = placeOf(w.tree, x), seat = seatOf(w.tree, place), own = [...w.mends].find(([k]) => k === name || k.startsWith(`${name}/`))?.[1];
   return { number: name, title: x.title, tag: x.tag ?? TOP, ...(place ? { place } : {}), ...(seat && seat.tag !== x.tag ? { from: seat.tag } : {}), ...(s?.value === undefined ? {} : { value: s.value }), ...(s?.at ? { at: s.at } : {}), goal: x.goal, ...(s?.out ? { out: true } : {}), ...(x.urgent ? { urgent: true } : {}), ...(own ? { case: caseId(w.project, own) } : {}) };
 }
 /** Цель: её число, состояние, руки и дела — в ней самой; занята — когда чинят её или то, что под ней. */
 function goalView(w: World, g: Goal, at: ReadonlyMap<string, number>, heads: (g: Goal) => { day?: number; waits?: number }): YardGoal {
-  const mends = mendsOf(w), x = g.main ? w.def.numbers[g.main] : undefined, s = g.main ? w.shot.get(g.main) : undefined, own = w.open.filter((f) => f.c.tag !== null && goalOf(w.tree, f.c.tag) === g), under = new Set(branchOf(g)), all = w.open.filter((f) => f.c.tag !== null && f.c.good === null && under.has(goalOf(w.tree, f.c.tag)));
+  const x = g.main ? w.def.numbers[g.main] : undefined, s = g.main ? w.shot.get(g.main) : undefined, own = w.open.filter((f) => f.c.tag !== null && goalOf(w.tree, f.c.tag) === g), under = new Set(branchOf(g)), all = w.open.filter((f) => f.c.tag !== null && f.c.good === null && under.has(goalOf(w.tree, f.c.tag)));
   // не начатое, что ждёт часа или другого дела, целью не занимается
   const states = all.flatMap((f) => { const { state } = stepOf(w, f, w.sessions, w.now); return state === "wait" && !f.tasks.length ? [] : state; }), hands = own.filter((f) => inHand(w, f)).length, lead = g.own.lead || !g.up ? w.lead(g) : undefined, load = loadText(w, g);
   const state: GoalState = taken(w)(g) ? "won" : g.own.pace?.size === 0 ? "paused" : bare(w, g, at) ? "idle" : states.some((x) => x === "go" || x === "wait") ? "go" : states.some((x) => x === "stuck" || x === "you") ? "stands" : at.has(g.tag) || s?.out ? "waits" : "blank";
@@ -66,7 +66,7 @@ function goalView(w: World, g: Goal, at: ReadonlyMap<string, number>, heads: (g:
   return {
     tag: g.tag, title: titleOf(g), ...(g.own.about ? { about: g.own.about } : {}), ...(g.own.place ? { place: g.own.place } : {}), ...(g.up ? { up: g.up.tag } : {}), state,
     ...(g.main ? { number: g.main, what: x!.title, goal: x!.goal } : {}), ...(s?.value === undefined ? {} : { value: s.value }), ...(s?.at ? { at: s.at } : {}),
-    ...(x?.each && s?.parts ? { parts: s.parts.map((p) => { const own = mends.get(`${g.main}/${p.key}`); return { key: p.key, value: p.value, ...(p.out ? { out: true } : {}), ...(own ? { case: caseId(w.project, own) } : {}) }; }) } : {}),
+    ...(x?.each && s?.parts ? { parts: s.parts.map((p) => { const own = w.mends.get(`${g.main}/${p.key}`); return { key: p.key, value: p.value, ...(p.out ? { out: true } : {}), ...(own ? { case: caseId(w.project, own) } : {}) }; }) } : {}),
     ...(lead ? { lead: lead.callsign } : {}), ...(load ? { load } : {}), hands, cases: own.length, ...(at.has(g.tag) ? { queue: at.get(g.tag)! } : {}), ...(g.own.lead || !g.up ? heads(g) : {}), ...(Object.keys(rules).length ? { rules } : {}),
   };
 }

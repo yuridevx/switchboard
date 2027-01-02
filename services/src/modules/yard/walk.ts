@@ -55,8 +55,8 @@ export function walk(w: World, f: Full, plan: Plan): Edit {
       else if (a.kind === "pr" || a.kind === "check") plan.call(`ask/${c.n}/${keyOf(l)}`, { n: c.n, row: keyOf(l), at: now });
       else if (a.kind === "human") give({ kind: "ask", row: keyOf(l), who: "human", text: l.text });
       else {
-        // дело она уже читала: следующую строку того же ответчика принимает та же сессия; нет её — постоянная приёмщица, но не та, что делала. Занята другим делом, говорит с человеком или новых сейчас не открывают — строка ждёт
-        const did = (who: string | null) => f.tasks.some((t) => isWork(t) && t.who === who), was = f.tasks.findLast((t) => t.kind === "judge" && askOf(t.row!) === l.ask && !!bySerial(w.sessions, t.who) && !did(t.who)), who = was?.who ?? (l.ask === "session" ? ownFree(w, f, "judge") : undefined) ?? null, row = bySerial(w.sessions, who);
+        // дело она уже читала: следующую строку того же ответчика принимает та же сессия; нет её — постоянная приёмщица, но не та, что делала. Занята другим делом, говорит с человеком или новых сейчас не открывают — строка ждёт; срочную от разговора берёт другая
+        const did = (who: string | null) => f.tasks.some((t) => isWork(t) && t.who === who), was = f.tasks.findLast((t) => { const s = bySerial(w.sessions, t.who); return t.kind === "judge" && askOf(t.row!) === l.ask && !!s && !did(t.who) && !(c.urgent && talking(w, s, c.tag)); }), who = was?.who ?? (l.ask === "session" ? ownFree(w, f, "judge") : undefined) ?? null, row = bySerial(w.sessions, who);
         if (who ? handsOf(w, f).has(who) || (row && talking(w, row, c.tag)) : !c.urgent && loadOf(w, goalOf(tree, c.tag)) !== undefined) break;
         give({ kind: "judge", row: keyOf(l), who, text: l.text });
       }
