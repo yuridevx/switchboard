@@ -85,7 +85,7 @@ export function yardHandlers(T: number, was: H): H {
     "yard.get": (f: { ticket?: string; find?: string; page?: boolean }): OutputOf<typeof yardGet> => {
       if (f.ticket) { const { ask: _a, ...c } = find(f.ticket); return { case: c }; }
       if (f.find !== undefined) return { cases: cases.filter((c) => hasWords(`${c.title} ${c.gist} ${c.id}`, f.find!)).map((c) => ({ id: c.id, title: c.title, state: c.state, step: c.step, moved: c.moved })) };
-      if (f.page) return { page: { goals: counted(), cells, cases: cases.filter((c) => c.tag).map(row), asks: asks(), at: T - DAY, commit: "083fb20" } };
+      if (f.page) return { page: { goals: counted(), cells, cases: cases.filter((c) => c.tag && (!c.end || c.end === "done")).map(row), asks: asks(), at: T - DAY, commit: "083fb20" } };
       return { mine: asks().map(({ id, title, state, step }) => ({ id, title, state, step })), goals: counted().filter((g) => !g.up || g.up === "project").map(({ tag, title, state }) => ({ tag, title, state, ...(tag === "project" ? { number: "412 при цели ≥ 600", day: 3, cases: open().length } : {}) })) };
     },
     "yard.do": (f: { do: string; ticket: string; line?: string; no?: boolean; urgent?: boolean; question?: number; all?: boolean }): OutputOf<typeof yardDo> => {

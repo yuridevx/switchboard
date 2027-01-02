@@ -308,7 +308,7 @@ describe("слова GitHub, ревью и CI", () => {
     await during(1, disk, () => hook(x.s, url, { text: "диск полон снова", key: "disk" }));
     await x.run();
     const c = await x.get(main), own = c.lines.filter((l) => !l.text.startsWith("(")).map((l) => l.text);
-    expect([own.filter((t) => t.startsWith("запрос team/site#7 слит")).length, own.filter((t) => t.includes("снова — диск полон снова")).length, (await x.page()).cases.length]).toEqual([1, 1, 3]);
+    expect([own.filter((t) => t.startsWith("запрос team/site#7 слит")).length, own.filter((t) => t.includes("снова — диск полон снова")).length, (await x.page()).cases.map((i) => i.id)]).toEqual([1, 1, [main]]);
     expect(read(x, W)).toContain("диск полон снова");
   });
   // чьё: code-triage, 1 янв. 2027, по чтению — пропускали дело целиком, а второй правки у него при первой записи ещё не было
