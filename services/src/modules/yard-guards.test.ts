@@ -124,10 +124,10 @@ describe("проверили и записали — одной операцие
   });
   it("слияние замыкало бы кольцо через третье дело, а то сменилось в тот же миг: слияние отказано, и дубль цел", async () => {
     const x = await moored({ pace: { size: 0 } }), [a, b, c] = [await x.does(R, { do: "case", title: "А" }), await x.does(R, { do: "case", title: "Б" }), await x.does(R, { do: "case", title: "В" })];
-    await x.does(R, { do: "edit", ticket: b, ready: [{ text: "В", ask: c }] });
+    await x.does(R, { do: "edit", ticket: a, ready: [{ text: "В", ask: c }] });
     await x.run();
     // встречная ложится между проверкой и записью
-    cut.before = async () => { cut.before = () => x.does(R, { do: "edit", ticket: c, ready: [{ text: "А", ask: a }] }); };
+    cut.before = async () => { cut.before = () => x.does(R, { do: "edit", ticket: c, ready: [{ text: "Б", ask: b }] }); };
     expect(await x.act(R, { do: "drop", ticket: b, into: a, line: "одно" })).toMatchObject({ ok: false, error: "changed" });
     expect((await x.get(b)).state).not.toBe("over");
   });
@@ -185,10 +185,12 @@ describe("дело ждёт дела", () => {
     await later(x, 10 * MIN);
     expect([(await x.get(a)).state, (await x.get(b)).state, (await x.page()).goals.find((g) => g.tag === "api")!.state]).toEqual(["stuck", "wait", "stands"]);
   });
-  it("слили с делом другой цели: строки прежней цели и суть целиком идут с ним", async () => {
+  it("слили с делом другой цели: суть целиком идёт с ним, а строк прежней цели у него нет, пока не впишут", async () => {
     const LOOK = { text: "человек принял страницу", ask: "human" }, x = await moored({ tags: [{ name: "web", ready: [LOOK] }, { name: "api", about: "x", pace: { size: 2 } }] }), gist = `${"подробность ".repeat(100)}КОНЕЦ`;
     const a = await x.does(R, { do: "case", title: "Сервер", tag: "api", in: "1h" }), b = await x.does(R, { do: "case", title: "Страница", tag: "web", gist, in: "5h" });
     await x.does(R, { do: "drop", ticket: b, into: a, line: "одно" });
+    expect((await x.get(a)).ready).toEqual([]);
+    await x.does(R, { do: "edit", ticket: a, ready: [LOOK] });
     await later(x, 2 * HOUR);
     expect(read(x, `${a}@laptop`)).toContain("КОНЕЦ");
     await hands(x, `${a}@laptop`, a);

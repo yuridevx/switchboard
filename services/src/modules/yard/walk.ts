@@ -98,7 +98,7 @@ export function dueOp(t: Task, now: number): NonNullable<Edit["ops"]>[number] {
 /** Что сказать работнику: слова ведущей и каждое «нет» после сдачи — о правке его говорят и раньше, чем дошло до её строки, хотя бы судили ещё замысел: следующая сдача сочла бы его прежним. Сказанное
  *  человеком и приёмкой «нет» говорят и тогда, когда строки его сейчас нет: её переписали или с дублем пришла другая правка, — иначе молчание сошло бы за согласие, а работа пошла бы по кругу. Нет ничего — сделать дело или написать замысел. */
 export function wordsFor(tree: Tree, f: Full, kind: "plan" | "do"): string {
-  const said = onto(f, kind), sent = sentAt(f), { ready, answers } = deedOf(tree, f), rows = ready.flatMap((l) => { const a = answers.get(keyOf(l)); return a?.word === "no" && a.at >= sent ? [`строка «${l.text}» — «нет»${a.text ? `: ${a.text}` : ""}`] : []; });
+  const said = onto(f), sent = sentAt(f), { ready, answers } = deedOf(tree, f), rows = ready.flatMap((l) => { const a = answers.get(keyOf(l)); return a?.word === "no" && a.at >= sent ? [`строка «${l.text}» — «нет»${a.text ? `: ${a.text}` : ""}`] : []; });
   const his = f.tasks.flatMap((t) => (t.row !== null && t.end === "no" && t.over! >= sent && t.line && !rows.some((no) => no.includes(t.line!)) ? [`${t.kind === "ask" ? "человек сказал" : "приёмка сказала"} «нет»: ${t.line}`] : []));
   const noes = [...rows, ...his, ...unsaidOf(f, ready).map((t) => `правку не приняли — ${t}`)].filter((no) => !said.includes(no));
   return [said, ...noes, !said && noes.length ? "Исправь и сдай снова" : ""].filter(Boolean).join(". ") || BARE[kind];
