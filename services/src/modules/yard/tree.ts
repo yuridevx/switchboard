@@ -60,8 +60,10 @@ export function termsOf(g: Goal, own?: Pace): Terms {
   const watch = at("watch");
   return { quiet: termMs(at("quiet")), beat: termMs(at("beat")), early: termMs(at("early")), watch: watch === 0 ? 0 : termMs(watch), rounds: at("rounds") };
 }
-/** Рук разом у цели со всем, что под ней: от верхних не наследуется. */
+/** Пришедших рук разом у цели со всем, что под ней: от верхних не наследуется. */
 export const sizeOf = (g: Goal): number => g.own.pace?.size ?? (g.up ? SIZE : SIZE_ALL);
+/** На паузе ли цель или та, что выше: не берёт здесь дел и своя рука. */
+export const paused = (g: Goal): boolean => upward(g).some((x) => sizeOf(x) === 0);
 
 /** Чем открыть сессию: каждое поле — у ближайшей, кто его назвал: first — свои слова, за ними who у цели и выше, потом worker там же, а нет нигде — у корневой сессии. */
 export function handFor(g: Goal, who: "worker" | "judge" | "lead", root: Pick<Spec, "cwd" | "key" | "model" | "effort" | "tags"> & { at: string }, first?: SessionDef): SessionDef & { at: string; cwd: string } {
