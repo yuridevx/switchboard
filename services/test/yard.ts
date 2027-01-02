@@ -3,6 +3,7 @@ import { fail, type Frame, ok, type Reply, type SessionRow, type YardAsk, type Y
 import { vi } from "vitest";
 import type { Env, Outside } from "../src/env.ts";
 import type { PrEvent } from "../src/modules/github/contract.ts";
+import { callPass } from "../src/modules/yard/base.ts";
 import { hooked, pr } from "../src/modules/yard/events.ts";
 import { records } from "../src/records.ts";
 import { env, fire, type Stand } from "./stand.ts";
@@ -119,6 +120,8 @@ export async function moored(def: object = {}, sessions: SessionRow[] = [], proj
 /** что прочла сессия, подряд */
 export const read = (x: Site, who: string): string => x.m.read.filter((r) => r.to === who).map((r) => (r.frame as { text?: string }).text).join("\n");
 export const later = (x: Site, ms: number): Promise<number> => x.run(Date.now() + ms);
+/** Сняты все числа с every 10m, и лишь потом идёт проход. Его такт — те же 10 минут: на одном сроке с замерами он читал бы снимки посреди них, и что увидит, решал бы случай. */
+export const measured = async (x: Site): Promise<void> => { await later(x, 5 * MIN); await callPass({ env: x.s.env, fleet: x.s.fleet, project: "site" }); await x.run(); await later(x, 6 * MIN); };
 /** определение сменили */
 export const apply = async (x: Site, def: object): Promise<void> => { x.repo.files[FILE] = JSON.stringify({ project: "site", ...def }); x.repo.sha += "+"; x.need(await x.apply()); await x.run(); };
 /** человек сказал это в разговоре с корневой: ссылка на его слово */
