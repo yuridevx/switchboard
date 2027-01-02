@@ -1,6 +1,10 @@
 // Эталоны обвязки живых проверок на поддельном флоте и поддельных часах: node tools/test/run.mjs tools
 // Поддельный флот — провод общего клиента: запросы отвечает таблица, картина приходит кадрами. Время идёт только по advance().
 import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import fs from "node:fs";
+import os from "node:os";
 import { test } from "node:test";
 import path from "node:path";
 import { FakeClock } from "../../host/stand/clock.ts";
@@ -955,4 +959,39 @@ test("провайдер пробных сессий не назван: шаг �
   assert.equal(s.sent("session.open").length, 0);
   assert.equal(s.sent("keys.models").length, 0);
   assert.match(s.out[0], /^✗ открыть сессию · .*провайдер пробных сессий не назван: задайте SB2_KEY и SB2_MODEL/);
+});
+
+// чьё: факт 2 янв. 2027 — прогон 53251434619: «процесс сессии сменился: был 75 101 114 120, стал 75 114 120» — кончился чужой процесс со словом claude
+test("процесс сессии — по записи держателя: чужой со словом claude начался и кончился — тот же; сменился процесс сессии — другой, оба названы; записи нет — так и сказано", async (c) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "sb-proc-")), serial = "s-00000000-0000-4000-8000-000000000001";
+  c.after(() => fs.rmSync(home, { recursive: true }));
+  fs.mkdirSync(path.join(home, "procs"));
+  const file = path.join(home, "procs", serial + ".json");
+  const holds = (pid, start) => fs.writeFileSync(file, JSON.stringify({ id: serial, holder: pid - 1, pid, start, key: "тайна", programs: [{ name: "holder", version: "ab" }, { name: "claude", version: "0.3.357" }] }));
+  const s = stand(), seen = [];
+  // скрипт машины исполняется по-настоящему: его вход — папка флота на диске
+  s.transport.call = ((call) => async (f) => (f.shell !== "bash" ? call(f) : { type: "reply", id: f.id, ok: true, result: { run: "r", state: "done", out: execFileSync("bash", ["-c", f.script], { env: { ...process.env, SB_HOME: home }, encoding: "utf8" }) } }))(s.transport.call);
+  // часы стенда стоят: настоящий процесс ждут по его событиям
+  const code = await s.t.run(async (t) => {
+    const x = await t.session({ name: "pr" });
+    s.push(x.callsign, { serial });
+    const look = async () => seen.push(await x.proc());
+    await t.step("процесс сессии", async () => {
+      holds(75, 1_798_866_273_000);
+      await look();
+      const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "claude"], { stdio: "ignore" });
+      await once(other, "spawn");
+      await look();
+      other.kill();
+      await once(other, "exit");
+      await look();
+      holds(140, 1_798_866_300_000);
+      await look();
+      fs.rmSync(file);
+      await look();
+    });
+  });
+  assert.equal(code, 0, s.out.join(" | "));
+  const was = { pid: 75, who: "claude 0.3.357, процесс 75, запущен 2027-01-02T05:04:33.000Z" };
+  assert.deepEqual(seen, [was, was, was, { pid: 140, who: "claude 0.3.357, процесс 140, запущен 2027-01-02T05:05:00.000Z" }, { who: "процесса нет" }]);
 });

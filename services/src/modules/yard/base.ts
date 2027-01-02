@@ -45,8 +45,6 @@ const SCHEMA = [
   // слова о деле n, кроме задач и ответов на поручения: те везут по их собственным записям. who — кому: номер сессии или имя её места; пусто — той, кто делает дело, кто бы это
   // ни был. Дошли — строки нет
   "CREATE TABLE IF NOT EXISTS says (id INTEGER PRIMARY KEY AUTOINCREMENT, n INTEGER NOT NULL, who TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL)",
-  // кто завёл дело — постоянным номером: by — подпись людям, а имя сессии меняется и достаётся другой
-  "CREATE TABLE IF NOT EXISTS authors (n INTEGER PRIMARY KEY, who TEXT NOT NULL)",
   // события: что и когда под этим ключом сказано в последний раз. Беда вернулась после сдачи — те же слова новы
   "CREATE TABLE IF NOT EXISTS events (key TEXT PRIMARY KEY, text TEXT NOT NULL, at INTEGER NOT NULL)",
   // события о правках, пришедшие посреди переезда: целиком и по порядку. Разобрали — строки нет
@@ -304,14 +302,13 @@ export const newCase = (c: Partial<Case> & Pick<Case, "title" | "by">, now: numb
   ...Object.fromEntries(Object.entries(c).filter(([, v]) => v !== undefined)) as typeof c, since: c.since ?? now, moved: now, rev: newId("y"),
 });
 /** Новое дело записями пачки: первая отдаёт его номер. */
-export function addOps(c: Parameters<typeof newCase>[0], o: { tasks?: Fresh[]; lines?: Edit["lines"]; author?: string }, now: number): Op[] {
+export function addOps(c: Parameters<typeof newCase>[0], o: { tasks?: Fresh[]; lines?: Edit["lines"] }, now: number): Op[] {
   const all = newCase(c, now);
   const keys = Object.keys(all), it = "(SELECT max(n) FROM cases)";
   return [
     [`INSERT INTO cases (${keys.join(", ")}) VALUES (${keys.map(() => "?").join(", ")}) RETURNING n`, ...Object.values(all).map(stored)],
     ...(o.lines ?? []).map((l): Op => [`INSERT INTO lines (n, at, by, text, sys) SELECT ${it}, ?, ?, ?, ?`, now, l.by, l.text, l.sys ? 1 : 0]),
     ...namedOps(all.links, now),
-    ...(o.author ? [[`INSERT INTO authors (n, who) SELECT ${it}, ?`, o.author] as Op] : []),
     ...(o.tasks ?? []).map((t): Op => { const [sql, , ...rest] = taskOp(0, t, now); return [sql.replace("VALUES (?,", `SELECT ${it},`).replace(") RETURNING", " RETURNING"), ...rest]; }),
   ];
 }
@@ -322,7 +319,7 @@ export async function add({ d }: Pick<Place, "d">, c: Parameters<typeof addOps>[
 }
 
 /** Слова о деле. Той, кто его делает: word — ведущей, человека и GitHub, его читают раньше, чем действуют; note — соседа, к сведению. stop — той, чью задачу сняли. news — вести
- *  самой сессии: ведущей, спросившей, ждущей; они дойдут и после конца дела. */
+ *  самой сессии: ведущей, спросившей, ждущей; они дойдут и после конца дела. who у неё — и тег цели: её ведущей, сводкой. */
 export type Say = { id: number; n: number; who: string; kind: "word" | "note" | "stop" | "news"; text: string; at: number; /** поручение n кончено, и его ещё могут вернуть */ back?: number };
 /** Везёт их проход; who — не сессия: говорить некому, и строку он снимет. */
 export const sayOp = (n: number, who: string, kind: Say["kind"], text: string, now: number): Op => ["INSERT INTO says (n, who, kind, text, at) VALUES (?, ?, ?, ?, ?)", n, who, kind, text, now];

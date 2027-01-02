@@ -35,10 +35,17 @@ export const branchOf = (g: Goal): Goal[] => [g, ...g.kids.flatMap(branchOf)];
 export const leadOf = (g: Goal): Goal => upward(g).find((x) => x.own.lead || !x.up)!;
 /** Ветка ведущей: её цель и всё под ней, до следующей ведущей. */
 export const underLead = (g: Goal): Goal[] => [g, ...g.kids.filter((k) => !k.own.lead).flatMap(underLead)];
-/** Постоянные сессии цели: ведущая зовётся её тегом, рука и приёмщица — как названо; ведущая бывает и рукой своей цели. */
-export const postsOf = (g: Goal): { who: "lead" | "worker" | "judge"; name: string }[] => [...(g.up && g.own.lead ? [{ who: "lead" as const, name: g.tag }] : []), ...(["worker", "judge"] as const).flatMap((who) => { const name = g.own[who]?.name; return name && !(g.own.lead && name === g.tag) ? [{ who, name }] : []; })];
+/** Кем постоянная сессия стоит у цели g. */
+export type Post = { g: Goal; who: "lead" | "worker" | "judge" };
+export const POST = { lead: "ведущая", worker: "своя рука", judge: "приёмщица" } as const;
+/** Постоянные сессии проекта по именам: ведущая зовётся тегом своей цели, рука и приёмщица — как названо. Сессия под именем одна: названа и ведущей, и рукой — стоит она ведущей. */
+export function postsOf({ of }: Pick<Tree, "of">): Map<string, Post> {
+  const at = (who: Post["who"]) => [...of.values()].flatMap((g): [string, Post][] => { const name = who === "lead" ? g.up && g.own.lead && g.tag : g.own[who]?.name; return name ? [[name, { g, who }]] : []; });
+  // одна рука у двух целей стоит у первой
+  return new Map([...at("judge").reverse(), ...at("worker").reverse(), ...at("lead")]);
+}
 /** Окна сжатия постоянных: имя → токены. Ведущая без своего живёт по окну проекта. */
-export const windowsOf = ({ of }: Pick<Tree, "of">): Record<string, number> => Object.fromEntries([...of.values()].flatMap((g) => postsOf(g).flatMap(({ who, name }) => { const at = g.own[who]?.compact ?? (who === "lead" ? undefined : PACK); return at ? [[name, at] as const] : []; })));
+export const windowsOf = (tree: Pick<Tree, "of">): Record<string, number> => Object.fromEntries([...postsOf(tree)].flatMap(([name, { g, who }]) => { const at = g.own[who]?.compact ?? (g.own.worker?.name === name ? g.own.worker.compact : undefined) ?? (who === "lead" ? undefined : PACK); return at ? [[name, at]] : []; }));
 /** Имя постоянной руки или приёмщицы, что служит и этой цели: у ближайшей вверх, кто его назвал, — но не выше своей ведущей. */
 export const ownName = (g: Goal, who: "worker" | "judge"): string | undefined => upward(g).find((x) => x.own[who]?.name || x.own.lead)?.own[who]?.name;
 /** Чьё это место: цель, которая на нём стоит или стоит над ним ближе всех. */
@@ -68,8 +75,9 @@ export function handFor(g: Goal, who: "worker" | "judge" | "lead", root: Pick<Sp
 export const tagsFor = (hand: SessionDef, ...goals: (Goal | undefined)[]): string[] | undefined => (hand.tags ? [...new Set([...hand.tags, ...goals.flatMap((g) => (g && g.up ? g.tag : []))])] : undefined);
 
 type Rows = { tag: string; place?: string | null; ready: ReadyLine[] };
-/** Строки «готово» дела, действуют они сейчас или нет: проект, цели сверху вниз, цель места правки, свои. */
+/** Строки «готово» дела, действуют они сейчас или нет: проект, цели сверху вниз, цель места правки, свои; у мелкого дела (only) — одни свои. */
 export function rowsOf(tree: Tree, c: Rows): Line[] {
+  if (c.ready.some((l) => l.only)) return c.ready;
   const g = tree.of.get(c.tag) ?? tree.top, seat = seatOf(tree, c.place ?? undefined), from = (x: Goal): Line[] => (x.own.ready ?? []).map((l) => ({ ...l, from: x.tag }));
   return [...upward(g).reverse().flatMap(from), ...(seat && !upward(g).includes(seat) ? from(seat) : []), ...c.ready];
 }

@@ -1,12 +1,13 @@
 // Работницы «Верфи» в списке сессий: имя называет дело, под корневой их держит одна папка, принявшая уходит. Здесь же мелочи первого дня, до переезда следующего проекта.
 // чьё: вопрос владельца 1 янв. 2027 — что делает куча сессий внизу списка, где у всех десяти имя «работник: весь проект» (y61); остальное — y20 и y36, нашла ведущая проекта.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { YardCase } from "@sb/protocol";
+import { ok, type YardCase, yardGet } from "@sb/protocol";
 import { records } from "../records.ts";
 import { drop, list } from "./clock/contract.ts";
+import { toolContent } from "./mcp/mcp.ts";
 import { basePassword, shopDb } from "../../test/workshop.ts";
 import { post, shop } from "../../test/yard-shop.ts";
-import { FILE, HOUR, MIN, moored, read, session, type Site, YURI } from "../../test/yard.ts";
+import { FILE, HOUR, MIN, moored, number, read, session, type Site, YURI } from "../../test/yard.ts";
 
 const R = "root@laptop", W = "site-y1@laptop", J = "site-y1-judge@laptop", H = "helper@laptop", FOLDER = "site-hands@laptop", CLEAN = { text: "0 блокеров", ask: "session" };
 afterEach(() => void vi.useRealTimers());
@@ -95,6 +96,39 @@ describe("мелочи первого дня", () => {
     await x.run(Date.now() + HOUR);
     await notes();
     expect(await at()).toBe(was);
+  });
+  // чьё: дело pmx6r0757-y85 — пять ведущих POE2 звали применение дважды: машина отправляла правку позже, чем служба читала файл
+  it("ведущая применяет сразу после правки: служба ждёт, пока машина отправит файл, и действует он; не ушёл или машина молчит — отказ словами, действует прежнее", async () => {
+    const x = await moored(), size = async () => JSON.parse((await x.db().all<{ json: string }>("SELECT json FROM def"))[0]!.json).pace?.size as number | undefined;
+    const apply = () => x.as(R, "yard.apply", { project: "site" }), def = (n: number, o: object = {}) => JSON.stringify({ project: "site", pace: { size: n }, ...o });
+    x.late.set("memory.send", async () => { x.repo.files[FILE] = def(3); });
+    expect([x.need<Said>(await apply()).notes, await size(), x.sent("memory.send").map((f) => f.to)]).toEqual([undefined, 3, [R]]);
+    x.late.clear();
+    // в git лежит новое, но не то, что правила ведущая: её правку проверка памяти не приняла
+    x.repo.files[FILE] = def(4);
+    const answer = x.s.state.answer, left = (...waits: string[]) => void (x.s.state.answer = (f) => (f.type === "memory.send" ? ok(f.id!, { waits }) : answer(f)));
+    left(FILE);
+    expect([await apply(), await size()]).toMatchObject([{ ok: false, error: "bad_yard", why: expect.stringContaining("твоя правка yard.json в git не ушла") }, 3]);
+    // не ушёл файл, который определение называет, — то же; посторонняя правка применению не мешает
+    x.repo.files[FILE] = def(5, { persist: "persist.md" }); x.repo.files["persist.md"] = "Работай";
+    left("persist.md");
+    expect([await apply(), await size()]).toMatchObject([{ ok: false, error: "bad_yard", why: expect.stringContaining("твоя правка persist.md в git не ушла") }, 3]);
+    left("memory/plan.md");
+    expect([(await apply()).ok, await size()]).toEqual([true, 5]);
+    x.s.state.answer = answer;
+    x.broken.set("memory.send", "связи нет");
+    x.repo.files[FILE] = def(6);
+    expect([await apply(), await size()]).toMatchObject([{ ok: false, error: "bad_yard", why: expect.stringMatching(/машина не сказала.*связи нет.*повтори yard_apply/) }, 5]);
+    // человек копии памяти не держит: ждать некого
+    expect([(await x.apply()).ok, await size()]).toEqual([true, 6]);
+  });
+  // чьё: дело pmx6r0757-y85 — у POE2 175 чисел из 248 были ничьими и выглядели живыми
+  it("числа без цели ответ считает и называет первые; у каждого есть цель — молчит", async () => {
+    const x = await moored(), stray = async (numbers: object) => { x.repo.files[FILE] = JSON.stringify({ project: "site", numbers }); return x.need<Said>(await x.apply()).notes?.find((n) => n.sign === "без цели")?.text; };
+    const many = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`n${i + 1}`, number()]));
+    expect(await stray({ own: number({ tag: "project" }), ...many(7) })).toContain("чисел без цели: 7 из 8 — n1, n2, n3, n4, n5 и другие.");
+    expect(await stray({ own: number({ tag: "project" }), ...many(2) })).toContain("2 из 3 — n1, n2.");
+    expect(await stray({ own: number({ tag: "project" }) })).toBeUndefined();
   });
   // чьё: совет 1 янв. 2027, Opus — применение оборвалось, едва записав определение: правил часов нет, а повтор того же файла их не ставил
   it("определение записано, а до часов дело не дошло: повтор того же файла ставит и проход, и команду срока", async () => {
@@ -191,13 +225,13 @@ describe("мелочи первого дня", () => {
     await x.run();
     expect([(await x.get(id)).who, (await x.get(own)).who]).toEqual([`${id}@laptop`, W]);
   });
-  it("слово о сданном деле: кто вправе дать работу, тому сказано как; прочим — что решит ведущая", async () => {
+  it("слово о сданном деле: сказано, кто его услышит и как дать работу", async () => {
     const x = await moored({ ready: [CLEAN], tags: [{ name: "road", lead: {} }] }, [session(H, 6)]), id = await x.does(R, { do: "case", title: "Забор", tag: "road" });
     await x.run();
     await x.does(W, { do: "done", ticket: id, links: [] });
     await x.run();
     const note = async (who: string) => x.need<Said>(await x.act(who, { do: "say", ticket: id, line: "столб шатается" })).notes?.find((n) => n.sign === "некому")?.text;
-    expect([await note(H), await note(R)]).toEqual([expect.stringMatching(/услышит ведущая, и нужна ли работа, решит она$/), expect.stringContaining('do "task" с ticket')]);
+    expect([await note(H), await note(R)]).toEqual([expect.stringMatching(/услышит ведущая.*do "task" с ticket$/), expect.stringContaining('do "task" с ticket')]);
   });
   it("в чтении цели следующие по порядку стоят раньше отложенных, и без полей они тоже видны", async () => {
     const x = await moored({ pace: { size: 1 } }), ids: string[] = [];
@@ -250,5 +284,39 @@ describe("дело с длинной историей", () => {
     expect(text.length).toBeLessThan(LONG);
     expect(text).toContain(machine.slice(-15_000));
     expect(text).toMatch(new RegExp(`ещё \\d+ знаков, — yard_get \\{ticket: "${id}", full: true\\}`));
+  });
+});
+
+// чьё: замер ведущей 2 янв. 2027 — у POE2 560 дел, и полный ответ в 170 тысяч знаков не влезал в разговор: пять отказов за двадцать минут
+describe("все дела проекта", () => {
+  /** Ответ сессии, как его отдаёт сервер инструментов; room — предел программы в байтах, без него — в знаках. */
+  const told = async (x: Site, o: object, room?: number) => { const [part] = toolContent(x.need(await x.as(R, "yard.get", o)), yardGet, { type: "yard.get" }, room), { text } = part as { text: string }; return { text, ...(JSON.parse(text) as { cut?: boolean; cases: { id: string }[] }) }; };
+  /** Страница за страницей до конца; between — что случилось после первой. */
+  const walk = async (x: Site, o: object, room?: number, between?: () => Promise<unknown>) => {
+    const seen: string[] = [];
+    for (let full: string | true = true, n = 1; ; n++) {
+      const { text, cut, cases } = await told(x, { ...o, full }, room);
+      expect(room ? new TextEncoder().encode(JSON.stringify(text)).length : text.length).toBeLessThanOrEqual(room ?? 50_000);
+      seen.push(...cases.map((c) => c.id));
+      if (!cut) return { seen, pages: n };
+      full = cases.at(-1)!.id;
+      if (n === 1) await between?.();
+    }
+  };
+  it.each([["Claude Code", undefined], ["программа с пределом в 10 тысяч байт", 10_000]])("560 дел читаются по странице за вызов, ни одно не пропущено, хотя прочитанное кончается по ходу — %s", async (_, room) => {
+    const x = await moored({ tags: [{ name: "road", lead: {} }, { name: "pit", lead: {} }] }), first = await x.does(R, { do: "case", title: "Герой стоит у двери", tag: "road" }), d = x.db();
+    const [row] = await d.all<Record<string, string | number | null>>("SELECT * FROM cases WHERE n = 1"), names = Object.keys(row!).filter((k) => !["n", "title", "tag"].includes(k)).join(", ");
+    await d.run(`WITH RECURSIVE k(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM k WHERE i < 560) INSERT INTO cases (n, title, tag, ${names}) SELECT i, 'Герой обходит столб и снова встаёт у двери арены, замер ' || i, iif(i % 2, 'road', 'pit'), ${names} FROM k, cases WHERE cases.n = 1`);
+    const ids = Array.from({ length: 560 }, (_, i) => `site-y${i + 1}`), whole = await walk(x, {}, room, async () => x.need(await x.act(R, { do: "drop", ticket: first, line: "не нужно" })));
+    expect([whole.seen, whole.pages > 1]).toEqual([ids, true]);
+    expect((await walk(x, { tag: "pit" }, room)).seen).toEqual(ids.filter((_, i) => i % 2));
+  });
+  it("в строке — номер, цель, состояние, кто держит и заголовок; продолжают номером дела; странице, и снятой от имени сессии, — её ответ", async () => {
+    const x = await moored(), id = await x.does(R, { do: "case", title: "Забор" });
+    await x.run();
+    expect((await told(x, { full: true })).cases).toEqual([{ id, tag: "project", title: "Забор", state: "go", who: W }]);
+    expect((await told(x, { full: id })).cases).toEqual([]);
+    expect(await x.as(R, "yard.get", { full: "дальше" })).toMatchObject({ ok: false, error: "bad_input" });
+    expect(x.need<{ page?: object }>(await x.as(R, "yard.get", { page: true })).page).toBeDefined();
   });
 });

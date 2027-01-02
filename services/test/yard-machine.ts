@@ -146,6 +146,8 @@ export function machine(state: { sessions: SessionRow[] }, { root, fault }: { ro
           if (f.type === "session.remove") { inbox.delete(s.serial); show(state.sessions.filter((r) => r.serial !== s.serial)); } else if (s.state !== "stopped") set(s.serial, { state: "stopped", halt: { why: "stop", by: f.from! } });
           return ok(id, {});
         }
+        // копия памяти сессии: её правка ушла в ветку
+        case "memory.send": return ok(id, { waits: [] });
         default: return ok(id, {});
       }
     },

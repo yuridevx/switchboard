@@ -2,7 +2,7 @@
 // стопка тикета, строка истории флота, «держатель ушёл». Стрелка одна: основа ← побудка ← доски.
 // Схему существующих таблиц (def, tickets, lines, facts, came, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
-import { bySerial, actingDef, changedWhat, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, prOf, Refusal, roleOf, type SessionRow, termMs, utcOf, utcWord, WorkshopDef, type WsOutcome, type WsPause, type WsState, type WsTerm, type WsWhen } from "@sb/protocol";
+import { bySerial, actingDef, caseId, caseOf, changedWhat, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, prOf, Refusal, roleOf, type SessionRow, termMs, utcOf, utcWord, WorkshopDef, type WsOutcome, type WsPause, type WsState, type WsTerm, type WsWhen } from "@sb/protocol";
 import { changed, type Ctx, type Env, outside, type Outside } from "../../env.ts";
 import { peopleIn, projectFor, sessionsOf } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
@@ -132,12 +132,12 @@ export const saved = (env: Env, fleet: string, project: string): Promise<{ def: 
 export const FREE_DUE = "— у свободного ";
 /** Последняя строка тикета, который переехал на Верфь: за нею — номер дела. */
 export const MOVED = "закрыл: снято — переехало: ";
-/** Своё определение проекта, который живёт на мастерской; нет его — null. Проект на Верфи — отказ с именем её инструментов, а назван тикет — и с номером дела, которым он стал.
+/** Своё определение проекта, который живёт на мастерской; нет его — null. Проект на Верфи — отказ с именем её инструментов, а назван тикет — и с номером дела, которым он стал; назвали дело — с вызовом, который его откроет.
  *  Модель спрашивают всегда: определение лежит здесь и посреди переезда, а работать по нему уже нельзя. */
 export async function ownDef(env: Env, fleet: string, project: string, ticket?: string): Promise<{ def: WorkshopDef; row: Applied } | null> {
   const mine = here(env, fleet, project, NAME, async () => {
-    const to = ticket && (await db(env, fleet, project).first<{ text: string }>("SELECT text FROM lines WHERE n = ? AND substr(text, 1, ?) = ?", parse(ticket).n, MOVED.length, MOVED))?.text.slice(MOVED.length);
-    return `проект ${project} — на Верфи: вместо досок yard_get и yard_do. ${to ? `${ticket} теперь ${to}` : 'Прежний тикет — yard_get {ticket: "w41"}: он стал делом'}`;
+    const deed = ticket ? caseOf(ticket) : undefined, to = ticket && !deed && (await db(env, fleet, project).first<{ text: string }>("SELECT text FROM lines WHERE n = ? AND substr(text, 1, ?) = ?", parse(ticket).n, MOVED.length, MOVED))?.text.slice(MOVED.length);
+    return `проект ${project} — на Верфи: вместо досок yard_get и yard_do. ${deed ? `Дело открывает yard_get {ticket: "${caseId(deed.project ?? project, deed.n)}"}` : to ? `${ticket} теперь ${to}` : 'Прежний тикет — yard_get {ticket: "w41"}: он стал делом'}`;
   });
   return (await Promise.all([saved(env, fleet, project), mine]))[0];
 }
@@ -316,8 +316,13 @@ export const deskOf = ({ def }: Pick<Shop, "def">, role = ""): string | undefine
 /** Записи проекта из запроса. */
 export const placeIn = (ctx: Ctx, project: string): Place => placeOf(ctx.env, outside(ctx), ctx.fleet, project, ctx.trace, (work) => ctx.after(work));
 export const shop = async (ctx: Ctx, named?: string): Promise<string> => (await projectFor(ctx, named)).id;
-/** Проект запроса о тикете: названный, из полного номера, а у короткого — проект сессии. */
-export const shopOfTicket = (ctx: Ctx, named?: string, ticket?: string): Promise<string> => shop(ctx, named ?? (ticket === undefined || SHORT.test(ticket) ? undefined : parse(ticket).project));
+/** Проект запроса о тикете: названный, из полного номера, а у короткого — проект сессии. Назвали номер дела — сперва модель проекта: на Верфи отказ говорит, чем его открыть. */
+export async function shopOfTicket(ctx: Ctx, named?: string, ticket?: string): Promise<string> {
+  const deed = ticket === undefined ? undefined : caseOf(ticket);
+  const project = await shop(ctx, named ?? (deed ? deed.project : ticket === undefined || SHORT.test(ticket) ? undefined : parse(ticket).project));
+  if (deed) await ownDef(ctx.env, ctx.fleet, project, ticket);
+  return project;
+}
 /** Проход мастерской идёт раз в десять минут — с применения определения либо с первого нового тикета. */
 export const watched = (p: Place) => ensure(p.env, p.fleet, { id: standTimer(p.project), kind: STAND, every: STAND_MS, input: { project: p.project } });
 /** Команда срока тикета: спрашивается своим правилом часов, пока срок стоит. */

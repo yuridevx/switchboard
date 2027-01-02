@@ -203,6 +203,22 @@ describe("запись сессии уходит в ветку и приходи
     expect(a.letters()[0]).toContain("- общая · fleet/notes.txt: правка в общей папке флота");
   });
 
+  // чьё: дело pmx6r0757-y85 — применение определения читало файл из git раньше, чем машина отправила правку
+  it("служба просит отправить правку посреди хода: ответ приходит, когда она в ветке; не принятую проверкой ответ называет; копия чистая — называть нечего", async () => {
+    const st = await machine(), a = await open(st, "a"), ask = () => st.request("memory.send", { to: a.cs }, ".work");
+    await a.turn("поправь определение");
+    expect(await ask()).toMatchObject({ ok: true, result: { waits: [] } });
+    // правку сделал инструмент, чей вызов ещё идёт: своей записи она пока не начала
+    writeFileSync(join(a.dir, "site", "yard.json"), '{"project":"site"}');
+    expect([await ask(), inBranch("site/yard.json")]).toMatchObject([{ ok: true, result: { waits: [] } }, '{"project":"site"}']);
+    const was = tip();
+    writeFileSync(join(a.dir, "site", "memory", "bare.md"), BARE);
+    writeFileSync(join(a.dir, "site", "yard.json"), '{"project":"site","tags":[]}');
+    for (const time of ["первая просьба", "повтор"]) expect(await ask(), time).toMatchObject({ ok: true, result: { waits: ["site/memory/bare.md", "site/yard.json"] } });
+    expect(tip()).toBe(was);
+    await until(() => a.letters().length === 1, "отказ у автора");
+  });
+
   it("запись идёт и в конце хода: файл изменён инструментом без общего рода", async () => {
     const st = await machine();
     const a = await open(st, "a");

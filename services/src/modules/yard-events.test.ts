@@ -127,11 +127,14 @@ describe("что видит сессия", () => {
     x.repo.files["workshop.json"] = JSON.stringify(DEF);
     x.need(await x.s.ask("workshop.apply", { project: "site" }));
     expect(await names(x)).toEqual(["board_do", "board_get", "book_get", "panel_get", "role_knock", "workshop_apply", "workshop_get", "workshop_pause", "yard_apply"]);
-    const mine = (await rpc(x, "initialize")).headers.get("mcp-session-id")!, call = () => rpc(x, "tools/call", { name: "board_get", arguments: {} }, { accept: "application/json, text/event-stream", "mcp-session-id": mine });
+    const mine = (await rpc(x, "initialize")).headers.get("mcp-session-id")!, call = (args = {}) => rpc(x, "tools/call", { name: "board_get", arguments: args }, { accept: "application/json, text/event-stream", "mcp-session-id": mine });
     expect((await call()).headers.get("content-type")).toContain("application/json");
     x.need(await x.apply({ move: true }));
-    const after = await call();
-    expect([after.headers.get("content-type"), await after.text()]).toEqual(["text/event-stream", expect.stringMatching(/tools\/list_changed[^]*yard_get и yard_do/)]);
+    // с номером дела — тоже: факт 2 янв. 2027, на «тикета нет» список не приходил, и давняя сессия инструментов Верфи не видела
+    for (const args of [{}, { ticket: "site-y1" }]) {
+      const after = await call(args);
+      expect([after.headers.get("content-type"), await after.text()]).toEqual(["text/event-stream", expect.stringMatching(/tools\/list_changed[^]*yard_get и yard_do/)]);
+    }
     expect(await names(x)).toEqual(["workshop_apply", "yard_apply", "yard_do", "yard_get"]);
     expect((await (await rpc(x, "initialize")).json<Tools>()).result.instructions).toBe(YARD_RULES);
   });

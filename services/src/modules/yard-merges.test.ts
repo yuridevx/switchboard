@@ -135,7 +135,9 @@ describe("сказано дважды, слито, ждут слитого", () 
     x.m.read.length = 0;
     x.need(await merges(x, dup, main, G));
     await x.run();
-    const lead = read(x, "fight@laptop"), worker = read(x);
+    const worker = read(x);
+    await x.run(Date.now() + 31 * MIN);
+    const lead = read(x, "fight@laptop");
     expect([lead.split(`слито ${dup} «Дверь скрипит» — одна причина`).length, worker]).toEqual([2, expect.stringMatching(/петля ржавая[^]*строка журнала/)]);
     expect((await x.get(main)).state).toBe("go");
     // ведущая слила сама — говорить ей не о чем

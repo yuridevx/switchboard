@@ -182,7 +182,7 @@ function save(name: string, text: string) {
 async function dropSession({ callsign: to, state, spec: { project } }: SessionRow) {
   let yard = false;
   const roles = project ? (await act(workshopGet, { project }, (e) => (yard = onYard(e)) || (e instanceof CallError && e.word === "no_workshop")))?.def.roles : undefined, role = roles && roleOf(roles, to), turn = inTurn(state);
-  const goal = yard ? (await act(yardGet, { project, full: true }))?.page?.goals.find((g) => g.up && g.lead === to) : undefined;
+  const goal = yard ? (await act(yardGet, { project, page: true }))?.page?.goals.find((g) => g.up && g.lead === to) : undefined;
   const worker = role ? `Это работник роли «${roles[role].title}». Убранного мастерская откроет снова, когда придёт работа или поправят роли.` : goal && `Это ведущая цели «${goal.title}». Убранную Верфь откроет снова.`;
   if (worker && state !== "stopped") return confirmDanger({
     title: `Остановить ${to}?`, body: `${worker} ${goal ? "Остановленная стоит, пока вы её" : "Остановленный стоит, пока вы его"} не запустите.${turn ? " Идущий ход прервётся." : ""}`,

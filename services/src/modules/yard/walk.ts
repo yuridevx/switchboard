@@ -5,7 +5,7 @@ import { answerOp, BARE, type Case, cut, deedOf, dueText, type Edit, type Fresh,
 import { answered, askOf, isWork, keyOf, type Line, next, opened, refused, SAID, saidOf, sentAt, stemOf, type Tell } from "./flow.ts";
 import type { Op } from "../../records.ts";
 import type { Tree } from "./tree.ts";
-import { caseSays, loadOf, numberSays, ownOf, type World } from "./world.ts";
+import { caseSays, handsOf, loadOf, numberSays, ownFree, type World } from "./world.ts";
 
 /** Дальше стольких ходов подряд дело не идёт: строк у него меньше. */
 const MOVES = 60;
@@ -56,9 +56,8 @@ export function walk(w: World, f: Full, plan: Plan): Edit {
       else if (a.kind === "human") give({ kind: "ask", row: keyOf(l), who: "human", text: l.text });
       else {
         // дело она уже читала: следующую строку того же ответчика принимает та же сессия; нет её — постоянная приёмщица, но не та, что делала. Занята другим делом или новых сейчас не открывают — строка ждёт
-        const own = l.ask === "session" ? ownOf(w, c, "judge")?.serial : undefined, who = f.tasks.findLast((t) => t.kind === "judge" && askOf(t.row!) === l.ask && !!t.who && !!bySerial(w.sessions, t.who))?.who ?? (own && !f.tasks.some((t) => isWork(t) && t.who === own) ? own : null);
-        if (who ? plan.held.has(who) : loadOf(w, goalOf(tree, c.tag)) !== undefined) break;
-        if (who) plan.held.add(who);
+        const did = (who: string | null) => f.tasks.some((t) => isWork(t) && t.who === who), was = f.tasks.findLast((t) => t.kind === "judge" && askOf(t.row!) === l.ask && !!bySerial(w.sessions, t.who) && !did(t.who)), who = was?.who ?? (l.ask === "session" ? ownFree(w, f, "judge") : undefined) ?? null;
+        if (who ? handsOf(w, f).has(who) : !c.urgent && loadOf(w, goalOf(tree, c.tag)) !== undefined) break;
         give({ kind: "judge", row: keyOf(l), who, text: l.text });
       }
     } else if (move.do === "due" || move.do === "lapse") {

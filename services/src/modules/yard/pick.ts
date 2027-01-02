@@ -4,7 +4,7 @@
 import { type Goal, sizeOf, type Tree, upward } from "./tree.ts";
 
 /** Дело, которому нужна задача работнику. human — его завёл или о нём просил человек; again — его строка сказала «нет»; for — цели дел, которые его ждут. */
-export type Want = { n: number; tag: string; since: number; urgent?: boolean; human?: boolean; again?: boolean; for?: string[]; /** чьё оно: названной — named, ей и места в пределе не нужно, — или той, что его уже делала; занята — ждёт её */ who?: string; named?: true; own?: string };
+export type Want = { n: number; tag: string; since: number; urgent?: boolean; human?: boolean; again?: boolean; for?: string[]; /** чьё оно: названной — named, ей и места в пределе не нужно, — или той, что его уже делала; занята — ждёт её */ who?: string; named?: true; own?: string; /** прервано у неё же словами ведущей: начатое идёт сразу, что бы ещё ни было у неё в руках */ on?: true };
 /** Красное число без своего дела. place — где его чинят, holds — сколько целей держит это место. */
 export type Red = { number: string; part?: string; tag: string; urgent?: boolean; place?: string; holds: number; own?: string };
 /** crowded — место числа уже чинят ради другой цели, вот её тег: дело встанет отложенным. to — чьими руками; пусто — придёт новая. */
@@ -19,7 +19,7 @@ export function lineUp({ top }: Tree, taken: (g: Goal) => boolean): Goal[] {
 }
 
 /** Очередь за руками и те, кому рука нашлась сейчас. busy — сколько рук занято в самой цели; mending — какие места чинят и ради чьей цели; held — у кого дело в руках: второго не дают.
- *  own у дела и числа — постоянная рука места: берёт первой, а занята — приходит новая; shut — новых здесь сейчас не открывают. */
+ *  own у дела и числа — постоянная рука места: берёт первой, а занята — приходит новая; shut — новых здесь сейчас не открывают, кроме как на срочное. */
 export function pick(tree: Tree, taken: (g: Goal) => boolean, busy: ReadonlyMap<string, number>, mending: ReadonlyMap<string, string>, wants: Want[], reds: Red[], held: ReadonlySet<string> = new Set(), shut: (g: Goal) => boolean = () => false): { queue: Slot[]; now: Slot[] } {
   const at = new Map(lineUp(tree, taken).map((g, i) => [g.tag, i])), seat = (tag: string) => at.get(tag) ?? 0;
   const key = (s: Slot): number[] => (s.want
@@ -29,8 +29,8 @@ export function pick(tree: Tree, taken: (g: Goal) => boolean, busy: ReadonlyMap<
   const used = new Map<string, number>(), full = new Set(held), places = new Map(mending), now: Slot[] = [], goal = (tag: string) => tree.of.get(tag) ?? tree.top, take = (g: Goal, n: number) => { for (const x of upward(g)) used.set(x.tag, (used.get(x.tag) ?? 0) + n); }, room = (g: Goal) => upward(g).every((x) => (used.get(x.tag) ?? 0) < sizeOf(x));
   for (const [tag, n] of busy) take(goal(tag), n);
   for (const s of queue) {
-    const { tag, own } = s.want ?? s.red, g = goal(tag), place = s.red?.place, other = place === undefined ? undefined : places.get(place), to = s.want?.who ?? (own && !full.has(own) ? own : undefined);
-    if ((!s.want?.named && !room(g)) || (to ? full.has(to) : shut(g))) continue;
+    const { tag, own, urgent } = s.want ?? s.red, g = goal(tag), place = s.red?.place, other = place === undefined ? undefined : places.get(place), to = s.want?.who ?? (own && !full.has(own) ? own : undefined);
+    if (!s.want?.on && ((!s.want?.named && !room(g)) || (to ? full.has(to) : !urgent && shut(g)))) continue;
     // отложенное дело руки не занимает: она идёт к следующему
     if (s.red && other !== undefined && other !== s.red.tag) { now.push({ red: s.red, crowded: other }); continue; }
     now.push(to ? { ...s, to } : s);

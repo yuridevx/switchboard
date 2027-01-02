@@ -42,12 +42,9 @@ function meIn({ ctx, y, sessions }: Pick<Call, "ctx" | "y" | "sessions">): Me {
   if (!ours(y, row)) throw new Refusal("forbidden", `сессия ${addr} — не из проекта ${y.project}`);
   return { addr, human: false, who: row.serial };
 }
-/** Ведёт ли вызвавший дело: ведущая цели, места правки или любой цели выше; человек — всегда, и словом, которое привела сессия. */
+/** Ведёт ли вызвавший дело: ведущая цели, места правки или любой цели выше; человек — всегда, и словом, которое привела сессия. Её слово
+ *  читают раньше, чем действуют, соседское — к сведению; прав это не даёт: править, снять и передать дело может любая сессия проекта. */
 const leads = ({ y, me, lead, spoke }: Call, c: Pick<Case, "tag" | "place">): boolean => me.human || !!spoke || [...upward(goalOf(y.tree, c.tag)), ...(c.place ? upward(seatOf(y.tree, c.place) ?? y.tree.top) : [])].some((g) => lead(g)?.serial === me.who);
-async function mayLead(c: Call, f: Full, what: string): Promise<void> {
-  if (leads(c, f.c) || (!f.tasks.length && (await c.y.d.first("SELECT 1 FROM authors WHERE n = ? AND who = ?", f.c.n, c.me.who)))) return;
-  throw new Refusal("not_yours", `${what} дело ${caseId(c.y.project, f.c.n)} может ведущая цели или места, те, что выше, и человек (его слово — word), а завёвшая — пока его не начали. Остальные дописывают: do "say"`);
-}
 async function load(c: Call, id: string): Promise<Full> {
   const { y } = c, at = caseOf(id);
   if (!at || (at.project && at.project !== y.project)) throw new Refusal("no_ticket", `дела ${id} в проекте ${y.project} нет: номер дела — y41`);
@@ -97,11 +94,18 @@ function overheard(c: Call, f: Full, text: string, anew = false): { ops: Op[]; s
 /** Кому, кроме вызвавшей, знать, что человек сказал о вопросе q: спросившей, а о вопросе дела — и нынешней ведущей: прежнюю могла сменить другая, а дело — перейти другой цели. */
 const askers = (c: Call, f: Full, q: Task): string[] => [...new Set([q.by, f.c.tag === null ? YARD : leadOf(c, f) ?? YARD])].filter((who) => who !== YARD && who !== c.me.who);
 const RESOLVE = (k?: number) => `Это был ответ — сдай его: do "done", question: ${k ?? "номер из yard_get"}, word; не ответ — реши сама`;
+/** Сказать о чужой правке дела f: what — что и почему. Давшей поручение — сейчас; ведущей цели — поводом ближайшей сводки: сотню правок она прочтёт одним письмом; tags — чьи цели это задело. more — и
+ *  той, кто дело делает или принимает, с этими подробностями; ожидание себе и вопрос человеку держит сама давшая. Себе не говорят. */
+function spread({ y, me, now, lead }: Call, f: Full, what: string, more?: string, tags = [f.c.tag]): Op[] {
+  const { n, tag, asker, title } = f.c, text = `${caseId(y.project, n)} «${title}»: ${me.addr} — ${what}`, alone = tag === null && (f.tasks.findLast(isWork)?.who ?? asker) === asker;
+  const bosses = tag === null ? [[asker, asker] as const] : tags.map((t) => { const g = goalOf(y.tree, t); return [lead(g)?.serial, g.tag] as const; });
+  return [...(more === undefined || alone ? [] : wordOps(y, f, "word", text + more, now, { by: me.who })), ...[...new Map(bosses)].flatMap(([who, to]) => (who === me.who || !to ? [] : [sayOp(n, to, "news", text, now)]))];
+}
 /** Снять у дела f всё открытое — задачу, приёмку, вопрос человеку, — и сказать тем, у кого оно: иначе доделывали бы впустую, а спросившая ждала бы ответа. line — почему снято; text — слова тем, кто
- *  держит; instead — чем заменён вопрос. Сессия ещё открывается — её узнают по месту. heir — кто делает дальше: ему придёт новая. */
+ *  держит; instead — чем заменён вопрос. Сессия ещё открывается — её узнают по месту. heir — кто делает дальше: ему придёт новая. Давшей поручение скажут о нём самом. */
 const lift = (c: Call, f: Full, line: string | null, text: string, { heir, instead = text, end = "lost" }: { heir?: string | null; instead?: string; end?: "lost" | "done" } = {}): Op[] =>
-  f.tasks.flatMap((t) => (t.over !== null ? [] : [overOp(t.k, end, line, c.now), ...(t.kind === "ask" ? (t.row || t.by === c.me.who ? [] : [sayOp(f.c.n, t.by, "news", `Вопрос человеку «${t.text}» снят. ${instead}`, c.now)])
-    : t.who !== c.me.who && t.who !== heir ? [sayOp(f.c.n, t.who ?? seatName(c.y.project, f, t), "stop", text, c.now)] : [])]));
+  f.tasks.flatMap((t) => (t.over !== null ? [] : [overOp(t.k, end, line, c.now), ...(t.kind === "ask" ? (t.row || t.by === c.me.who || (f.c.tag === null && t.by === f.c.asker) ? [] : [sayOp(f.c.n, t.by, "news", `Вопрос человеку «${t.text}» снят. ${instead}`, c.now)])
+    : t.who !== c.me.who && t.who !== heir && !(f.c.tag === null && t.who === f.c.asker) ? [sayOp(f.c.n, t.who ?? seatName(c.y.project, f, t), "stop", text, c.now)] : [])]));
 /** Сдано: замысел или работа, и сейчас дела не делает никто — его принимают, о нём спросили, оно ждёт рук или стоит под присмотром. */
 const handed = (f: Full): boolean => !isWork(opened(f)) && lastWork(f)?.end === "done";
 /** Вернуть дело в работу словами words: открытое у него снято (off), круги считают заново. who — кому: прежней названной больше нет — работнику. */
@@ -120,14 +124,12 @@ function silenced(c: Call, f: Full, into: Full): { who?: string; text: string } 
   return q && said ? { who: q.by === YARD ? leadOf(c, into) : q.by, text: `${caseId(c.y.project, into.c.n)} «${into.c.title}»: о влитом «${f.c.title}» человек сказал «${cut(said)}», поэтому и вопрос «${q.text}» сам собою теперь не решится. ${RESOLVE(q.k)}` } : undefined;
 }
 
-/** Кому дают задачу: сессии проекта, которая работает или уложена самой Верфью, не ведущей. */
+/** Кому дают задачу: сессии проекта, которая работает или уложена самой Верфью, — ведущей тоже. */
 function doer(c: Call, to: string): string {
   const row = c.sessions.find((s) => s.callsign === to);
   if (kindOf(to) !== "session") throw bad(`to — позывной сессии проекта${c.i.do === "task" ? " или human" : ""}: ${to} — не он`);
   if (!ours(c.y, row)) throw new Refusal("not_given", `${to}: такой сессии в проекте нет`);
   if (row.fresh ?? (row.state === "stopped" ? held(row) : !takesMessages(row.state))) throw new Refusal("not_given", `${to}: ${row.fresh ? "это папка" : row.state === "failed" ? "она упала" : "она остановлена"}`);
-  const led = [c.y.tree.top, ...c.y.tree.of.values()].find((g) => (g === c.y.tree.top || g.own.lead) && c.lead(g)?.serial === row.serial);
-  if (led) throw new Refusal("not_given", `${to} ведёт цель «${led.tag}», задач она не берёт: заведи дело в её цели — do "case", tag: "${led.tag}"`);
   return row.serial;
 }
 /** Строки «готово»: ответчик должен существовать; у числа открытое дело одно. */
@@ -172,19 +174,19 @@ const one = (y: Yard, n: number) => new Refusal("same_number", `об этом ч
 const leadOf = (c: Call, f: Full): string | undefined => c.lead(goalOf(c.y.tree, f.c.tag))?.serial;
 /** Слово о деле, которое никто не делает, работой само не станет: сказавшая это знает. У кого в деле своя задача, у кого оно — ожидание себе или вопрос, тем говорить незачем. */
 function unheard(c: Call, f: Full): NonNullable<Answer["notes"]> {
-  const { tag, over, asker } = f.c, last = f.tasks.findLast(isWork)?.who, boss = tag === null ? asker : leadOf(c, f), hers = boss && boss !== c.me.who, gives = tag === null ? c.me.human || asker === c.me.who : leads(c, f.c);
+  const { tag, over, asker } = f.c, last = f.tasks.findLast(isWork)?.who, boss = tag === null ? asker : leadOf(c, f), hers = boss && boss !== c.me.who;
   if (mine(c, f) || (tag === null && (!last || last === asker)) || !idle(c.y.tree, f, c.now)) return [];
-  return [{ sign: "некому", text: `${over === null ? "делать дело сейчас некому" : "дело кончено"}: ${hers ? `слово услышит ${tag === null ? "давшая" : "ведущая"}` : "слова не услышит никто"}${over !== null && tag !== null ? '. Нужна работа — заведи дело: do "case"' : gives ? '. Нужна работа — скажи, что сделать: do "task" с ticket' : hers ? ", и нужна ли работа, решит она" : ""}` }];
+  return [{ sign: "некому", text: `${over === null ? "делать дело сейчас некому" : "дело кончено"}: ${hers ? `слово услышит ${tag === null ? "давшая" : "ведущая"}` : "слова не услышит никто"}${over !== null && tag !== null ? '. Нужна работа — заведи дело: do "case"' : '. Нужна работа — скажи, что сделать: do "task" с ticket'}` }];
 }
 
 /** Дубль f отдаёт делу into своё: строки, ссылки, части для машин, хронологию, место, срочность, просьбу человека и его слова, час, раньше которого не начинать; кто делает основное, для дубля —
- *  пришедшая. Сданное — его как раз принимают, о нём спросили человека, оно под присмотром — возвращается в работу сразу: беда та же — значит, её ещё чинить, и круги считают заново. Слить
- *  своё вправе и та, кто основного не ведёт, — его ведущая узнаёт об этом. */
+ *  пришедшая. Сданное — его как раз принимают, о нём спросили человека, оно под присмотром — возвращается в работу сразу: беда та же — значит, её ещё чинить, и круги считают заново. Ведущая
+ *  основного узнаёт об этом. */
 async function merged(c: Call, f: Full, into: Full, why: string): Promise<Op[]> {
-  const { i, y, me, now } = c, { c: old } = into, { n } = old, id = caseId(y.project, f.c.n), head = `${caseId(y.project, n)} «${old.title}»: ${me.addr} — `, lead = leadOf(c, into), rows = (x: Case) => rowsOf(y.tree, { ...x, tag: x.tag! }), same = (l: ReadyLine) => [l.ask, l.text, l.plan, l.code].join();
+  const { i, y, me, now } = c, { c: old } = into, { n } = old, id = caseId(y.project, f.c.n), head = `${caseId(y.project, n)} «${old.title}»: ${me.addr} — `, rows = (x: Case) => rowsOf(y.tree, { ...x, tag: x.tag! }), same = (l: ReadyLine) => [l.ask, l.text, l.plan, l.code].join();
   // своё дубль отдаёт целиком; строки его цели и места — тоже условия, по которым его приняли бы: их — когда у основного таких нет и от его цели. Число цели своим делу не станет: оно
-  // заняло бы его у всех
-  const [own, all] = [old.ready, rows(old)].map((x) => new Set(x.map(same))), ready = await ringless(c, [...old.ready, ...rows(f.c).flatMap(({ from, ...l }) => ((from ? all : own)!.has(same(l)) || (from && askerOf(l.ask).kind === "number") ? [] : [l]))], n, f.c.n), more = ready.filter((l) => !old.ready.includes(l));
+  // заняло бы его у всех. Мелким (only) основное от мелкого дубля не становится
+  const [own, all] = [old.ready, rows(old)].map((x) => new Set(x.map(same))), ready = await ringless(c, [...old.ready, ...rows(f.c).flatMap(({ from, only: _, ...l }) => ((from ? all : own)!.has(same(l)) || (from && askerOf(l.ask).kind === "number") ? [] : [l]))], n, f.c.n), more = ready.filter((l) => !old.ready.includes(l));
   const past = kept(await pastOf(y, f.c, now)), machine = [f.c.after !== null && f.c.after > now && `начать просили не раньше ${utcWord(f.c.after)}`, Object.keys(f.c.pace).length && `сроки были свои: ${JSON.stringify(f.c.pace)}`, f.c.place && old.place && f.c.place !== old.place && `место правки было ${f.c.place}`, await machineText(y, f.c), f.c.machine, i.machine].filter(Boolean).join("\n");
   const whole = [`слито ${id} «${f.c.title}» — ${why}`, more.length && `к «готово» прибавилось: ${more.map((l) => l.text).join("; ")}`].filter(Boolean).join(". "), full = [f.c.gist, machine].filter(Boolean).join("\n");
   const hush = silenced(c, f, into), poured = `в дело влито ${id} «${f.c.title}»`, again = handed(into) ? rework(c, into, `${poured}: сделай и это`, lift(c, into, poured, `${caseId(y.project, n)} «${old.title}»: ${poured}, и работа пойдёт дальше. Приёмку не доделывай: о готовом спрошу заново`, { instead: `${caseId(y.project, n)} «${old.title}»: ${poured}, сперва сделают и его` })) : undefined;
@@ -196,7 +198,7 @@ async function merged(c: Call, f: Full, into: Full, why: string): Promise<Op[]> 
     }, now),
     // и той, кто слила сама: в дубле говорили и другие
     ...wordOps(y, into, "word", [head + whole, full, past.length && was(past, "О нём говорили")].filter(Boolean).join("\n"), now, {}),
-    ...(lead && lead !== me.who ? [sayOp(n, lead, "news", [head + whole, f.c.gist].filter(Boolean).join("\n"), now)] : []),
+    ...(leadOf(c, into) === leadOf(c, f) ? [] : spread(c, into, whole)),
   ];
 }
 
@@ -233,7 +235,7 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     await vetted(c, i.links);
     const who = i.to === undefined ? null : doer(c, i.to), tag = i.tag ?? (i.place ? seatOf(tree, i.place)?.tag : undefined) ?? TOP, after = i.in === undefined ? null : now + termMs(i.in);
     const made = await add(y, { tag, title, gist: i.gist, machine: i.machine, ready: i.ready, pace: i.pace, place: i.place ?? null, links: i.links, who, by: me.addr, human: me.human || !!spoke, urgent: !!i.urgent, after },
-      { stop: sameNumber(i.ready), author: me.who, lines: [...(i.line && !spoke ? [{ by: me.addr, text: i.line }] : []), ...spokenLine(c)] }, now);
+      { stop: sameNumber(i.ready), lines: [...(i.line && !spoke ? [{ by: me.addr, text: i.line }] : []), ...spokenLine(c)] }, now);
     if (!("n" in made)) throw one(y, made.was);
     log(c, made.n, "case", title, { tag });
     const like = similar(title, i.gist ?? "", (await casesBy(y, `${OPEN} AND tag IS NOT NULL AND n <> ?`, made.n)).map((f) => ({ ...f, title: f.c.title, gist: f.c.gist }))).map((f) => rowOf(y, f, sessions, now));
@@ -258,18 +260,16 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     const f = await enter(c, ""), id = caseId(y.project, f.c.n), { now } = c;
     // поручение вернулось не тем — той же сессии ещё раз, вопрос — человеку; to — другой
     if (f.c.tag === null) {
-      if (f.c.asker !== me.who && !me.human) throw new Refusal("not_yours", `поручение ${id} даёт заново только та, кто его дала`);
       const last = f.tasks.at(-1)!, ask = human || (last.kind === "ask" && i.to === undefined), who = ask ? "human" : i.to === me.addr ? me.who : i.to ? doer(c, i.to) : last.who, words = need(text, "что не так: title или line");
       dated(c, term, ask ? "human" : who === f.c.asker ? "self" : "other");
       if (ask && i.when) throw bad("when — к своему сроку: за человека команда не ответит");
       // прежний ответ отдать сейчас не вышло — дойдёт вестью: новый его не сотрёт
       const left = await report(y, f.c), unsaid = left !== null && f.c.asker ? [sayOp(f.c.n, f.c.asker, "news", `${id} «${f.c.title}», прежний ответ — ${left}`, now)] : [];
       const again: Fresh = ask ? asking(c, f, words, term) : { kind: "do", who, by: me.who, text: [onto(f, "do", words), i.machine].filter(Boolean).join("\n"), ...term, ...(i.when ? { cond: i.when } : {}) };
-      await write(c, f, { set: { over: null, end: null, answer: null, ...details(c, f) }, ops: [...unsaid, ...lift(c, f, null, `${id} «${f.c.title}»: поручение отдали другой, не доделывай`, { heir: who, instead: `${id} «${f.c.title}»: вместо него — ${words}` }), ...(ask ? [] : [settledOp(f.c.n)]), taskOp(f.c.n, again, now)], lines: [{ by: me.addr, text: words }] });
+      await write(c, f, { set: { over: null, end: null, answer: null, ...details(c, f) }, ops: [...unsaid, ...lift(c, f, null, `${id} «${f.c.title}»: ${me.addr} — поручение отдали другой: «${words}»; эту не доделывай`, { heir: who, instead: `${id} «${f.c.title}»: вместо него — ${words}` }), ...(ask ? [] : [settledOp(f.c.n)]), taskOp(f.c.n, again, now), ...spread(c, f, `дала поручение заново: ${words}`)], lines: [{ by: me.addr, text: words }] });
       watch(c, f.c.n);
       return done(c, f.c.n, ask ? undated(f) : {});
     }
-    await mayLead(c, f, "дать задачу в деле");
     if (f.c.over !== null) throw new Refusal("closed", `дело ${id} кончено: заведи новое — do "case"`);
     dated(c, term, human ? "human" : "other");
     const words = need(text, "что сделать: title или line");
@@ -279,10 +279,10 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     if (named && f.tasks.some((t) => t.kind === "judge" && (t.who === named || (t.who === null && i.to?.startsWith(`${seatName(y.project, f, t)}@`))))) throw new Refusal("not_given", `${i.to}: она принимает это дело, а кто принимает, тот не делает. Назови другую, а не назовёшь — сделает работница`);
     const heir = human ? undefined : named ?? doerOf({ sessions: c.sessions, tree: y.tree }, f);
     // спросила человека — тоже решила: прерванное ради вопроса после ответа продолжат само. Велела делать — решила и то, о чём он говорил, да не ответил
-    const off = lift(c, f, "дали другую", `${id} «${f.c.title}»: ${human ? `у человека спросили: «${words}». Остановись: дело ждёт ответа, дальше придёт новой задачей` : "задачу дали другую, эту не доделывай"}`, { heir, instead: `${id} «${f.c.title}»: вместо него — ${words}` });
-    const { set, ops } = human ? { set: { decided: now }, ops: [...off, ["UPDATE answers SET noes = 0 WHERE n = ?", f.c.n] as Op, taskOp(f.c.n, asking(c, f, words, term), now)] } : rework(c, f, words, [...off, settledOp(f.c.n)], named);
+    const off = lift(c, f, "дали другую", `${id} «${f.c.title}»: ${me.addr} — ${human ? `у человека спросили: «${words}». Остановись: дело ждёт ответа, дальше придёт новой задачей` : `задачу дали другую: «${words}»; эту не доделывай`}`, { heir, instead: `${id} «${f.c.title}»: вместо него — ${words}` });
+    const bid = leads(c, f.c) || heir === me.who ? words : `${me.addr}: ${words}`, { set, ops } = human ? { set: { decided: now }, ops: [...off, ["UPDATE answers SET noes = 0 WHERE n = ?", f.c.n] as Op, taskOp(f.c.n, asking(c, f, words, term), now)] } : rework(c, f, bid, [...off, settledOp(f.c.n)], named);
     // велела делать — значит, сейчас, хотя бы и было отложено
-    await write(c, f, { set: { ...set, ...(human ? {} : { after: null }), ...details(c, f) }, ops, lines: [{ by: me.addr, text: words }, ...spokenLine(c)] });
+    await write(c, f, { set: { ...set, ...(human ? {} : { after: null }), ...details(c, f) }, ops: [...ops, ...spread(c, f, `${human ? "спросила человека" : "дала задачу"}: ${words}`)], lines: [{ by: me.addr, text: words }, ...spokenLine(c)] });
     log(c, f.c.n, "task", words, { to: i.to });
     return done(c, f.c.n, human ? undated(f) : {});
   },
@@ -327,25 +327,28 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     if (c.spoke && !i.line) throw bad("word — ссылка на слово человека, а смысл его — в line: о чём речь, что он решил и зачем");
     if (!words && !term && !i.links?.length) throw bad("сказать нечего: line, machine, links или срок (in и or)");
     if (f.c.tag !== null) await vetted(c, i.links, f.c.links);
-    if (term && !t) throw new Refusal("not_yours", `срок называют своей открытой задаче; отложить дело ${id} — do "edit" с in`);
-    if (i.when && !term) throw bad("when — к сроку: in и or");
+    // чужой задаче час назовёт любая, и держащая его услышит; не отвезённая слов ещё не несла, а вопросу человеку срок даёт сам вопрос
+    const at = term && (t ?? f.tasks.find((x) => x.over === null && x.kind !== "ask" && x.sent !== null)), until = term && `ждёт до ${utcWord(term.till)}: ${term.or}`;
+    if (term && !at) throw bad(`срок называют задаче, что у кого-то в руках, а в ${id} такой сейчас нет; отложить дело — do "edit" с in`);
+    if (i.when && (!term || !t)) throw bad("when — к сроку своей задачи, in и or: команда идёт на машине той, у кого она");
     const text = `${id} «${f.c.title}»: ${c.spoke?.by ?? me.addr} — ${words}`, { still, ops: asks } = overheard(c, f, text);
     // подробности без слов — тоже строка: приёмщица, которую ещё открывают, прочтёт в ней, где их искать
-    const lines: NonNullable<Edit["lines"]> = [...((i.line || i.machine) && !c.spoke ? [{ by: me.addr, text: i.line ?? "подробности — в части для машин" }] : []), ...spokenLine(c), ...(term ? [{ by: me.addr, text: `ждёт до ${utcWord(term.till)}: ${term.or}` }] : [])];
-    const ops: Op[] = t ? [["UPDATE tasks SET heard = ?, told = 0, line = coalesce(?, line) WHERE k = ?", now, i.line ?? null, t.k], ...(term ? [["UPDATE tasks SET till = ?, word = ?, cond = ? WHERE k = ?", term.till, term.or, i.when ? JSON.stringify(i.when) : null, t.k] as Op] : [])] : [];
+    const lines: NonNullable<Edit["lines"]> = [...((i.line || i.machine) && !c.spoke ? [{ by: me.addr, text: i.line ?? "подробности — в части для машин" }] : []), ...spokenLine(c), ...(until ? [{ by: me.addr, text: until }] : [])];
+    const ops: Op[] = t ? [["UPDATE tasks SET heard = ?, told = 0, line = coalesce(?, line) WHERE k = ?", now, i.line ?? null, t.k]] : [];
+    if (at) ops.push(["UPDATE tasks SET heard = ?, till = ?, word = ?, cond = ? WHERE k = ?", now, term.till, term.or, i.when ? JSON.stringify(i.when) : null, at.k]);
     ops.push(...asks);
     if (still) ops.push(...(f.c.tag === null ? [] : [sayOp(f.c.n, "", "word", text, now)]));
+    else if (at && !t) ops.push(...spread(c, f, [until, words].filter(Boolean).join("\n"), ""));
     else if (words) ops.push(...wordOps(y, f, leads(c, f.c) || f.c.asker === me.who || fresh.length ? "word" : "note", text, now, { by: me.who, lead: leadOf(c, f) }));
     // правка, названная до сдачи: с этого часа слова GitHub и CI о ней идут сюда
     await write(c, f, { set: { ...(i.links?.length ? { links: [...new Set([...f.c.links, ...i.links])] } : {}), ...details(c, f) }, ops, lines });
-    if (term) watch(c, f.c.n);
+    watch(c, f.c.n);
     return done(c, f.c.n, { notes: still ? [{ sign: "вопрос открыт", text: still }] : i.line || i.machine ? unheard(c, f) : [] });
   },
 
   async edit(c) {
     const { i, y, me } = c, f = await enter(c, "какое дело: ticket"), { now } = c, id = caseId(y.project, f.c.n);
     if (f.c.over !== null) throw new Refusal("closed", `дело ${id} кончено`);
-    if (f.c.tag !== null) await mayLead(c, f, "переписать"); else if (f.c.asker !== me.who && !me.human) throw new Refusal("not_yours", `поручение ${id} переписывает та, кто его дала`);
     // цели, места, строк «готово», сроков и очереди у поручения нет: его делает названная, а примет давшая
     takes(c, f.c.tag === null ? "edit поручения" : "edit", "title", "gist", "links", "line", ...(f.c.tag === null ? [] : ["ready", "tag", "place", "pace", "in", "urgent"] as const));
     if (i.tag !== undefined && !y.tree.of.has(i.tag)) throw bad(`цели ${i.tag} нет; есть: ${[...y.tree.of.keys()].join(", ")}`);
@@ -359,14 +362,15 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     if (i.in !== undefined) set.after = now + termMs(i.in);
     if (!named.length && i.in === undefined) throw bad("переписать нечего: title, gist, ready, tag, place, pace, links, in, urgent");
     if (!Object.keys(set).length && !i.line && !i.machine) return done(c, f.c.n, { notes: [{ sign: "уже так", text: `${id} таким и было: ничего не изменилось` }] });
-    // правка ведущей — её решение: строки спрашивают снова, круги считают заново
+    // правка — решение: строки спрашивают снова, круги считают заново
     const what = Object.keys(set).map((k) => ({ title: "заголовок", gist: "суть", ready: "«готово»", tag: "цель", place: "место", pace: "сроки", links: "ссылки", urgent: "срочность", after: "час" })[k]).join(", ");
-    // у кого задача уже в руках, той прежние слова врут; следующей придут новые, а не делает дело никто — решать ведущей
-    const open = opened(f), fresh = freshIn(f, i.links ?? []), anew = i.line || fresh.length > 0 || ((open && open.kind !== "ask") || idle(y.tree, f, now) ? set.title ?? set.gist ?? set.ready ?? set.place : undefined) !== undefined;
-    const word = anew ? wordOps(y, f, "word", `${id} «${f.c.title}»: ${me.addr}${what && ` переписала — ${what}`}${i.line ? `: ${i.line}` : ""}${i.machine ? `\n${i.machine}\n` : ". "}Как теперь — yard_get {ticket: "${id}"}`, now, { by: me.who, lead: leadOf(c, f) }) : [];
+    // у кого задача уже в руках, той прежние слова врут; следующей придут новые
+    const open = opened(f), fresh = freshIn(f, i.links ?? []), anew = i.line || fresh.length > 0 || ((open && open.kind !== "ask") || idle(y.tree, f, now) ? set.title ?? set.gist ?? set.ready ?? set.place ?? set.tag : undefined) !== undefined;
+    const text = [what && `переписала: ${what}`, i.line].filter(Boolean).join(" — ") || "подробности — в части для машин";
+    const word = spread(c, f, text, anew ? `${i.machine ? `\n${i.machine}\n` : ". "}Как теперь — yard_get {ticket: "${id}"}` : undefined, [f.c.tag, set.tag ?? f.c.tag]);
     // на карточке уже другое — заголовок, а у вопроса без дела и суть, — и вопрос другой: прежний номер «да» не примет. Строку о готовом спросит проход
     const q = set.title !== undefined || (f.c.tag === null && set.gist !== undefined) ? questionOf(f) : undefined, again = q ? [overOp(q.k, "lost", "вопрос переписали", now), ...(q.row ? [] : [taskOp(f.c.n, { kind: "ask", who: "human", by: q.by, text: q.text === f.c.title ? set.title ?? q.text : q.text, ...(q.options ? { options: q.options } : {}), ...(q.till === null ? {} : { till: q.till, or: q.or! }) }, now)])] : [];
-    await write(c, f, { set: { ...set, ...details(c, f), ...(what ? { decided: now } : {}) }, ops: [...(what ? [["UPDATE answers SET noes = 0 WHERE n = ?", f.c.n] as Op] : []), ...again, ...word, ...overheard(c, f, `${id} «${f.c.title}»: ${c.spoke?.by ?? me.addr} — ${i.line}`, !!q).ops], lines: [{ by: me.addr, text: [what && `переписала: ${what}`, i.line].filter(Boolean).join(" — ") || "подробности — в части для машин", sys: !i.line }, ...spokenLine(c)] });
+    await write(c, f, { set: { ...set, ...details(c, f), ...(what ? { decided: now } : {}) }, ops: [...(what ? [["UPDATE answers SET noes = 0 WHERE n = ?", f.c.n] as Op] : []), ...again, ...word, ...overheard(c, f, `${id} «${f.c.title}»: ${c.spoke?.by ?? me.addr} — ${i.line}`, !!q).ops], lines: [{ by: me.addr, text, sys: !i.line }, ...spokenLine(c)] });
     log(c, f.c.n, "edit", what, { tag: set.tag ?? f.c.tag });
     return done(c, f.c.n, { notes: anew || set.after !== undefined ? unheard(c, f) : [] });
   },
@@ -375,14 +379,13 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     takes(c, "drop", "line", "into");
     const { i, y, me } = c, f = await enter(c, "какое дело: ticket"), id = caseId(y.project, f.c.n), why = need(i.line, "снять — со строкой line: кто решил и почему");
     if (f.c.over !== null) throw new Refusal("closed", `дело ${id} уже кончено`);
-    if (f.c.tag !== null) await mayLead(c, f, "снять"); else if (f.c.asker !== me.who && !me.human) throw new Refusal("not_yours", `поручение ${id} снимает та, кто его дала`);
     const into = i.into === undefined ? undefined : alive(c, await load(c, i.into)), { now } = c, to = into && caseId(y.project, into.c.n);
     // у поручения строк «готово» нет, и примет его давшая: слитое с ним кончилось бы без приёмки, а чужому делу досталось бы то, чего решать ей нельзя
     if (into && (into.c.tag === null || f.c.tag === null)) throw bad(`слить можно дело с делом, а ${f.c.tag === null ? id : to} — поручение: что в нём важно, скажи в деле — do "say", — и сними его: drop без into`);
     if (into && (into.c.n === f.c.n || into.c.over !== null)) throw bad(`слить можно с другим открытым делом, а ${i.into} — нет`);
     // поручение снимает не давшая — она ждёт ответа
-    const told = f.c.tag === null && f.c.asker !== me.who ? { answer: `снято: ${why}` } : {};
-    await write(c, f, { set: { over: now, end: into ? "dup" : "dropped", ...details(c, f), ...told, ...(into ? { links: [to!, ...f.c.links] } : {}) }, ops: [...lift(c, f, "дело снято", `${id} «${f.c.title}» ${into ? `слито с ${to}: ${why}. Эту задачу не доделывай, а что успела — скажи туда: yard_do {do: "say", ticket: "${to}"}` : `снято: ${why}. Делать его больше не нужно`}`), ...(into ? await merged(c, f, into, why) : [])], lines: [{ by: me.addr, text: `${into ? `слила с ${to}` : "сняла"} — ${why}` }, ...spokenLine(c)] }, into);
+    const told = f.c.tag === null && f.c.asker !== me.who ? { answer: `${me.addr} — снято: ${why}` } : {}, text = `${into ? `слила с ${to}` : "сняла"} — ${why}`;
+    await write(c, f, { set: { over: now, end: into ? "dup" : "dropped", ...details(c, f), ...told, ...(into ? { links: [to!, ...f.c.links] } : {}) }, ops: [...lift(c, f, "дело снято", `${id} «${f.c.title}»: ${me.addr} — ${into ? `слито с ${to}: ${why}. Эту задачу не доделывай, а что успела — скажи туда: yard_do {do: "say", ticket: "${to}"}` : `снято: ${why}. Делать его больше не нужно`}`), ...(into ? await merged(c, f, into, why) : []), ...(f.c.tag === null ? [] : spread(c, f, text))], lines: [{ by: me.addr, text }, ...spokenLine(c)] }, into);
     log(c, f.c.n, "drop", why, { tag: f.c.tag, end: into ? "dup" : "dropped" });
     // сняли и её собственное в основном — вопрос или приёмку: вестью себе самой об этом не скажут
     const own = into && handed(into) ? opened(into) : undefined, mine = own && (own.kind === "ask" ? !own.row && own.by === me.who : own.who === me.who), hush = into && silenced(c, f, into);
@@ -393,7 +396,7 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
 export const actHandlers: Bound[] = [
   handle(yardDo, async (raw, ctx) => {
     const y = await yardIn(ctx, raw.project ?? (raw.ticket ? caseOf(raw.ticket)?.project : undefined)), all = await y.everyone(), sessions = all.filter((s) => ours(y, s)), now = Date.now();
-    const i = await keyless(ctx, y.project, raw, "на Верфи"), me = meIn({ ctx, y, sessions: all }), spoke = await spoken(ctx, sessions, y.project, i.word, me.human ? undefined : me.addr, "в дело");
+    const i = await keyless(ctx, y.project, raw, "на Верфи"), me = meIn({ ctx, y, sessions: all }), spoke = await spoken(ctx, all, y.project, i.word, me.human ? undefined : me.addr, "в дело");
     return ACTIONS[i.do]({ i, ctx, y, sessions, now, me, spoke, lead: await y.leads(sessions), stops: [] });
   }),
 ];
