@@ -217,6 +217,18 @@ describe("ведущие и человек", () => {
     await later(x, 11 * MIN);
     expect([x.heard().filter((h) => h.text.includes("вне меры")), (await x.page()).goals.map((g) => [g.tag, g.state])]).toEqual([[], [["project", "go"], ["road", "go"], ["bonus", "go"]]]);
   });
+  // чьё: приёмка y93, 2 янв. 2027 — обе цели назвали пустыми: одной дело заведёт сама Верфь, о другой ведущая уже решила
+  it("красное число ждёт руки в очереди или пауза у цели выше — пустой цель не зовут", async () => {
+    const check = (run: string) => ({ every: "10m", check: { at: "@laptop", run, for: "30s" } }), pair = (tag: string) => ({ [`${tag}-main`]: number({ tag, main: true, ...check("red") }), [`${tag}-cell`]: number({ tag, ...check("red") }) });
+    const x = await moored({ pace: { size: 1, early: "3h" }, tags: [{ name: "a", place: "s/a" }, { name: "b", place: "s/b" }, { name: "road", place: "s/road", lead: {}, pace: { size: 0 } }, { name: "bonus", place: "s/road/bonus" }], numbers: { ...pair("a"), ...pair("b"), bonus: number({ tag: "bonus", main: true, ...check("red") }) } });
+    x.says.set("red", () => "3");
+    await later(x, 11 * MIN);
+    const goals = Object.fromEntries((await x.page()).goals.map((g) => [g.tag, [g.state, g.queue]]));
+    expect(goals).toMatchObject({ a: ["go", undefined], b: ["waits", 1], bonus: ["waits", undefined] });
+    await later(x, 4 * HOUR);
+    await later(x, DAY);
+    expect(x.heard().filter((h) => h.text.includes("вне меры"))).toEqual([]);
+  });
   it("дело человека идёт первым; человек принимает целиком, не дожидаясь строк", async () => {
     const x = await moored({ pace: { size: 1 } });
     await x.does("root@laptop", { do: "case", title: "Первое по счёту" });

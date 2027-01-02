@@ -7,7 +7,7 @@ import { askText, casesBy, cut, deedOf, type Full, goalOf, nameOf, type Yard, ya
 import { isWork, keyOf, type Line, opened, seen, unsettled } from "./flow.ts";
 import { branchOf, type Goal, isEdit, numbersIn, placeOf, seatOf, titleOf } from "./tree.ts";
 import { newest, WHOLE, wholeBy } from "./words.ts";
-import { atWork, awaited, idle, inHand, queueOf, shown, taken, type World, worldOf } from "./world.ts";
+import { atWork, awaited, bare, inHand, queueOf, shown, taken, type World, worldOf } from "./world.ts";
 
 type Answer = OutputOf<typeof yardGet>;
 /** NEXT — сколько следующих по порядку в ответе сессии, FOUND — сколько найденных, LOOKED — среди скольких последних дел ищут. */
@@ -61,7 +61,7 @@ function goalView(w: World, g: Goal, at: ReadonlyMap<string, number>, heads: (g:
   const x = g.main ? w.def.numbers[g.main] : undefined, s = g.main ? w.shot.get(g.main) : undefined, own = w.open.filter((f) => f.c.tag !== null && goalOf(w.tree, f.c.tag) === g), under = new Set(branchOf(g)), all = w.open.filter((f) => f.c.tag !== null && f.c.good === null && under.has(goalOf(w.tree, f.c.tag)));
   // не начатое, что ждёт часа или другого дела, целью не занимается
   const states = all.flatMap((f) => { const { state } = stepOf(w, f, w.sessions, w.now); return state === "wait" && !f.tasks.length ? [] : state; }), hands = own.filter((f) => inHand(w, f)).length, lead = g.own.lead || !g.up ? w.lead(g) : undefined;
-  const state: GoalState = taken(w)(g) ? "won" : g.own.pace?.size === 0 ? "paused" : idle(w, g) ? "idle" : states.some((x) => x === "go" || x === "wait") ? "go" : states.some((x) => x === "stuck" || x === "you") ? "stands" : at.has(g.tag) || s?.out ? "waits" : "blank";
+  const state: GoalState = taken(w)(g) ? "won" : g.own.pace?.size === 0 ? "paused" : bare(w, g, at) ? "idle" : states.some((x) => x === "go" || x === "wait") ? "go" : states.some((x) => x === "stuck" || x === "you") ? "stands" : at.has(g.tag) || s?.out ? "waits" : "blank";
   const { worker, judge, ready, pace } = g.own, rules = { ...(worker ? { worker } : {}), ...(judge ? { judge } : {}), ...(ready?.length ? { ready: ready.map((l) => l.text) } : {}), ...(pace ? { pace } : {}) };
   return {
     tag: g.tag, title: titleOf(g), ...(g.own.about ? { about: g.own.about } : {}), ...(g.own.place ? { place: g.own.place } : {}), ...(g.up ? { up: g.up.tag } : {}), state,
