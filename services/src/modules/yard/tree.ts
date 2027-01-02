@@ -1,6 +1,6 @@
 // Дерево целей: кто над кем, кто отвечает, что наследуется. Поля родства у цели нет: выше стоит та, чьё место на карте ближайшее сверху, а цель без места —
 // прямо под проектом. Соседи — по порядку тегов определения. Чистые функции: те же ответы у прохода, у чтения и у страницы.
-import { askerOf, type SessionDef, isAbove, PACE, type Pace, prOf, type ReadyLine, SIZE, SIZE_ALL, type Spec, termMs, TOP, type YardDef, type YardNumber, type YardTag } from "@sb/protocol";
+import { askerOf, type SessionDef, isAbove, PACE, type Pace, PACK, prOf, type ReadyLine, SIZE, SIZE_ALL, type Spec, termMs, TOP, type YardDef, type YardNumber, type YardTag } from "@sb/protocol";
 import { keyOf, type Line, type Terms } from "./flow.ts";
 
 /** Цель. own — что названо у неё самой; main — имя её главного числа; cells — имена прочих её чисел, по порядку определения. */
@@ -35,6 +35,12 @@ export const branchOf = (g: Goal): Goal[] => [g, ...g.kids.flatMap(branchOf)];
 export const leadOf = (g: Goal): Goal => upward(g).find((x) => x.own.lead || !x.up)!;
 /** Ветка ведущей: её цель и всё под ней, до следующей ведущей. */
 export const underLead = (g: Goal): Goal[] => [g, ...g.kids.filter((k) => !k.own.lead).flatMap(underLead)];
+/** Постоянные сессии цели: ведущая зовётся её тегом, рука и приёмщица — как названо; ведущая бывает и рукой своей цели. */
+export const postsOf = (g: Goal): { who: "lead" | "worker" | "judge"; name: string }[] => [...(g.up && g.own.lead ? [{ who: "lead" as const, name: g.tag }] : []), ...(["worker", "judge"] as const).flatMap((who) => { const name = g.own[who]?.name; return name && !(g.own.lead && name === g.tag) ? [{ who, name }] : []; })];
+/** Окна сжатия постоянных: имя → токены. Ведущая без своего живёт по окну проекта. */
+export const windowsOf = ({ of }: Pick<Tree, "of">): Record<string, number> => Object.fromEntries([...of.values()].flatMap((g) => postsOf(g).flatMap(({ who, name }) => { const at = g.own[who]?.compact ?? (who === "lead" ? undefined : PACK); return at ? [[name, at] as const] : []; })));
+/** Имя постоянной руки или приёмщицы, что служит и этой цели: у ближайшей вверх, кто его назвал, — но не выше своей ведущей. */
+export const ownName = (g: Goal, who: "worker" | "judge"): string | undefined => upward(g).find((x) => x.own[who]?.name || x.own.lead)?.own[who]?.name;
 /** Чьё это место: цель, которая на нём стоит или стоит над ним ближе всех. */
 export const seatOf = ({ of }: Tree, place: string | undefined): Goal | undefined => (place === undefined ? undefined
   : [...of.values()].filter((g) => g.own.place && (g.own.place === place || isAbove(g.own.place, place))).sort((a, b) => b.own.place!.length - a.own.place!.length)[0]);

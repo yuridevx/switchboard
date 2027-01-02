@@ -1,5 +1,5 @@
 // «Устройство» Верфи: ветки ведущих — справляются ли они, — и строка на цель: кто делает и принимает, что проверяют всегда, сроки. Меняют словом: определение правит ведущая.
-import { modelName, PACE, type Pace, type SessionDef, SIZE, SIZE_ALL } from "@sb/protocol";
+import { modelName, PACE, type Pace, type HandDef, SIZE, SIZE_ALL } from "@sb/protocol";
 import type { CSSProperties } from "react";
 import { Link } from "react-router";
 import { ModelIcon } from "../../lib/ModelIcon.tsx";
@@ -26,7 +26,8 @@ function Branches({ on }: { on: YardOn }) {
 const PACES: Array<[keyof Pace, string]> = [["quiet", "тишина"], ["beat", "сводка"], ["early", "ответ"], ["watch", "присмотр"], ["rounds", "круги"], ["size", "рук"]];
 const UNIT: Record<string, string> = { s: "с", m: "мин", h: "ч", d: "дн" };
 const termWord = (v: string | number | undefined) => (typeof v === "string" ? v.replace(/^(\d+)([smhd])$/, (_, n: string, u: string) => `${n} ${UNIT[u]}`) : v === 0 ? "—" : v);
-const Who = ({ d }: { d?: SessionDef }) => (d?.model ? <><ModelIcon model={d.model} />{modelName(d.model)}{d.effort && ` · ${d.effort}`}</> : null);
+/** Имя впереди — сессия постоянная. */
+const Who = ({ d }: { d?: HandDef }) => (d?.name || d?.model ? <>{d.model && <ModelIcon model={d.model} />}{[d.name, d.model && modelName(d.model), d.effort].filter(Boolean).join(" · ")}</> : null);
 
 export function Rules({ on }: { on: YardOn }) {
   const { y, project, root, now } = on, rows = y.goals.filter((g) => !g.up || g.rules);
@@ -37,7 +38,7 @@ export function Rules({ on }: { on: YardOn }) {
       {root && <Say to={root} at={`${project}/setup`} ask={`Поменять словом: «${(y.top.kids[0] ?? y.top).title}» — жди ответа проверки три дня`} head="Устройство" />}
       <div className="gl-list gl-rules"><table><thead><tr><th /><th>делает</th><th>принимает</th>{PACES.map(([k, w]) => <th key={k}>{w}</th>)}</tr></thead>
         <tbody>{rows.map((g) => { const { worker, judge, ready, pace } = g.rules ?? {}, all = { ...PACE, size: g.up ? SIZE : SIZE_ALL }; return (
-          <tr key={g.tag} className={g.up ? "" : "root"}><th>{g.up ? <Link to={goalPath(on, g.tag)}>{g.title}</Link> : g.title}{!!ready?.length && <small>{ready.join(" · ")}</small>}</th>
+          <tr key={g.tag} className={g.up ? "" : "root"}><th>{g.up ? <Link to={goalPath(on, g.tag)}>{g.title}</Link> : g.title}{!!ready?.length && <small>{ready.join(" · ")}</small>}{g.load && <small>новых сессий пока нет: {g.load}</small>}</th>
             <td data-name="делает"><Who d={worker} /></td><td data-name="принимает"><Who d={judge} /></td>{/* у верхней — сроки для всех, у цели — только своё */}{PACES.map(([k, w]) => <td key={k} data-name={w}>{termWord(pace?.[k] ?? (g.up ? undefined : all[k]))}</td>)}</tr>
         ); })}</tbody></table></div>
     </div>
