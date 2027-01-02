@@ -1,11 +1,11 @@
 // Ходы одного дела: подряд, пока следующий не ждёт часа, ответа, ведущую или руку. Решено — запись и память меняются вместе: за делом в том же проходе решают, кому рука.
 import { askerOf, bySerial, caseId, YARD, type YardWord } from "@sb/protocol";
 import type { Plan } from "./decide.ts";
-import { answerOp, BARE, type Case, cut, deedOf, dueText, type Edit, type Fresh, type Full, goalOf, heardOps, onto, overOp, roundOps, sayOp, seatName, type Task, taskOp, unsaidOf, wordOps } from "./base.ts";
+import { answerOp, BARE, type Case, cut, deedOf, dueText, type Edit, type Fresh, type Full, goalOf, heardOps, onto, overOp, sayOp, seatName, type Task, taskOp, unsaidOf, wordOps } from "./base.ts";
 import { answered, askOf, isWork, keyOf, type Line, next, opened, refused, SAID, saidOf, sentAt, stemOf, type Tell } from "./flow.ts";
 import type { Op } from "../../records.ts";
 import type { Tree } from "./tree.ts";
-import { caseSays, numberSays, type World } from "./world.ts";
+import { caseSays, handsOf, loadOf, numberSays, ownFree, talking, type World } from "./world.ts";
 
 /** Дальше стольких ходов подряд дело не идёт: строк у него меньше. */
 const MOVES = 60;
@@ -54,10 +54,12 @@ export function walk(w: World, f: Full, plan: Plan): Edit {
       else if (a.kind === "pr" && !l.edits) { put(l, "no", "правка не названа: links"); continue; }
       else if (a.kind === "pr" || a.kind === "check") plan.call(`ask/${c.n}/${keyOf(l)}`, { n: c.n, row: keyOf(l), at: now });
       else if (a.kind === "human") give({ kind: "ask", row: keyOf(l), who: "human", text: l.text });
-      // дело она уже читала: следующую строку того же ответчика принимает та же сессия
-      else give({ kind: "judge", row: keyOf(l), who: f.tasks.findLast((t) => t.kind === "judge" && askOf(t.row!) === l.ask && !!t.who && !!bySerial(w.sessions, t.who))?.who ?? null, text: l.text });
-    } else if (move.do === "give") {
-      if (c.who) { ops.push(...heardOps(f, now), ...(move.line ? roundOps(tree, f) : [])); give({ kind: move.kind, who: c.who, text: wordsFor(tree, f, move.kind), by: c.asker ?? c.by }); if (c.bid !== null) change({ bid: null }); }
+      else {
+        // дело она уже читала: следующую строку того же ответчика принимает та же сессия; нет её — постоянная приёмщица, но не та, что делала. Занята другим делом, говорит с человеком или новых сейчас не открывают — строка ждёт
+        const did = (who: string | null) => f.tasks.some((t) => isWork(t) && t.who === who), was = f.tasks.findLast((t) => t.kind === "judge" && askOf(t.row!) === l.ask && !!bySerial(w.sessions, t.who) && !did(t.who)), who = was?.who ?? (l.ask === "session" ? ownFree(w, f, "judge") : undefined) ?? null, row = bySerial(w.sessions, who);
+        if (who ? handsOf(w, f).has(who) || (row && talking(w, row, c.tag)) : !c.urgent && loadOf(w, goalOf(tree, c.tag)) !== undefined) break;
+        give({ kind: "judge", row: keyOf(l), who, text: l.text });
+      }
     } else if (move.do === "due" || move.do === "lapse") {
       const t = f.tasks.find((x) => x.over === null)!, l = d.ready.find((x) => keyOf(x) === t.row);
       if (t.kind !== "ask") { ops.push(dueOp(t, now)); break; }

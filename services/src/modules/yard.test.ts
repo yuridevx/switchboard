@@ -1,7 +1,7 @@
 // Эталоны Верфи на записях и часах: ход дела от заведения до присмотра, руки, приёмка, сводки ведущим, уход работницы. Номера — дизайна page/d-workshop-lead.
 // чьё: 1, 2, 11 — слово владельца; 6, 10 — факт; остальное — дизайн, принятый словом «делай».
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HOUR, MIN, moored, number, session, serial, type Site, YURI } from "../../test/yard.ts";
+import { apply, DAY, HOUR, later, MIN, moored, number, session, serial, type Site, YURI } from "../../test/yard.ts";
 
 const W = "site-y1@laptop";
 afterEach(() => vi.useRealTimers());
@@ -184,6 +184,50 @@ describe("ведущие и человек", () => {
     expect(x.heard().filter((h) => h.to === "root@laptop")).toEqual([]);
     await x.run(at + 61 * MIN);
     expect(x.heard().filter((h) => h.to === "root@laptop")).toHaveLength(1);
+  });
+  // чьё: факт 2 янв. 2027 — у «Постоянных бонусов» POE2 не было ни одного дела, и узнали об этом только из разбора (y93)
+  it("цель вне меры без единого дела: слышит ближайшая ведущая, через early — та, что выше, и это видно в чтении; завели дело или поставили на паузу — тихо", async () => {
+    const pace = { early: "3h" }, tags = [{ name: "road", place: "s/road", lead: {} }, { name: "bonus", title: "Бонусы", place: "s/road/bonus" }], numbers = { bonus: number({ tag: "bonus", main: true, goal: "≥ 60 %", every: "10m", check: { at: "@laptop", run: "bonus", for: "30s" } }) };
+    const x = await moored({ pace, tags, numbers }), state = async () => (await x.page()).goals.find((g) => g.tag === "bonus")!.state, heard = () => x.heard().filter((h) => h.text.includes("«Бонусы» вне меры")).map((h) => h.to);
+    x.says.set("bonus", () => "40");
+    await later(x, 11 * MIN);
+    const first = x.heard().filter((h) => h.text.includes("Сводка"));
+    expect(first).toEqual([{ to: "road@laptop", text: expect.stringContaining("«Бонусы» вне меры (40 при ≥ 60 %), а дел нет") }]);
+    expect([await state(), x.need<{ goals: object[] }>(await x.as("road@laptop", "yard.get", { tag: "road" })).goals]).toEqual(["idle", expect.arrayContaining([expect.objectContaining({ tag: "bonus", state: "idle" })])]);
+    expect((await x.page()).cases).toEqual([]);
+    await later(x, 2 * HOUR);
+    expect(heard()).toEqual([]);
+    await later(x, 2 * HOUR);
+    expect(heard()).toEqual(["root@laptop"]);
+    // новое в цели без своей ведущей слышит та же, что выше
+    const id = await x.does("root@laptop", { do: "case", tag: "bonus", title: "Взять бонусы" });
+    await later(x, HOUR);
+    const said = x.heard();
+    expect([await state(), said.filter((h) => h.text.includes("вне меры")), said.filter((h) => h.text.includes("Новое") && h.text.includes("Взять бонусы")).map((h) => h.to)]).toEqual(["go", [], ["road@laptop"]]);
+    x.need(await x.as("road@laptop", "yard.do", { do: "drop", ticket: id, line: "не нужно" }));
+    await apply(x, { pace, tags: [tags[0], { ...tags[1], pace: { size: 0 } }], numbers });
+    x.heard();
+    await later(x, DAY);
+    expect([await state(), heard()]).toEqual(["paused", []]);
+  });
+  it("красному числу цели дело завёл этот же проход — ведущей о пустой цели не говорят; чинят цель под ней — не пуста и верхняя", async () => {
+    const main = (tag: string, run: string) => number({ tag, main: true, every: "10m", check: { at: "@laptop", run, for: "30s" } });
+    const x = await moored({ tags: [{ name: "road", place: "s/road", lead: {} }, { name: "bonus", place: "s/road/bonus", lead: {} }], numbers: { top: main("road", "top"), low: main("bonus", "low"), cell: number({ tag: "bonus", every: "10m", check: { at: "@laptop", run: "cell", for: "30s" } }) } });
+    for (const run of ["top", "low", "cell"]) x.says.set(run, () => "3");
+    await later(x, 11 * MIN);
+    expect([x.heard().filter((h) => h.text.includes("вне меры")), (await x.page()).goals.map((g) => [g.tag, g.state])]).toEqual([[], [["project", "go"], ["road", "go"], ["bonus", "go"]]]);
+  });
+  // чьё: приёмка y93, 2 янв. 2027 — обе цели назвали пустыми: одной дело заведёт сама Верфь, о другой ведущая уже решила
+  it("красное число ждёт руки в очереди или пауза у цели выше — пустой цель не зовут", async () => {
+    const check = (run: string) => ({ every: "10m", check: { at: "@laptop", run, for: "30s" } }), pair = (tag: string) => ({ [`${tag}-main`]: number({ tag, main: true, ...check("red") }), [`${tag}-cell`]: number({ tag, ...check("red") }) });
+    const x = await moored({ pace: { size: 1, early: "3h" }, tags: [{ name: "a", place: "s/a" }, { name: "b", place: "s/b" }, { name: "road", place: "s/road", lead: {}, pace: { size: 0 } }, { name: "bonus", place: "s/road/bonus" }], numbers: { ...pair("a"), ...pair("b"), bonus: number({ tag: "bonus", main: true, ...check("red") }) } });
+    x.says.set("red", () => "3");
+    await later(x, 11 * MIN);
+    const goals = Object.fromEntries((await x.page()).goals.map((g) => [g.tag, [g.state, g.queue]]));
+    expect(goals).toMatchObject({ a: ["go", undefined], b: ["waits", 1], bonus: ["waits", undefined] });
+    await later(x, 4 * HOUR);
+    await later(x, DAY);
+    expect(x.heard().filter((h) => h.text.includes("вне меры"))).toEqual([]);
   });
   it("дело человека идёт первым; человек принимает целиком, не дожидаясь строк", async () => {
     const x = await moored({ pace: { size: 1 } });

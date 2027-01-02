@@ -278,6 +278,8 @@ describe("подробности и лишние поля: что сказано
     await x.run();
     expect((await x.act(A, { do: "task", ticket: ask, title: "Журналы за ноябрь" })).why).toContain("вопрос человеку — с in и or");
     await x.does(A, { do: "task", ticket: ask, title: "Журналы за ноябрь", ...term });
+    // о чём был вопрос, на который он переспросил, — рядом, на той же карточке
+    expect((await x.page()).asks.map((q) => [q.title, q.text])).toEqual([["Стереть старое?", "Журналы за ноябрь"]]);
     await x.does(A, { do: "task", ticket: ask, title: "и копии?", ...term });
     expect(await asked()).toEqual(["и копии?"]);
     x.need(await man(ask, "стирай"));

@@ -11,8 +11,8 @@ import { former, summon } from "../work/contract.ts";
 import { answerOp, BUMP, CALL, type Case, callPass, casesBy, cut, deedOf, editOps, FOLDER, folderIn, type Full, given, goalOf, held, history, isDue, lineOps, met, NAME, nameOf, overOp, placeOf, type Say, seatName, seats, sendId, spurn, type Task, UNREAD, unsent, type Yard, yardOf } from "./base.ts";
 import { hearer, rest } from "./decide.ts";
 import { answered, keyOf, kinOf, next, opened, sentAt } from "./flow.ts";
-import { type Goal, handFor, isCommit, leadOf, seatOf, tagsFor, titleOf } from "./tree.ts";
-import { errandText, judgeText, leadText, newest, type Past, sentBy, WHOLE, wholeBy, workText } from "./words.ts";
+import { type Goal, handFor, isCommit, leadOf, POST, postsOf, seatOf, tagsFor, titleOf, windowsOf } from "./tree.ts";
+import { errandText, judgeText, leadText, newest, ownText, type Past, sentBy, WHOLE, wholeBy, workText } from "./words.ts";
 import { worldOf } from "./world.ts";
 
 /** Удалось: записи итога; pass — итог меняет решения: проход нужен сейчас. Не удалось — почему: отметка «в пути» стоит; стоит она и у слова, которое взяли, а ещё не прочли (hold).
@@ -87,6 +87,8 @@ async function send(y: Yard, f: Full, t: Task, key: string): Promise<Done> {
   // названной сессии — от имени той, кто дала; прочее — от Верфи
   const sessions = await y.sessions(), had = t.who ? bySerial(sessions, t.who) : undefined, g = goalOf(y.tree, c.tag), judge = t.kind === "judge", named = given(f, t), text = await wordsOf(y, f, t, sessions);
   if (had || named || t.sent !== null) {
+    // дело ей новое, а разговор больше её окна: сперва сжать — посреди дела это дороже. Поднятой сейчас незачем: новый процесс берёт окно сам
+    if (had && t.sent === null && isUp(had.state) && (had.cache?.size ?? 0) > (windowsOf(y.tree)[sessionName(had.callsign)] ?? Infinity) && !f.tasks.some((x) => x.k !== t.k && x.who === t.who)) await toMachine(y.w, y.fleet, y.trace, YARD, { type: "session.call", to: had.callsign, method: "compact", ...whom(y, had) });
     const r = had ? await hand(y, had, voice(f, t, sessions), { kind: "task", ticket: id, text }, key) : { ok: false as const, why: "сессии нет", away: undefined };
     // отвезена прежде: спрашивали, прочла ли
     if (t.sent !== null) return r.ok ? { ops: [["UPDATE tasks SET told = ? WHERE k = ?", unread(r), t.k]] } : { why: r.why };
@@ -185,12 +187,12 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
     const sessions = await y.sessions(), row = bySerial(sessions, i.who as string), [s] = await y.d.all<Say>("SELECT * FROM says WHERE id = ?", i.id.slice(4));
     return row && s ? tell(y, s, row, sessions) : {};
   },
-  async lead(y, i) {
-    const g = y.tree.of.get(i.tag as string), sessions = await y.sessions();
-    if (!g || (await y.leads(sessions))(g)) return {};
-    const made = await specFor(y, sessions, { g, who: "lead", name: g.tag, title: `ведущая: ${brief(titleOf(g))}` });
-    if ("why" in made) return made;
-    return done(await open(y, made, g.tag, leadText(titleOf(g)), `lead/${g.tag}/${y.row.at}`));
+  /** постоянная по имени: ведущая, рука или приёмщица цели */
+  async stand(y, i) {
+    const name = i.name as string, post = postsOf(y.tree).get(name), sessions = await y.sessions();
+    if (!post || sessions.some((s) => sessionName(s.callsign) === name)) return {};
+    const { g, who } = post, title = titleOf(g), made = await specFor(y, sessions, { g, who, name, title: `${POST[who]}: ${brief(title)}` });
+    return "why" in made ? made : done(await open(y, made, name, who === "lead" ? leadText(title) : ownText(who, title), `${who}/${name}/${y.row.at}`));
   },
   // картина узнает о папке не сразу: отметка стоит, и второй раз её не заводят
   async folder(y) {
@@ -203,7 +205,7 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
     if (!who) { await summon(y, y.def.call, { title: `Ждёт решения: ${count}`, text, kind: "alert", subject: `yard/${y.project}`, path: shopPath(y.project) }); return { ops }; }
     const g = y.tree.of.get(who), row = g && (await y.leads(await y.sessions()))(g);
     if (!row || !isUp(row.state)) return {};
-    const got = await wake(y, row, text, `digest/${who}/${last}/${keys.join()}`);
+    const got = await wake(y, row, text, `digest/${who}/${last}/${[...keys, ...says].join()}`);
     return done(got, ops);
   },
   async leave(y, i) {

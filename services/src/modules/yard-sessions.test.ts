@@ -519,7 +519,13 @@ describe("сессии", () => {
     expect(x.sent("role.wake").map((f) => f.name).filter((n) => n !== "root")).toEqual(["site-y2"]);
     const own = [await x.does("talk@laptop", { do: "case", title: "Поправь ряд", to: "road@laptop" }), await x.does("road@laptop", { do: "case", title: "Сделаю сама", tag: "road", to: "road@laptop" }), await x.does("talk@laptop", { do: "task", to: "road@laptop", title: "Посчитай столбы" })];
     await x.run();
-    expect(await Promise.all(own.map(async (t) => { const c = await x.get(t); return [c.state, c.who]; }))).toEqual(own.map(() => ["go", "road@laptop"]));
+    // поручение приходит сразу, дела — по одному: пока оно в руках, ждут её, и она это видит
+    const now = () => Promise.all(own.map(async (t) => { const c = await x.get(t); return [c.state, c.who ?? c.step]; }));
+    expect(await now()).toEqual([["next", "ждёт road@laptop"], ["next", "ждёт road@laptop"], ["go", "road@laptop"]]);
+    expect(x.need<{ mine: { id: string }[] }>(await x.as("road@laptop", "yard.get")).mine.map((c) => c.id)).toEqual(own);
+    await x.does("road@laptop", { do: "done", ticket: own[2], line: "12" });
+    await x.run();
+    expect(await now()).toEqual([["go", "road@laptop"], ["next", "ждёт road@laptop"], ["over", "сделано"]]);
   });
   // чьё: стоп совета 1 янв. 2027 — побудка ведущей уходила сессии другого проекта
   it("имя ведущей занято сессией другого проекта: применение об этом говорит, чужая ничего не слышит; освободили имя — своя открыта", async () => {
