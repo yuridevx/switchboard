@@ -1,6 +1,6 @@
 // Пара «провайдер · модель» глазами процесса: имя, которое получает Claude Code, окружение запуска и срок кэша ответа.
 // Имя модели процессу идёт как в каталоге, вместе с окном: знак широкого окна к имени ставит движок харнеса, которому он нужен.
-import { CLAUDE, contextOf, harnessOf, latestModels, type Model, modelFits, type Protocol, type Usage } from "@sb/protocol";
+import { AGY, CLAUDE, contextOf, harnessOf, latestModels, type Model, modelFits, type Protocol, type Usage } from "@sb/protocol";
 
 /** Что машина знает о паре документа: из каталога провайдера и из его ключа. Пишется при смене и при запуске процесса. */
 export type Pair = {
@@ -39,10 +39,10 @@ export const wireModel = (model: string): string => (model.endsWith(WIDE) ? mode
  *  окно модели знают сами: предел процессу не нужен, и смена модели нового процесса не ждёт. compact — окно уже, которое назвал проект. */
 export const capOf = (p: Pick<Pair, "key" | "window">, compact = COMPACT_WINDOW): number | undefined => (harnessOf(p.key) !== CLAUDE || p.window === undefined ? undefined : Math.min(p.window, compact, COMPACT_WINDOW));
 
-/** Окружение запуска, которое зависит от пары и проекта: предел окна и окружение ключа. Процесс с другим окружением перезапускают после хода. */
+/** Окружение запуска, которое зависит от пары и проекта: предел окна и окружение ключа. У agy порог — само число, и он только ниже своего. Процесс с другим окружением перезапускают после хода. */
 export function launchEnv(p: Pair, compact?: number): Record<string, string> {
   const cap = capOf(p, compact);
-  return { ...p.env, ...(cap ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(cap) } : {}) };
+  return { ...p.env, ...(cap ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(cap) } : {}), ...(compact && harnessOf(p.key) === AGY ? { AGY_CLI_AUTO_COMPACT_OVERRIDE: String(compact) } : {}) };
 }
 
 /** Подпись окружения запуска: по ней видно, поднят ли процесс с тем, что нужно паре. Она лежит в записях живых сессий, и форма её постоянна

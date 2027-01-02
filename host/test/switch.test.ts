@@ -5,7 +5,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { launchSig } from "../src/modules/model/pair.ts";
+import { launchEnv, launchSig } from "../src/modules/model/pair.ts";
 import { make as model, MODEL_MODULE } from "../src/modules/model/model.ts";
 import { make as work } from "../src/modules/work/work.ts";
 import { procModel } from "../src/core/engine/claude.ts";
@@ -199,6 +199,20 @@ describe("смена на лету", () => {
     expect(await again()).toBe("300000");
     compact = undefined;
     expect(await again()).toBe("1000000");
+  });
+  // чьё: слово владельца 2 янв. 2027 (pmx6r0757-y83) — разговор постоянных сессий сжимать раньше; порог agy занижает переменная его программы (page/f-agy-protocol)
+  it("у постоянной сессии проекта окно своё, по имени: сильнее общего; agy получает его своим порогом, а общее — нет; Codex сжимает сам", async () => {
+    await fleet();
+    const windows: Record<string, number> = { site: 300_000 };
+    st!.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "p1", name: "Сайт", members: [] }] });
+    st!.services.handlers["work.dictionary"] = () => ({ kinds: [], places: [], tags: [], asks: [], writers: [], compact: 400_000, windows });
+    const { s } = await st!.open("site", { key: "claude", model: FABLE, project: "p1" }), launched = () => (st!.sdk.queries.at(-1)!.options as any).env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+    expect(launched()).toBe("300000");
+    delete windows.site;
+    await s.restart("pult~yuri@example.com");
+    expect(launched()).toBe("400000");
+    const pair = (key: string) => launchEnv({ key, model: "m", protocol: "claude", window: 1_000_000 }, 300_000);
+    expect([pair("gemini"), pair("chatgpt"), pair("claude")]).toEqual([{ AGY_CLI_AUTO_COMPACT_OVERRIDE: "300000" }, {}, { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "300000" }]);
   });
 
   it("8 · модели нужен точный предел окна или у ключа своё окружение: модель сменена сразу, окружение ждёт нового процесса — перезапуска нет; 23 · новый процесс берёт окружение пары документа", async () => {

@@ -492,8 +492,8 @@ export function coreModule(k: Kernel): CoreModule {
         }
       });
     },
-    async "session.call"({ to, method, args }: { to: string; method: SdkMethod; args?: unknown }, ctx) {
-      const s = session(to);
+    async "session.call"({ to, method, args, ...whom }: { to: string; method: SdkMethod; args?: unknown } & Meant, ctx) {
+      const s = its(to, whom);
       if (!isReady(s.state)) throw new Refusal("stopped", `session.call ${to}: ${method} — сессия ${s.state}`);
       // сессия зовёт у другой сессии только действия из закрытого списка
       if (kindOf(ctx.from) === "session" && !(TOOL_METHODS as readonly string[]).includes(method)) throw new Refusal("forbidden", `session.call ${to}: ${method} — сессии доступны ${TOOL_METHODS.join(", ")}`);

@@ -7,7 +7,7 @@
 // в истории флота; место уходит посреднику в первом же снимке. История не ответила — обычный выбор посредника.
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { isReady, channelOf, CLAUDE, clock, effortCarry, effortFresh, effortPick, effortsOf, findModels, harnessOf, isAccount, KIMI, keysList, keysModels, providersOf, READ_MS, Refusal, say, sessionHistory, takesMessages, type Channel, type Model, type Offer, Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
+import { isReady, channelOf, CLAUDE, clock, CODEX, effortCarry, effortFresh, effortPick, effortsOf, findModels, harnessOf, isAccount, KIMI, keysList, keysModels, providersOf, READ_MS, Refusal, say, sessionHistory, takesMessages, type Channel, type Model, type Offer, Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
 import { OUTER_MS, type HostApi, type Module, type QueryPart, type SessionApi } from "../../core/contract.ts";
 import { dictionaryOf } from "../work/contract.ts";
 import { cacheOf, hours, isNarrow, launchEnv, launchSig, namesOf, wireModel, type Cache, type Pair } from "./pair.ts";
@@ -137,11 +137,11 @@ export function make(): Module {
     return pair;
   }
 
-  /** Окно сжатия, которое назвал проект сессии: прочитано при сборке запуска и лежит в её записи. Служба промолчала — прежнее из записи:
+  /** Окно сжатия: своё у постоянной сессии проекта, а нет его — общее для Claude Code; Codex сжимает сам и раньше. Прочитано при сборке запуска и лежит в её записи. Служба промолчала — прежнее из записи:
    *  без ответа запуск обойдётся и всего своего предела на него не тратит. */
   async function compactOf(s: SessionApi): Promise<number | undefined> {
-    const { project, key } = s.spec, was = seatOf(s).get()?.compact;
-    const now = project && harnessOf(key) === CLAUDE ? await limit(dictionaryOf(host, project), OUTER_MS, `службы не ответили за ${OUTER_MS / 1000} с`).then((d) => d.compact, (e: unknown) => {
+    const { project, key, name } = s.spec, was = seatOf(s).get()?.compact, harness = harnessOf(key);
+    const now = project && harness !== CODEX ? await limit(dictionaryOf(host, project), OUTER_MS, `службы не ответили за ${OUTER_MS / 1000} с`).then((d) => d.windows?.[name] ?? (harness === CLAUDE ? d.compact : undefined), (e: unknown) => {
       host.log.warn("compact_window", { callsign: s.callsign, why: `окно сжатия проекта не получено — сессия идёт с ${was ?? "окном модели"}: ${say(e)}` });
       return was;
     }) : undefined;
