@@ -1,11 +1,12 @@
 // Чтение Верфи: цели и дела складываются в момент вопроса из записей и тех же чистых правил, по которым идёт проход. Ответ сессии не растёт с числом целей: один
 // уровень, занятые и пять следующих, прочее — счётом. Странице — всё разом.
-import { caseId, caseOf, type GoalState, hasWords, HUMAN, kindOf, OUTCOME_WORD, type OutputOf, Refusal, type SessionRow, TOP, type YardCell, type YardGoal, yardGet, type YardRow } from "@sb/protocol";
+import { caseId, caseOf, type GoalState, hasWords, HUMAN, kindOf, OUTCOME_WORD, type OutputOf, Refusal, type SessionRow, TOP, type YardCase, type YardCell, type YardGoal, yardGet, type YardRow } from "@sb/protocol";
 import { type Bound, handle } from "../../env.ts";
 import { former } from "../work/contract.ts";
 import { askText, casesBy, cut, deedOf, type Full, goalOf, nameOf, type Yard, yardIn } from "./base.ts";
 import { isWork, keyOf, type Line, opened, seen, unsettled } from "./flow.ts";
 import { branchOf, type Goal, isEdit, numbersIn, placeOf, seatOf, titleOf } from "./tree.ts";
+import { newest, WHOLE, wholeBy } from "./words.ts";
 import { atWork, awaited, inHand, queueOf, shown, taken, type World, worldOf } from "./world.ts";
 
 type Answer = OutputOf<typeof yardGet>;
@@ -40,6 +41,16 @@ function alsoOf(w: World): (f: Full) => string[] {
 }
 const brief = ({ id, tag, title, state, step, who, asker, urgent, till }: YardRow) => ({ id, ...(tag ? { tag } : {}), title, state, step, ...(who ? { who } : {}), ...(asker ? { asker } : {}), ...(urgent ? { urgent } : {}), ...(till ? { till } : {}) });
 
+/** Дело — одним ответом: у прежнего тикета бывает по сто тысяч знаков и в части для машин, и в хронологии. Свежее — целиком, о начале сказано, сколько его и чем прочесть. */
+function fitted(one: YardCase): Pick<Answer, "more" | "case"> {
+  const size = (x: unknown) => JSON.stringify(x).length, { machine = "", lines } = one, room = WHOLE - 300 - size({ ...one, machine: "", lines: [] });
+  if (size(machine) + size(lines) <= room) return { case: one };
+  // хронологии — то, чего не займёт часть для машин, и не меньше половины; части для машин — всё, что осталось
+  let left = room - Math.min(size(machine), room / 2), from = lines.length;
+  while (from && (left -= size(lines[from - 1]) + 1) >= 0) from--;
+  const last = lines.slice(from), { text, gone } = newest(machine, room - size(last));
+  return { more: `здесь свежее, а раньше — ещё ${[gone && `${gone} знаков machine`, from && `${from} строк lines`].filter(Boolean).join(" и ")}: ${wholeBy(one.id)}`, case: { ...one, machine: text || undefined, lines: last } };
+}
 /** Клетка числа: значение, цель и дело о нём. */
 function cellOf(w: World, name: string): YardCell {
   const x = w.def.numbers[name]!, s = w.shot.get(name), place = placeOf(w.tree, x), seat = seatOf(w.tree, place), own = w.open.find((f) => f.c.tag !== null && numbersIn(f.c.ready).some((k) => k === name || k.startsWith(`${name}/`)));
@@ -70,16 +81,17 @@ export const readHandlers: Bound[] = [
       // прежний тикет: стал делом — оно; закрыт до переезда — как был. Его хронология и часть для машин остались у него
       const past = f?.c.was ?? old, was = past && /-w[1-9]\d*$/.test(past) ? await former().past(ctx.env, ctx.fleet, y.project, past) : undefined;
       if (!f && !was) throw new Refusal("no_ticket", `дела ${i.ticket} нет: номер — y41, у прежнего тикета — w41`);
-      if (!f) return { case: { id: was!.from, title: was!.title, state: "over", ...(was!.end ? { step: OUTCOME_WORD[was!.end], end: was!.end === "false" ? "dropped" : was!.end } : { step: "закрыт" }), since: was!.since, moved: was!.moved, gist: was!.gist, by: was!.by, links: was!.links, ...(was!.machine ? { machine: was!.machine } : {}), ready: [], tasks: [], lines: was!.lines } };
+      const answer = (one: YardCase): Answer => (i.full ? { case: one } : fitted(one));
+      if (!f) return answer({ id: was!.from, title: was!.title, state: "over", ...(was!.end ? { step: OUTCOME_WORD[was!.end], end: was!.end === "false" ? "dropped" : was!.end } : { step: "закрыт" }), since: was!.since, moved: was!.moved, gist: was!.gist, by: was!.by, links: was!.links, ...(was!.machine ? { machine: was!.machine } : {}), ready: [], tasks: [], lines: was!.lines });
       const { c } = f, d = deedOf(y.tree, f), lines = await y.d.all<{ at: number; by: string; text: string; sys: number }>("SELECT at, by, text, sys FROM lines WHERE n = ? ORDER BY rowid", c.n), machine = [was?.machine, c.machine].filter(Boolean).join("\n");
-      return { case: {
+      return answer({
         ...rowOf(y, f, sessions, now), gist: c.gist, by: c.by, ...(c.was ? { was: c.was } : {}), links: c.links, ...(machine ? { machine } : {}), ...(Object.keys(c.pace).length ? { pace: c.pace } : {}),
         // и свои строки о коде, пока правка не названа: иначе ведущая, переписав «готово» по увиденному, стёрла бы их не глядя
         ready: [...d.ready, ...(c.over !== null || c.links.some(isEdit) ? [] : c.ready.filter((l) => l.code && !l.plan && !d.ready.some((x) => x.ask === l.ask && x.text === l.text && !x.plan)))].map((l: Line) => { const a = d.answers.get(keyOf(l)), { sense: _, edits: __, ...own } = l; return { ...own, ...(a?.at ? { word: a.word, at: a.at, ...(a.text ? { note: a.text } : {}) } : {}) }; }),
         // у открытого вопроса — и что человек уже сказал, не ответив
         tasks: f.tasks.map((t) => ({ ...t, line: t.line ?? (t.kind === "ask" && t.over === null ? unsettled(d, t.row) : undefined) })).map((t) => ({ kind: t.kind, ...(t.kind === "ask" ? { question: t.k } : {}), ...(t.who ? { who: t.who === "human" ? HUMAN : nameOf(t.who, sessions) } : {}), text: t.text, at: t.at, ...(t.till ? { till: t.till, or: t.or ?? "" } : {}), ...(t.options ? { options: t.options } : {}), ...(t.end ? { end: t.end, over: t.over! } : {}), ...(t.line ? { line: t.line } : {}) })),
         lines: [...(was?.lines ?? []), ...lines.map((l) => ({ at: l.at, by: l.by, text: l.text, ...(l.sys ? { sys: true } : {}) }))],
-      } };
+      });
     }
     const w = await worldOf(y, now), { order } = queueOf(w), nth = new Map(order.flatMap((s, k) => (s.want ? [[s.want.n, k + 1] as const] : []))), at = new Map<string, number>();
     order.forEach((s, k) => { const tag = (s.want ?? s.red).tag; if (!at.has(tag)) at.set(tag, k + 1); });

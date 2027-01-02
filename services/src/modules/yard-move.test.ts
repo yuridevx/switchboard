@@ -5,7 +5,7 @@ import { MEMORY_WRITERS, type Reply, type YardMove } from "@sb/protocol";
 import { act } from "../../test/coders.ts";
 import { all, full, post, said, shop, YARD } from "../../test/yard-shop.ts";
 import { shopDb } from "../../test/workshop.ts";
-import { cut, HOUR, MIN, number, type Site } from "../../test/yard.ts";
+import { cut, HOUR, MIN, number, session, type Site } from "../../test/yard.ts";
 import { list } from "./clock/contract.ts";
 
 afterEach(() => { vi.useRealTimers(); cut.after = Infinity; });
@@ -173,6 +173,24 @@ describe("переезд", () => {
     await x.does("root@laptop", { do: "task", ticket: (await x.get(id)).id, title: "проверь ты", to: "coder-2@laptop" });
     await x.run();
     expect(x.m.read.some((r) => r.to === "coder-2@laptop" && (r.frame as { text?: string }).text?.includes("источник 456"))).toBe(true);
+  });
+  // чьё: слово приёмщицы 2 янв. 2027 — свободные тикеты не-ведущих переписывать и снимать стало некому, кроме ведущей
+  it("переехавшее свободное переписывает, отдаёт и снимает та, что завела тикет, хотя бы её переименовали, а не новая сессия с её именем", async () => {
+    const x = await shop(), one = await post(x, "coder@laptop", { title: "Обойти столб" }), two = await post(x, "coder@laptop", { title: "Кнопка бледная" }), was = x.row("coder@laptop")!;
+    // первый заход оборвался: дела кладут заново, и завёвшая у них та же
+    cut.after = 3;
+    await x.apply({ move: true });
+    cut.after = Infinity;
+    x.need(await x.apply({ move: true }));
+    x.put("coder@laptop", { callsign: "writer@laptop", spec: { ...was.spec, name: "writer" } });
+    x.s.state.sessions = [...x.s.state.sessions, session("coder@laptop", 5)];
+    const at = { one: (await x.get(one)).id, two: (await x.get(two)).id };
+    for (const f of [{ do: "edit", title: "Другое" }, { do: "task", title: "делай", to: "coder-2@laptop" }, { do: "drop", line: "не надо" }]) expect(await x.act("coder@laptop", { ticket: at.one, ...f })).toMatchObject({ ok: false, error: "not_yours" });
+    await x.does("writer@laptop", { do: "edit", ticket: at.one, title: "Точнее" });
+    await x.does("writer@laptop", { do: "task", ticket: at.one, title: "делай", to: "coder-2@laptop" });
+    await x.does("writer@laptop", { do: "drop", ticket: at.two, line: "не надо" });
+    await x.run();
+    expect([(await x.get(at.one)).title, (await x.get(at.one)).who, (await x.get(at.two)).end]).toEqual(["Точнее", "coder-2@laptop", "dropped"]);
   });
   it("свободное со сроком: слова срока получает та, кому дали дело", async () => {
     const x = await shop(), id = await post(x, "root@laptop", { title: "Обойти столб" });

@@ -159,7 +159,7 @@ export const yardGet = request("yard.get", {
   owner: "yard", target: "service", atHand: true, reads: true,
   tool: "Работа проекта на Верфи: цели и дела. Без полей — mine: твои открытые задачи; goals: чем заняты и что следующее по порядку, прочее — счётом. tag — одна цель: её число, чем держится (cells), цели под ней, дела; project — весь проект. ticket — дело целиком: «готово» строками с ответами, задачи, хронология; и прежний тикет — w41. find — слова, и у законченных. Бери перед работой: не делают ли это уже.",
   example: { tag: "sekhema" },
-  /** full — ответ для страницы: все цели и открытые дела */
+  /** full — без сокращений: дело со всей историей прежнего тикета, а без ticket — ответ для страницы: все цели и открытые дела */
   input: z.object({ project: z.string().optional(), tag: z.string().optional(), ticket: z.string().optional(), find: z.string().min(1).optional(), full: z.literal(true).optional() }),
   output: z.object({
     mine: z.array(CaseBrief).optional(), goals: z.array(GoalBrief).optional(), cells: z.array(YardCell).optional(), cases: z.array(CaseBrief).optional(), more: z.string().optional(), case: YardCase.optional(),
