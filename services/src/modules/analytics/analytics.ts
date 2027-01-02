@@ -1,8 +1,9 @@
 // История — ClickHouse: записи разговоров и строки журналов машин. Машина шлёт свои файлы пачками с места остановки; расход считается
 // прямо из записей ответа модели — отдельной таблицы вызовов нет. Его отказ ломает только отчёты и чтение истории: точки и подъём от него не зависят.
 import { analyticsQuery, analyticsState, canReach, FIND_FROM, hiddenBy, kindOf, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, useAdd, useGet, type UseKey, machineOf, personOf, Refusal, saysIt, TALK_FILE, TalkRecord, wordOf, type LogLine, type FleetLine, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
-import { type Env, type Module, changed, handle } from "../../env.ts";
+import { type Ctx, type Env, type Module, changed, handle } from "../../env.ts";
 import { clickhouse, fleetBase } from "../../clickhouse.ts";
+import { projects } from "../../project.ts";
 import { records } from "../../records.ts";
 import { countUse, daysOf, type Deed, since } from "./use.ts";
 
@@ -109,23 +110,34 @@ export async function readTalk(env: Env, f: typeof fetch, fleet: string, i: { ta
 const SAID = 300;
 /** Слово человека в разговорах сессии по его началу (saysIt), новое первым: кто, что сказал и номер записи — из самой записи истории, её пишет ядро
  *  Host. Не нашлось — null. Ищут в разговорах сессии: ключ таблицы — разговор, отбор по одному позывному читал бы историю всего флота; и слово,
- *  сказанное до переезда сессии, лежит в том же разговоре под прежним позывным. */
-export async function spoken(env: Env, f: typeof fetch, fleet: string, i: { session: string; text: string }): Promise<{ who: string; words: string; id: string } | null> {
+ *  сказанное до переезда сессии, лежит в том же разговоре под прежним позывным. only — разговор чужого проекта: годится лишь сообщение этих людей и лишь
+ *  с первого слова; ответ на вопрос начинается словами сессии, а не человека, и не годится. */
+export async function spoken(env: Env, f: typeof fetch, fleet: string, i: { session: string; text: string; only?: string[] }): Promise<{ who: string; words: string; id: string } | null> {
   const query = `SELECT data FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND talk IN (SELECT talk FROM ${TALK} WHERE fleet = {fleet:String} AND session = {session:String}) AND ((kind = 'in' AND position(JSONExtractString(data, 'from'), '~') > 0) OR (kind = 'mark' AND JSONExtractString(data, 'what') = 'answer')) ORDER BY at DESC, seq DESC LIMIT ${SAID}`;
   for (const { data } of await rowsOf<{ data: string }>(env, f, TALK, query, { fleet, session: i.session })) {
-    const word = wordOf(JSON.parse(data) as TalkRecord);
-    if (word?.id && saysIt(word.words, i.text)) return { who: personOf(word.who)!, words: word.words, id: word.id };
+    const r = JSON.parse(data) as TalkRecord, word = wordOf(r);
+    if (!word?.id || !saysIt(word.words, i.text, !!i.only)) continue;
+    const who = personOf(word.who)!;
+    if (!i.only || (r.kind === "in" && i.only.includes(who))) return { who, words: word.words, id: word.id };
   }
   return null;
 }
 
-/** Слово человека по его началу — одна сверка на флот: сессия, которой оно сказано, стоит в проекте project, и в истории её разговоров оно есть.
- *  Кто и что сказал — из записи, а не из вызова. Не сошлось — отказ no_word: что не сошлось и hint. */
-export async function cited(c: { env: Env; fetch: typeof fetch; fleet: string }, sessions: Array<{ callsign: string; spec: { project?: string | null } }>, project: string, at: { session: string; text: string }, /** что делать спросившему при отказе */ hint: string): Promise<{ who: string; words: string; id: string }> {
-  if (sessions.find((s) => s.callsign === at.session)?.spec.project !== project) throw new Refusal("no_word", `сессии ${at.session} в этом проекте нет: слово человека принимается из разговора сессии того же проекта. ${hint}`);
-  const said = await spoken(c.env, c.fetch, c.fleet, at);
-  if (!said) throw new Refusal("no_word", `среди последних слов человека сессии ${at.session} нет «${at.text}»: приведи начало его сообщения дословно; сказал другой сессии — назови её в session; пришло только что — повтори через несколько секунд. ${hint}`);
-  return said;
+/** Слово человека по его началу — одна сверка на флот: в истории разговоров названной сессии оно есть. Кто и что сказал — из записи, а не из вызова.
+ *  Сессия другого проекта — годится слово участника обоих проектов. Читать тот разговор спросившая не вправе: в ответе — её же текст, а отказ один на все
+ *  причины, чтобы не узнать по нему, есть ли такая сессия и говорил ли это кто-то другой. sessions — картина всего флота.
+ *  Не сошлось — отказ no_word: что не сошлось и hint. */
+export async function cited(c: Pick<Ctx, "env" | "fetch" | "fleet" | "platform">, sessions: Array<{ callsign: string; spec: { project?: string | null } }>, project: string, at: { session: string; text: string }, /** что делать спросившему при отказе */ hint: string): Promise<{ who: string; words: string; id: string }> {
+  const home = sessions.find((s) => s.callsign === at.session)?.spec.project;
+  if (home === project) {
+    const said = await spoken(c.env, c.fetch, c.fleet, at);
+    if (!said) throw new Refusal("no_word", `среди последних слов человека сессии ${at.session} нет «${at.text}»: приведи начало его сообщения дословно; сказал другой сессии — назови её в session; пришло только что — повтори через несколько секунд. ${hint}`);
+    return said;
+  }
+  const all = await projects(c, c.fleet), [here, there] = [project, home].map((id) => all.find((p) => p.id === id)?.members ?? []), only = here!.filter((m) => there!.includes(m));
+  const said = only.length ? await spoken(c.env, c.fetch, c.fleet, { ...at, only }) : null;
+  if (!said) throw new Refusal("no_word", `сессии ${at.session} в этом проекте нет, а из другого проекта принимается только сообщение участника обоих проектов, с первого его слова: такого среди последних нет. ${hint}`);
+  return { ...said, words: at.text };
 }
 
 /** Беды сессии за время отрезка: строки её Host уровня warn и error — те же, что он шлёт в живую ленту. Посредник и службы пишут о том же отказе

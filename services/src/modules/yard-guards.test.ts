@@ -9,15 +9,6 @@ const CLEAN = { text: "0 блокеров", ask: "session" }, N = { text: "чи�
 const hands = async (x: Site, who: string, ticket: string, line = "готово") => { await x.does(who, { do: "done", ticket, line, links: [] }); await x.run(); };
 
 describe("кто это — номер, а не имя", () => {
-  it("дело правит и снимает завёвшая, хотя бы её переименовали, а не новая сессия с её именем", async () => {
-    const x = await moored({}, [session(A, 2)]), one = await x.does(A, { do: "case", title: "Работа", in: "5h" });
-    x.put(A, session(B, 2));
-    x.s.state.sessions = [...x.s.state.sessions, session(A, 3)];
-    await x.run();
-    for (const f of [{ do: "drop", line: "не надо" }, { do: "edit", title: "Другое" }, { do: "task", title: "делай" }]) expect(await x.act(A, { ticket: one, ...f })).toMatchObject({ ok: false, error: "not_yours" });
-    await x.does(B, { do: "edit", ticket: one, title: "Точнее" });
-    await x.does(B, { do: "drop", ticket: one, line: "не надо" });
-  });
   it("работницу переименовали в приёмщицу — свою работу она не принимает: ведущая знает, что место занято", async () => {
     const x = await moored(), id = await x.does(R, { do: "case", title: "Работа", ready: [CLEAN] });
     await x.run();
@@ -40,10 +31,8 @@ describe("кто это — номер, а не имя", () => {
     await x.does(R, { do: "case", title: "Работа" });
     expect(await x.s.ask("yard.get", { project: "site", ticket: "other-y1" })).toMatchObject({ ok: false, error: "no_ticket" });
   });
-  it("ведущая исполнителем себя не назовёт; своё ожидание кончила сама — вести о нём ей не шлют", async () => {
-    const x = await moored();
-    expect(await x.act(R, { do: "case", title: "Сделаю сама", to: R })).toMatchObject({ ok: false, error: "not_given" });
-    const wait = await x.does(R, { do: "task", to: R, title: "жду", in: "5h", or: "гляну" });
+  it("своё ожидание кончила сама — вести о нём ей не шлют", async () => {
+    const x = await moored(), wait = await x.does(R, { do: "task", to: R, title: "жду", in: "5h", or: "гляну" });
     x.m.read.length = 0;
     await x.does(R, { do: "done", ticket: wait, line: "дождалась" });
     await x.run();

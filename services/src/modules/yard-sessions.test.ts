@@ -510,14 +510,16 @@ describe("сессии", () => {
     await x.run(Date.now() + 2 * HOUR + 2 * MIN);
     expect(await x.get(id)).toMatchObject({ state: "stuck" });
   });
-  it("дело с to делает названная сессия: работника не открывают, руки она не занимает; ведущей дел не дают", async () => {
+  it("дело с to делает названная сессия: работника не открывают, руки она не занимает; ведущей — тоже", async () => {
     const x = await moored({ pace: { size: 1 }, tags: [{ name: "road", lead: {} }] }, [session("talk@laptop", 5)]);
     const id = await x.does("talk@laptop", { do: "case", title: "Сама поправлю", to: "talk@laptop" });
     await x.does("root@laptop", { do: "case", title: "Обойти столб" });
     await x.run();
     expect(x.sent("notice")).toMatchObject([{ to: "talk@laptop", kind: "task", ticket: id }]);
     expect(x.sent("role.wake").map((f) => f.name).filter((n) => n !== "root")).toEqual(["site-y2"]);
-    expect(await x.act("talk@laptop", { do: "case", title: "Дай ведущей", to: "road@laptop" })).toMatchObject({ ok: false, error: "not_given", why: expect.stringContaining('tag: "road"') });
+    const own = [await x.does("talk@laptop", { do: "case", title: "Поправь ряд", to: "road@laptop" }), await x.does("road@laptop", { do: "case", title: "Сделаю сама", tag: "road", to: "road@laptop" }), await x.does("talk@laptop", { do: "task", to: "road@laptop", title: "Посчитай столбы" })];
+    await x.run();
+    expect(await Promise.all(own.map(async (t) => { const c = await x.get(t); return [c.state, c.who]; }))).toEqual(own.map(() => ["go", "road@laptop"]));
   });
   // чьё: стоп совета 1 янв. 2027 — побудка ведущей уходила сессии другого проекта
   it("имя ведущей занято сессией другого проекта: применение об этом говорит, чужая ничего не слышит; освободили имя — своя открыта", async () => {

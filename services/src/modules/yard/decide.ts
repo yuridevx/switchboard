@@ -3,7 +3,7 @@
 import { awake, bySerial, caseId, caseOf, isUp, numberLink, sessionName, type SessionRow, WORKSHOP, YARD } from "@sb/protocol";
 import type { Op } from "../../records.ts";
 import { addOps, BARE, cut, deedOf, down, editOps, FLIGHT_MS, folderIn, type Full, goalOf, heardOps, held, isDue, met, nameOf, newCase, ours, overOp, roundOps, type Say, seatName, seats, sendId, sooner, taskOp, unsent, withHuman } from "./base.ts";
-import { digestText, due, type News } from "./digest.ts";
+import { digestText, due, type News, SHOWN } from "./digest.ts";
 import { askOf, isWork, keyOf, next, opened, seen, unsettled } from "./flow.ts";
 import type { Slot } from "./pick.ts";
 import { type Goal, leadOf, seatOf, termsOf, titleOf, type Tree, underLead } from "./tree.ts";
@@ -60,7 +60,7 @@ export function hearer(w: Pick<World, "sessions" | "project" | "now">, f: Full |
   return down(row) || (s.kind === "note" && !isUp(row.state)) ? Infinity : row;
 }
 function words(w: World, p: Plan): void {
-  for (const s of w.says) {
+  for (const s of w.says) if (!w.tree.of.has(s.who)) {
     const to = hearer(w, w.open.find((f) => f.c.n === s.n), s);
     if (to === undefined) p.ops.push(["DELETE FROM says WHERE id = ?", s.id]);
     else if (typeof to === "number") p.soon(to);
@@ -173,6 +173,9 @@ function sweep(w: World, p: Plan): void {
 function brief(w: World, p: Plan): void {
   const { now, tree, open } = w, id = (n: number) => caseId(w.project, n), at = (f: Full): Goal => goalOf(tree, f.c.tag), deeds = open.filter((f) => f.c.tag !== null), { news } = p;
   for (const g of tree.of.values()) {
+    // чужие правки дел её ветки — один повод, сколько бы их ни было
+    const edits = w.says.filter((x) => tree.of.has(x.who) && leadOf(goalOf(tree, x.who)) === g), rest = [...new Set(edits.slice(SHOWN).map((x) => id(x.n)))];
+    if (edits.length) news.push({ goal: g, key: `edits:${edits[0]!.id}`, says: edits.map((x) => x.id), text: ["дела твоей ветки правили другие", ...edits.slice(0, SHOWN).map((x) => `· ${x.text}`), ...(rest.length ? [`· и ещё ${rest.length}: ${rest.join(", ")} — кто и почему, в хронологии`] : [])].join("\n  ") });
     const s = g.main ? w.shot.get(g.main) : undefined, goal = g.main ? w.def.numbers[g.main]!.goal : "";
     if (s?.crossed !== undefined && now - s.crossed < DAY) news.push({ goal: g, key: `${s.out ? "left" : "won"}:${g.tag}:${s.crossed}`, text: `цель «${titleOf(g)}» ${s.out ? "ушла" : "взята"}: ${shown(s.value!)} при ${goal}` });
     // упала — новое в её ветке не слышит никто, пока её не поднимут: остановленную человеком он и поднимет
@@ -192,7 +195,7 @@ function brief(w: World, p: Plan): void {
     // рано по такту, ведущей ещё нет, она стоит или с ней говорит человек — поводы ждут следующего прохода
     if (now < Math.max(from, human)) { p.soon(Math.max(from, human)); continue; }
     if (g && (!row || !isUp(row.state))) continue;
-    p.call(`digest/${who}`, { who, last, keys: mine.map((n) => n.key), count: mine.length, text: g ? digest(w, g, mine) : mine.map((n) => n.text).join("\n") });
+    p.call(`digest/${who}`, { who, last, keys: mine.map((n) => n.key), count: mine.length, says: mine.flatMap((n) => n.says ?? []), text: g ? digest(w, g, mine) : mine.map((n) => n.text).join("\n") });
   }
 }
 function digest(w: World, g: Goal, mine: News[]): string {
