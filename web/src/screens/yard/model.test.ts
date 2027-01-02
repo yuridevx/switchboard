@@ -5,7 +5,7 @@ import { type Mark, marksBy, marksOf, onMap, seatOf } from "./marks.ts";
 import { valueWord } from "../shop/Spark.tsx";
 import { briefOf, heldWord, leadOf, led, nearWord, nthOf, numberWord, pathOf, share, wordsOf, yardOf } from "./model.ts";
 
-const answer = (f: object = { full: true }) => yardHandlers(1_800_000_000_000, {})["yard.get"]({ project: "lavka", ...f }) as any, y = yardOf(answer().page, "Лавка"), g = (tag: string) => y.of.get(tag)!;
+const answer = (f: object = { page: true }) => yardHandlers(1_800_000_000_000, {})["yard.get"]({ project: "lavka", ...f }) as any, y = yardOf(answer().page, "Лавка"), g = (tag: string) => y.of.get(tag)!;
 const words = (m: Record<string, Mark>) => Object.fromEntries(Object.entries(m).map(([at, { bits }]) => [at, bits.map((b) => b.text).join(" ")]));
 
 describe("цель словами", () => {

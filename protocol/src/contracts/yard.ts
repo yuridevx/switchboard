@@ -152,17 +152,17 @@ export type YardAsk = z.infer<typeof YardAsk>;
 /** Цель одной строкой: hands, cases и day — рук, открытых дел и сделанных за сутки у неё со всем, что под ней. */
 const GoalBrief = z.object({ tag: z.string(), title: z.string(), number: z.string().optional(), state: GoalState, hands: z.number().optional(), cases: z.number().optional(), day: z.number().optional(), lead: z.string().optional() });
 export type GoalBrief = z.infer<typeof GoalBrief>;
-/** moved — у найденного по словам: ищут и среди законченных. */
-const CaseBrief = YardRow.pick({ id: true, tag: true, title: true, state: true, step: true, who: true, asker: true, urgent: true, till: true }).extend({ moved: z.number().optional() });
+/** moved — у найденного по словам: ищут и среди законченных; step нет только в полном списке. */
+const CaseBrief = YardRow.pick({ id: true, tag: true, title: true, state: true, step: true, who: true, asker: true, urgent: true, till: true }).partial({ step: true }).extend({ moved: z.number().optional() });
 
 export const yardGet = request("yard.get", {
-  owner: "yard", target: "service", atHand: true, reads: true,
-  tool: "Работа проекта на Верфи: цели и дела. Без полей — mine: твои открытые задачи; goals: чем заняты и что следующее по порядку, прочее — счётом. tag — одна цель: её число, чем держится (cells), цели под ней, дела; project — весь проект. ticket — дело целиком: «готово» строками с ответами, задачи, хронология; и прежний тикет — w41. find — слова, и у законченных. Бери перед работой: не делают ли это уже.",
+  owner: "yard", target: "service", atHand: true, reads: true, hidden: ["page"], long: { list: "cases" },
+  tool: "Работа проекта на Верфи: цели и дела. Без полей — mine: твои открытые задачи; goals: чем заняты и что следующее по порядку, прочее — счётом. tag — одна цель: её число, чем держится (cells), цели под ней, дела; project — весь проект. ticket — дело целиком: «готово» с ответами, задачи, хронология; и прежний тикет — w41. find — слова, и у законченных. full — все открытые дела строками, с tag — его ветки; cut — вошло не всё: дальше full: номер последнего. Бери перед работой: не делают ли это уже.",
   example: { tag: "sekhema" },
-  /** full — без сокращений: дело со всей историей прежнего тикета, а без ticket — ответ для страницы: все цели и открытые дела */
-  input: z.object({ project: z.string().optional(), tag: z.string().optional(), ticket: z.string().optional(), find: z.string().min(1).optional(), full: z.literal(true).optional() }),
+  /** full — с ticket: дело со всей историей прежнего тикета; без него — открытые дела по порядку номеров, номер — только те, что после него. page — ответ для страницы: все цели и открытые дела */
+  input: z.object({ project: z.string().optional(), tag: z.string().optional(), ticket: z.string().optional(), find: z.string().min(1).optional(), full: z.union([z.literal(true), z.string()]).optional(), page: z.literal(true).optional() }),
   output: z.object({
-    mine: z.array(CaseBrief).optional(), goals: z.array(GoalBrief).optional(), cells: z.array(YardCell).optional(), cases: z.array(CaseBrief).optional(), more: z.string().optional(), case: YardCase.optional(),
+    mine: z.array(CaseBrief).optional(), goals: z.array(GoalBrief).optional(), cells: z.array(YardCell).optional(), cases: z.array(CaseBrief).optional(), /** конец cases не вошёл в ход модели */ cut: z.boolean().optional(), more: z.string().optional(), case: YardCase.optional(),
     page: z.object({ goals: z.array(YardGoal), cells: z.array(YardCell), cases: z.array(YardRow), asks: z.array(YardAsk), at: z.number(), commit: z.string() }).optional(),
   }),
 });
