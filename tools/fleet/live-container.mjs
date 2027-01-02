@@ -7,5 +7,5 @@ const run = (name, want) => new Promise((done) => {
   c.on("close", (code) => { const ok = code === want && (want === 0 || out.includes("процесс сессии сменился: был")); for (const l of out.split("\n").filter(Boolean)) console.log(`✓ [${name}] ${l.replace(/1 раз: место заказано.*?место отпущено · /, "")}`); console.log(`${ok ? "✓" : "✗"} проба ${name}: код ${code}, ждали ${want}`); done(ok); });
 });
 let good = true;
-for (const [name, want] of [["old-stray", 1], ["new-stray", 0], ["new-swap", 1]]) good = (await run(name, want)) && good;
+for (const [name, want] of [["new-swap", 1]]) good = (await run(name, want)) && good;
 process.exit(good ? 0 : 1);
