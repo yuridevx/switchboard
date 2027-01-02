@@ -198,7 +198,7 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
     return root ? { ...done(await toMachine(y.w, y.fleet, y.trace, YARD, { type: "session.open", to: `@${machineOf(root.callsign)}`, spec: { name: FOLDER(y.project), title: "Работники Верфи", cwd, key, model, project: y.project }, place: { under: root.callsign }, stopped: true })), hold: true } : {};
   },
   async digest(y, i) {
-    const { who, last, keys, count, text } = i as Input & { who: string; last: number; keys: string[]; count: number; text: string }, now = Date.now(), ops: Op[] = [["UPDATE told SET at = ? WHERE who = ? AND key IN (SELECT value FROM json_each(?))", now, who, JSON.stringify(keys)]];
+    const { who, last, keys, count, says = [], text } = i as Input & { who: string; last: number; keys: string[]; count: number; says?: number[]; text: string }, now = Date.now(), ops: Op[] = [["UPDATE told SET at = ? WHERE who = ? AND key IN (SELECT value FROM json_each(?))", now, who, JSON.stringify(keys)], ["DELETE FROM says WHERE id IN (SELECT value FROM json_each(?))", JSON.stringify(says)]];
     // ведущей нет: повод стоит у верхней слишком долго — человеку
     if (!who) { await summon(y, y.def.call, { title: `Ждёт решения: ${count}`, text, kind: "alert", subject: `yard/${y.project}`, path: shopPath(y.project) }); return { ops }; }
     const g = y.tree.of.get(who), row = g && (await y.leads(await y.sessions()))(g);

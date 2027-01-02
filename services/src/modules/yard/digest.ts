@@ -2,9 +2,10 @@
 // сводке суток, а стоит дольше early — слышит и ведущая выше; над верхней — человек. Вставшее в сводке всё, в работе и дальше по порядку — по пять.
 import { type Goal, leadOf } from "./tree.ts";
 
-const DAY = 86_400_000, SHOWN = 5;
-/** Повод: goal — чья цель; key — чем он отличается от других; stands — стоит, пока его не решат: повторяют и поднимают выше. rank — порядок в сводке. */
-export type News = { goal: Goal; key: string; text: string; stands?: true };
+const DAY = 86_400_000;
+export const SHOWN = 5;
+/** Повод: goal — чья цель; key — чем он отличается от других; stands — стоит, пока его не решат: повторяют и поднимают выше. says — слова, которые он несёт: сказан — их стирают. */
+export type News = { goal: Goal; key: string; text: string; stands?: true; says?: number[] };
 /** Что ведущей уже сказано: key → когда появился и когда сказан последний раз; сказать ещё не успели — at 0. */
 export type Told = ReadonlyMap<string, { first: number; at: number }>;
 export type Due = { lead: Goal | null; news: News[] };
