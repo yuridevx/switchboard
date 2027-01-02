@@ -68,6 +68,8 @@ export function rowsOf(tree: Tree, c: Rows): Line[] {
   const g = tree.of.get(c.tag) ?? tree.top, seat = seatOf(tree, c.place ?? undefined), from = (x: Goal): Line[] => (x.own.ready ?? []).map((l) => ({ ...l, from: x.tag }));
   return [...upward(g).reverse().flatMap(from), ...(seat && !upward(g).includes(seat) ? from(seat) : []), ...c.ready];
 }
+/** Условия цели и места, по которым дело примут, когда назовут правку, — словами с ответчиком; у мелкого их нет. */
+export const goalRows = (tree: Tree, c: Omit<Rows, "tag"> & { tag: string | null }): string[] => (c.tag === null || c.ready.some((l) => l.only) ? [] : rowsOf(tree, { ...c, tag: c.tag }).flatMap((l) => (l.from ? `${l.text} (${[l.ask, l.plan && "plan", l.code && "code"].filter(Boolean).join(", ")})` : [])));
 /** Замысел принимают раньше правок, и о них он не бывает: чем такая строка негодна. */
 export const badPlan = (l: ReadyLine): string | undefined => (l.plan && (l.code || l.ask === "pr") ? `plan и ${l.code ? "code" : "ask: pr"} вместе не бывают: замысел принимают раньше, чем есть правка. Нужно и то и другое — две строки` : undefined);
 /** Строка о коде: действует, когда правка названа. */
