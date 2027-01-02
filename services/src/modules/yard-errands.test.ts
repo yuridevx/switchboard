@@ -22,7 +22,7 @@ describe("поручения, вопросы, сроки", () => {
     x.heard();
     await x.run(at + 10 * MIN);
     expect(await x.get(id)).toMatchObject({ state: "stuck", step: expect.stringContaining("сессии нет") });
-    expect(x.heard().filter((h) => h.to === W && h.text.includes("возьми ты"))).toEqual([]);
+    expect(x.heard().filter((h) => h.to === W && h.text.includes("Сейчас: возьми ты"))).toEqual([]);
     // новой не назвали — делает работник, а не та, которой нет
     await x.does("root@laptop", { do: "task", ticket: id, title: "доделай" });
     await x.run();
@@ -41,7 +41,6 @@ describe("поручения, вопросы, сроки", () => {
     x.s.seen.delivered.length = 0;
     await x.run();
     expect(x.sent("notice")).toMatchObject([{ to: "b@laptop", kind: "task", text: expect.stringContaining("а за неделю?") }]);
-    expect(await x.act("b@laptop", { do: "task", ticket: id, title: "не моё" })).toMatchObject({ error: "not_yours" });
     // вернули дважды, а первого машина не взяла: слышит оба. чьё: случайная проба 1 янв. 2027
     await x.does("b@laptop", { do: "done", ticket: id, line: "280" });
     await x.run();

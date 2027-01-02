@@ -189,13 +189,13 @@ describe("мелочи первого дня", () => {
     await x.run();
     expect([(await x.get(id)).who, (await x.get(own)).who]).toEqual([`${id}@laptop`, W]);
   });
-  it("слово о сданном деле: кто вправе дать работу, тому сказано как; прочим — что решит ведущая", async () => {
+  it("слово о сданном деле: сказано, кто его услышит и как дать работу", async () => {
     const x = await moored({ ready: [CLEAN], tags: [{ name: "road", lead: {} }] }, [session(H, 6)]), id = await x.does(R, { do: "case", title: "Забор", tag: "road" });
     await x.run();
     await x.does(W, { do: "done", ticket: id, links: [] });
     await x.run();
     const note = async (who: string) => x.need<Said>(await x.act(who, { do: "say", ticket: id, line: "столб шатается" })).notes?.find((n) => n.sign === "некому")?.text;
-    expect([await note(H), await note(R)]).toEqual([expect.stringMatching(/услышит ведущая, и нужна ли работа, решит она$/), expect.stringContaining('do "task" с ticket')]);
+    expect([await note(H), await note(R)]).toEqual([expect.stringMatching(/услышит ведущая.*do "task" с ticket$/), expect.stringContaining('do "task" с ticket')]);
   });
   it("в чтении цели следующие по порядку стоят раньше отложенных, и без полей они тоже видны", async () => {
     const x = await moored({ pace: { size: 1 } }), ids: string[] = [];
