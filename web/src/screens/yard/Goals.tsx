@@ -93,7 +93,7 @@ function DeedRow({ on, id, d: row, open, flip, far }: { on: YardOn; id: string; 
   return (
     <div ref={box} className={`gl-deed${open ? " open" : ""}`} data-deed={id}>
       {d && <button type="button" className="gl-line" aria-expanded={open} onClick={flip}><span className="gl-title">{d.title}{far && <mark>{far}</mark>}</span><Steps d={d} /><span className={`gl-step ${d.end ?? d.state}`}>{d.step}</span><span className="gl-who">{d.who && d.who !== HUMAN ? nameOf(d.who) : ""}</span><span className="gl-when">{ago(d.moved, on.now)}</span></button>}
-      {open && (c && d ? <More on={on} c={c} me={d} /> : got.error ? <Failed error={got.error} retry={() => void got.refetch()} /> : <div className="gl-more" />)}
+      {open && (c && d ? <More on={on} c={c} me={d} /> : got.error ? <Failed error={got.error} retry={() => void got.refetch()} /> : <div className={d ? "gl-more" : "sh-wait"} />)}
     </div>
   );
 }
