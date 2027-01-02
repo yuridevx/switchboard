@@ -181,7 +181,7 @@ function brief(w: World, p: Plan): void {
     // упала — новое в её ветке не слышит никто, пока её не поднимут: остановленную человеком он и поднимет
     if (g.own.lead && w.lead(g)?.state === "failed") news.push({ goal: g.up!, key: `down:${g.tag}`, stands: true, text: `${w.lead(g)!.callsign}, ведущая цели «${titleOf(g)}», упала: что нового в её ветке, не слышит никто` });
     // самый дорогой простой. Дела из главного числа сами не заводятся: что делать, решает ведущая, а своей у цели нет — ближайшая сверху
-    if (bare(w, g, queued)) news.push({ goal: g, key: `idle:${g.tag}`, stands: true, text: `цель «${titleOf(g)}» вне меры (${shown(s!.value!)} при ${goal}), а дел нет ни у неё, ни под ней: заведи дело, поправь порядок целей или число рук; не сейчас — поставь на паузу (pace.size: 0)` });
+    if (bare(w, g, queued)) news.push({ goal: g, key: `idle:${g.tag}`, stands: true, text: `цель «${titleOf(g)}» вне меры (${shown(s!.value!)} при ${goal}), а дел нет ни у неё, ни под ней, и сами они не заведутся: заведи дело, а не сейчас — поставь на паузу (pace.size: 0)` });
   }
   // своё дело ведущей не новость
   for (const f of deeds) if (f.c.by !== YARD && f.c.by !== w.lead(at(f))?.callsign && now - f.c.since < DAY) news.push({ goal: at(f), key: `new:${f.c.n}`, text: `${id(f.c.n)} «${f.c.title}» — от ${nameOf(f.c.by, w.sessions)}` });
