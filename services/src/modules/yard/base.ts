@@ -27,6 +27,7 @@ const SCHEMA = [
   "CREATE INDEX IF NOT EXISTS cases_over ON cases (over)",
   "CREATE INDEX IF NOT EXISTS cases_key ON cases (key) WHERE key IS NOT NULL",
   "CREATE INDEX IF NOT EXISTS cases_was ON cases (was) WHERE was IS NOT NULL",
+  "CREATE INDEX IF NOT EXISTS cases_dup ON cases (n) WHERE end = 'dup'",
   // задача: who — номер сессии или адрес человека, нет — сессию ещё не открыли. sent — когда отвезена: нет — везёт проход, хотя бы Worker и умер посреди. heard — когда о ней
   // последний раз что-то сказали; till, word и cond — срок, что тогда и команда, которая приводит его раньше; told — у отвезённой: 1 — сессии сказано, что ход кончается без решения; 2 — слова взяла, а прочла ли их, надо спросить машину
   `CREATE TABLE IF NOT EXISTS tasks (k INTEGER PRIMARY KEY AUTOINCREMENT, n INTEGER NOT NULL, kind TEXT NOT NULL, row TEXT, who TEXT, by TEXT NOT NULL, text TEXT NOT NULL, options TEXT, at INTEGER NOT NULL, sent INTEGER, heard INTEGER NOT NULL,
@@ -219,11 +220,11 @@ export const carried = (t: Pick<Task, "sent" | "text">): boolean => t.sent !== n
 export const BARE = { plan: "напиши замысел", do: "сделай дело" };
 /** Вопрос, каким его видит человек: у вопроса без дела, пока он и есть заголовок, — суть. */
 export const askText = ({ c }: Pick<Full, "c">, t: Pick<Task, "text">): string => (c.tag === null && t.text === c.title ? c.gist || t.text : t.text);
-/** Слова задачи вида kind, которых ещё никто не прочёл: велённое ведущей, задача, не взятая машиной, вопрос без ответа. Новые (words) встают за ними, а не вместо них: пока рук, связи или ответа
- *  нет, сказать успевают не раз. Заголовок поручения и служебное «сделай дело» придут и так. */
-export function onto({ c, tasks }: Pick<Full, "c" | "tasks">, kind: Task["kind"], words = ""): string {
-  const ask = kind === "ask", last = ask ? tasks.find((t) => t.over === null && t.kind === "ask" && !t.row) : tasks.findLast(isWork), old = (ask ? null : c.bid) ?? (last && (ask || !carried(last)) ? (ask ? askText({ c }, last) : last.text) : "");
-  return [!ask && (old === c.title || Object.values(BARE).includes(old)) ? "" : old, words].filter(Boolean).join(ask ? " " : ". Следом сказано: ");
+/** Слова работы, которых ещё никто не прочёл: велённое ведущей или задача, не взятая машиной. Новые (words) встают за ними, а не вместо них: пока рук или связи нет, сказать успевают не раз.
+ *  Заголовок поручения и служебное «сделай дело» придут и так. */
+export function onto({ c, tasks }: Pick<Full, "c" | "tasks">, words = ""): string {
+  const last = tasks.findLast(isWork), old = c.bid ?? (last && !carried(last) ? last.text : "");
+  return [old === c.title || Object.values(BARE).includes(old) ? "" : old, words].filter(Boolean).join(". Следом сказано: ");
 }
 /** Ведёт ли who дело без перерыва: прежняя отвезённая задача того же рода — её. Нет — дела она не видела или с тех пор его вела другая: «Что было» приходит вместе с задачей. */
 export const met = ({ tasks }: Pick<Full, "tasks">, t: Pick<Task, "k" | "kind" | "row">, who: string | null): boolean => tasks.findLast((x) => x.k !== t.k && carried(x) && isWork(x) === isWork(t) && stemOf(x.row ?? "") === stemOf(t.row ?? ""))?.who === who;

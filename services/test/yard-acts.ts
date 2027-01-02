@@ -10,7 +10,15 @@ export type Bench = { x: Site; all: Deed[]; main: () => string; handed: string; 
 const CLEAN = { text: "0 блокеров", ask: "session" }, WORDS = { text: "тексты приняты", ask: "human" };
 
 const edit = async (x: Site, id: string, o: object) => { await x.does(ROOT, { do: "edit", ticket: id, ...o }); await x.run(); return id; };
-const join = async (x: Site, dup: string, into: string) => { await x.does(ROOT, { do: "drop", ticket: dup, into, line: "одно и то же" }); await x.run(); return into; };
+/** Влить и взять у дубля его строки, как велит ответ. */
+const join = async (x: Site, dup: string, into: string) => {
+  const own = async (id: string) => (await x.get(id)).ready.flatMap(({ word: _, note: __, at: ___, from, ...l }) => (from ? [] : [l])), [mine, his] = [await own(into), await own(dup)];
+  await x.does(ROOT, { do: "drop", ticket: dup, into, line: "одно и то же" });
+  const more = his.filter((l) => !mine.some((m) => m.ask === l.ask && m.text === l.text));
+  if (more.length) await x.does(ROOT, { do: "edit", ticket: into, ready: [...mine, ...more] });
+  await x.run();
+  return into;
+};
 const less = ({ ready, row }: Deed) => ({ ready: ready.filter((l) => l !== row) });
 /** Сделать с делом и сказать, где его теперь искать: слитое — в основном. Дело, которому такое действие не подходит, — пусто. */
 export const ACTS: Record<string, (b: Bench, d: Deed) => Promise<string | undefined>> = {

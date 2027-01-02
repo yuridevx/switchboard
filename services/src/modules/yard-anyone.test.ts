@@ -188,10 +188,12 @@ describe("что осталось смыслом", () => {
     await x.does(H, { do: "say", ticket: id, in: "5h", or: "глянь позже" });
     expect(await x.db().all("SELECT cond, word FROM tasks WHERE over IS NULL ORDER BY k")).toEqual(["гляну", "глянь позже"].map((word) => ({ word, cond: JSON.stringify(when) })));
   });
-  it("обычное дело влили в мелкое: числовая строка цели у него есть", async () => {
+  it("обычное дело влили в мелкое: мелкое прежнее, а ответ называет и числовую строку цели, и как её вернуть", async () => {
     const x = await moored({ tags: [{ name: "road", ready: [{ text: "быстро", ask: "number:wait" }] }], numbers: { wait: number({ tag: "road" }) } });
     const small = await x.does(R, { do: "case", title: "Опечатка", tag: "road", in: "9h", ready: [{ text: "слито", ask: "pr", only: true }] }), big = await x.does(R, { do: "case", title: "Переделка", tag: "road", in: "9h" });
-    await x.does(R, { do: "drop", ticket: big, into: small, line: "одно" });
+    const notes = JSON.stringify(x.need<{ notes?: unknown }>(await x.act(R, { do: "drop", ticket: big, into: small, line: "одно" })).notes);
+    expect([(await x.get(small)).ready.map((l) => l.ask), notes.includes("number:wait"), notes.includes("ready без only")]).toEqual([["pr"], true, true]);
+    await x.does(R, { do: "edit", ticket: small, ready: [{ text: "слито", ask: "pr" }] });
     expect((await x.get(small)).ready.map((l) => l.ask).sort()).toEqual(["number:wait", "pr"]);
   });
 });
