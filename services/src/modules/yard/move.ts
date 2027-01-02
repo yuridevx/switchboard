@@ -103,9 +103,9 @@ async function joined(y: Yard, def: Op): Promise<void> {
 /** Дела прежнего круга и оборванного переезда. Закрытое самим переездом второй раз не прочесть: его дело остаётся. */
 const STALE = `n IN (SELECT n FROM cases WHERE was IS NOT NULL AND ${OPEN} AND was NOT IN (SELECT value FROM json_each(?)))`;
 /** Взять открытое делами — одной пачкой, на место положенных раньше. Кто держит — та и делает: дело названо ей, хода это не прерывает. Задача в чьих-то руках без часа не едет, кроме
- *  вопроса человеку. Свободное отложено на час тишины: ведущая поправит строки и порядок раньше первой руки; слова его срока — в части для машин: начинать дело они не велят, оно вправе ждать и другого. Ответ — новый номер каждого прежнего. */
+ *  вопроса человеку. Свободное отложено на час тишины: ведущая поправит строки и порядок раньше первой руки; слова его срока — в части для машин: начинать дело они не велят, оно вправе ждать и другого. Завёвшая — та, чьё имя под тикетом сейчас. Ответ — новый номер каждого прежнего. */
 async function take(y: Yard, { open, gone }: Leaving, boards: Record<string, string>): Promise<Map<string, string>> {
-  const now = Date.now(), sessions = await y.sessions(), root = (await y.root(sessions))?.serial, { quiet, early } = termsOf(y.tree.top), at: number[] = [], ops = ["tasks", "answers", "lines", "says", "cases"].map((t): Op => [`DELETE FROM ${t} WHERE ${STALE}`, JSON.stringify(gone)]);
+  const now = Date.now(), sessions = await y.sessions(), root = (await y.root(sessions))?.serial, { quiet, early } = termsOf(y.tree.top), at: number[] = [], ops = ["tasks", "answers", "lines", "says", "authors", "cases"].map((t): Op => [`DELETE FROM ${t} WHERE ${STALE}`, JSON.stringify(gone)]);
   for (const i of open) {
     const errand = isErrand(i), own = isOwn(i), holder = i.holder ?? null, asked = isAsk(i), asker = i.asker ?? (asked ? root : null) ?? null, row = bySerial(sessions, holder), term = i.term && !own ? { till: i.term.at, or: i.term.or, ...(i.term.when && !asked ? { cond: i.term.when } : {}) } : asked ? {} : { till: now + (errand && holder === asker && !isBack(i) && open.some((x) => i.links.includes(x.from)) ? early : quiet) };
     const c: Partial<Case> & Pick<Case, "title" | "by"> = {
@@ -116,7 +116,7 @@ async function take(y: Yard, { open, gone }: Leaving, boards: Record<string, str
     // уже отвезено: задача у неё в разговоре под прежним номером, новый назовёт отказ её первого вызова
     const task: Fresh[] = asked ? [{ kind: "ask", who: "human", by: asker ?? YARD, text: i.title, ...term }] : holder ? [{ kind: "do", who: holder, by: asker ?? YARD, text: errand ? i.title : "доделай: ты его держала", ...term }] : [];
     at.push(ops.length);
-    ops.push(...addOps(c, { tasks: task, lines: [{ text: `переехало с мастерской: ${i.from}${row ? `, держит ${row.callsign}` : ""}`, by: YARD, sys: true }] }, now));
+    ops.push(...addOps(c, { author: sessions.find((s) => s.callsign === i.by)?.serial, tasks: task, lines: [{ text: `переехало с мастерской: ${i.from}${row ? `, держит ${row.callsign}` : ""}`, by: YARD, sys: true }] }, now));
   }
   const made = await y.d.batch([...ops, BUMP]), out = new Map(open.map((i, k) => [i.from, caseId(y.project, Number(made[at[k]!]![0]!.n))]));
   // отвезено то, что уже в руках, — и вопросы, на которые людей уже звали; строки — когда номера есть у всех: тикет ждал и того, кто старше его, и того, кто моложе
