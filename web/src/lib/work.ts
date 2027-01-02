@@ -38,7 +38,7 @@ export function groupsOf(rows: SessionRow[], projectOrder: string[], names?: Rec
 export const isFolder = (s: SessionRow): boolean => !!s.fresh && s.state === "stopped";
 
 const AREA = " · ";
-const areaOf = (s: SessionRow): string | undefined => { const parts = nameOfRow(s).split(AREA); return parts.length > 1 ? parts[0].toLowerCase() : undefined; };
+const areaOf = (s: SessionRow): string | undefined => { const parts = nameOfRow(s).split(AREA); return parts.length > 1 && !parts[0].includes(": ") ? parts[0].toLowerCase() : undefined; };
 /** Имена строк проекта — без того, что и так видно рядом: область («склад · …»), которая уже есть в имени верхней или у половины проекта, и модель в
  *  конце — её показывает значок. У тёзок рядом стоит tag — то, чем различаются имена их сессий. */
 export function labelsOf(rows: SessionRow[], above: (s: SessionRow) => SessionRow | undefined): Map<string, { label: string; tag?: string }> {

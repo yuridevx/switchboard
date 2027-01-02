@@ -1,7 +1,7 @@
 // Обращения Верфи наружу: отвезти задачу, спросить GitHub и проверку, вернуть ответ, открыть ведущую, прислать сводку, отпустить сессию. Каждое — своим правилом часов и со
 // своим пределом. Удалось — итог в записях, отметки «в пути» нет; не удалось — отметка стоит, и через её предел проход обратится снова. В номере обращения — версия того, что
 // везут: им же помечен ввод, и второго машина не примет, а итог о прежних словах в новые не запишется.
-import { askerOf, bySerial, caseId, casePath, errFields, fill, isUp, kindOf, machineOf, NAME_FITS, Refusal, type SessionDef, type SessionRow, sessionName, sha256hex, shopPath, YARD } from "@sb/protocol";
+import { askerOf, bySerial, caseId, casePath, errFields, fill, isUp, kindOf, machineOf, Refusal, type SessionDef, type SessionRow, sessionName, sha256hex, shopPath, YARD } from "@sb/protocol";
 import { ask as toMachine, ran, told } from "../../machine.ts";
 import type { Op } from "../../records.ts";
 import { on } from "../clock/contract.ts";
@@ -25,8 +25,6 @@ const done = (r: { callsign: string } | { ok: true } | { why: string }, ops: Op[
 /** Номер ввода — от номера обращения: повтор второго ввода не даёт. */
 async function uuidOf(y: Yard, key: string): Promise<string> { const h = await sha256hex(`${y.fleet}/${y.project}/${key}`); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`; }
 
-/** Предмет для имени сессии: начало слов о нём, целыми словами. */
-const brief = (text: string): string => (text.length > NAME_FITS ? `${text.slice(0, text.lastIndexOf(" ", NAME_FITS) + 1 || NAME_FITS).replace(/[\s,.:;·—-]+$/, "")}…` : text);
 /** Чем открыть сессию имени name: документ с точной моделью и местом под ведущей. Точного имени нет — причина словами. */
 async function specFor(y: Yard, sessions: SessionRow[], o: { g: Goal; who: "worker" | "judge" | "lead"; name: string; title: string; first?: SessionDef; seat?: Goal }): Promise<{ to: string; spec: Record<string, unknown> } | { why: string }> {
   const root = await y.root(sessions), hand = handFor(o.g, o.who, { at: root ? `@${machineOf(root.callsign)}` : "", cwd: root?.spec.cwd ?? "~", key: root?.spec.key, model: root?.spec.model, effort: root?.spec.effort, tags: root?.spec.tags }, o.first);
@@ -99,7 +97,7 @@ async function send(y: Yard, f: Full, t: Task, key: string): Promise<Done> {
     return { pass: true, ops: editOps(c.n, { ...(c.tag === null ? { set: { over: now, end: "dropped", answer: `задача не дошла: ${r.why}` } } : {}), ops: [overOp(t.k, "lost", `не дошло: ${r.why}`, now)], lines: [{ text: `не дошло до ${nameOf(t.who!, sessions)}: ${r.why}`, by: YARD, sys: true }] }, now) };
   }
   const name = seatName(y.project, f, t), line = judge ? deedOf(y.tree, f).ready.find((l) => keyOf(l) === t.row) : undefined, a = line && askerOf(line.ask);
-  const made = await specFor(y, sessions, { g, who: judge ? "judge" : "worker", name, title: `${judge ? "приёмка" : "работник"}: ${brief(c.title)}`, ...(a?.kind === "session" && a.key ? { first: { key: a.key, model: a.model! } } : {}), seat: seatOf(y.tree, c.place ?? undefined) });
+  const made = await specFor(y, sessions, { g, who: judge ? "judge" : "worker", name, title: `${judge ? "приёмка" : "работник"}: ${c.title}`, ...(a?.kind === "session" && a.key ? { first: { key: a.key, model: a.model! } } : {}), seat: seatOf(y.tree, c.place ?? undefined) });
   // под этим именем стоит другая: машина отдала бы задачу ей
   const other = "to" in made ? sessions.find((s) => s.callsign === `${name}${made.to}` && !seats(y, f, t, s)) : undefined;
   const got = "why" in made ? made : other ? { why: `имя ${other.callsign} занято` } : await open(y, made, name, text, key, id), serial = "why" in got ? undefined : got.serial ?? (await y.sessions()).find((s) => s.callsign === got.callsign)?.serial;
@@ -193,7 +191,7 @@ const KINDS: Record<string, (y: Yard, i: Input) => Promise<Done>> = {
   async stand(y, i) {
     const name = i.name as string, post = postsOf(y.tree).get(name), sessions = await y.sessions();
     if (!post || sessions.some((s) => sessionName(s.callsign) === name)) return {};
-    const { g, who } = post, title = titleOf(g), made = await specFor(y, sessions, { g, who, name, title: `${POST[who]}: ${brief(title)}` });
+    const { g, who } = post, title = titleOf(g), made = await specFor(y, sessions, { g, who, name, title: `${POST[who]}: ${title}` });
     return "why" in made ? made : done(await open(y, made, name, who === "lead" ? leadText(title) : ownText(who, title), `${who}/${name}/${y.row.at}`));
   },
   // картина узнает о папке не сразу: отметка стоит, и второй раз её не заводят
