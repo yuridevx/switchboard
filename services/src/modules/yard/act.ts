@@ -5,7 +5,7 @@ import { type Bound, type Ctx, handle } from "../../env.ts";
 import type { Op } from "../../records.ts";
 import { prOutcome } from "../github/contract.ts";
 import { keyless, loop, notesOf, similar, spoken } from "../work/contract.ts";
-import { add, after, answerOp, askText, broughtOps, BUMP, callPass, type Case, casesBy, claim, cut, deedOf, edit, editOps, type Edit, type Fresh, freshIn, type Full, goalOf, held, history, idle, nameOf, onto, OPEN, ours, overOp, said, saidOps, sayOp, seatName, type Seated, settledOp, type Task, taskOp, UNREAD, whens, wordOps, type Yard, yardIn } from "./base.ts";
+import { add, after, answerOp, askText, BARE, broughtOps, BUMP, callPass, type Case, casesBy, claim, cut, deedOf, edit, editOps, type Edit, type Fresh, freshIn, type Full, goalOf, held, history, idle, nameOf, onto, OPEN, ours, overOp, said, saidOps, sayOp, seatName, type Seated, settledOp, type Task, taskOp, UNREAD, whens, wordOps, type Yard, yardIn } from "./base.ts";
 import { machineText, pastOf, report, unread } from "./calls.ts";
 import { answered, isWork, keyOf, lastWork, opened, SAID, saidOf, sentAt, unsettled } from "./flow.ts";
 import { rowOf } from "./read.ts";
@@ -297,7 +297,7 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     }
     if (f.c.over !== null) throw new Refusal("closed", `дело ${id} кончено: заведи новое — do "case"`);
     dated(c, term, human ? "human" : "other");
-    const words = need(text, "что сделать: title или line");
+    const words = need(text ?? (human ? undefined : BARE.do), "что спросить: title или line");
     // названной больше нет, а новую не назвали, или назвали саму Верфь — делает её работник
     const named = i.to === YARD ? null : i.to && !human ? doer(c, i.to) : bySerial(c.sessions, f.c.who)?.serial ?? null;
     // номер открытой приёмщицы мог ещё не лечь в записи: тогда её выдаёт место
@@ -354,7 +354,7 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     if (f.c.tag !== null) await vetted(c, i.links, f.c.links);
     // чужой задаче час назовёт любая, и держащая его услышит, а команда у неё останется своя; не отвезённая слов ещё не несла, а вопросу человеку срок даёт сам вопрос
     const cond = t ? i.when : opened(f)?.cond, at = term && (t ?? f.tasks.find((x) => x.over === null && x.kind !== "ask" && x.sent !== null)), until = term && `ждёт до ${utcWord(term.till)}: ${term.or}`;
-    if (term && !at) throw bad(`срок называют задаче, что у кого-то в руках, а в ${id} такой сейчас нет; отложить дело — do "edit" с in`);
+    if (term && !at) throw bad(`срок называют задаче, что у кого-то в руках, а в ${id} такой сейчас нет; отложить дело — do "edit" с in, ждать снова — do "task" с этим ticket, to и in`);
     if (i.when && (!term || !t)) throw bad("when — к сроку своей задачи, in и or: команда идёт на машине той, у кого она");
     const text = `${id} «${f.c.title}»: ${c.spoke?.by ?? me.addr} — ${words}`, { still, ops: asks } = overheard(c, f, text);
     // подробности без слов — тоже строка: приёмщица, которую ещё открывают, прочтёт в ней, где их искать

@@ -76,8 +76,10 @@ export const callPass = (p: Pick<Place, "env" | "fleet" | "project">, at = Date.
 /** Обращения наружу — каждое своим правилом, сейчас. */
 export const callOut = (p: Pick<Place, "env" | "fleet" | "project">, calls: { id: string; input: Record<string, unknown> }[], at = Date.now()): Promise<void> => set(p.env, p.fleet, calls.map((c) => ({ id: `${timers(p.project)}call/${c.id}`, kind: CALL, at, input: { project: p.project, id: c.id, ...c.input } })));
 
+/** Команда срока: предел запуска у неё один на всех (events.ts). */
+export type When = Omit<WsWhen, "for">;
 /** Команды сроков: каждую спрашивают своим правилом, пока её срок стоит. */
-export const whens = (p: Pick<Place, "env" | "fleet" | "project">, all: { n: number; cond: WsWhen }[]): Promise<void> => set(p.env, p.fleet, all.map(({ n, cond }) => ({ id: `${timers(p.project)}when/${n}`, kind: WHEN, every: termMs(cond.every), input: { project: p.project, n } })));
+export const whens = (p: Pick<Place, "env" | "fleet" | "project">, all: { n: number; cond: When }[]): Promise<void> => set(p.env, p.fleet, all.map(({ n, cond }) => ({ id: `${timers(p.project)}when/${n}`, kind: WHEN, every: termMs(cond.every), input: { project: p.project, n } })));
 
 /* ===== Определение ===== */
 
@@ -120,14 +122,14 @@ export type Case = {
   n: number; tag: string | null; title: string; gist: string; machine: string; ready: ReadyLine[]; pace: Pace; place: string | null; links: string[]; who: string | null; asker: string | null; by: string; key: string | null; was: string | null; bid: string | null; answer: string | null;
   human: boolean; urgent: boolean; since: number; moved: number; after: number | null; decided: number; good: number | null; over: number | null; end: YardEnd | null; rev: string;
 };
-export type Task = Flow & { n: number; by: string; text: string; options: string[] | null; cond: WsWhen | null; told: number; sent: number | null };
+export type Task = Flow & { n: number; by: string; text: string; options: string[] | null; cond: When | null; told: number; sent: number | null };
 /** told: слова машина взяла посреди хода. */
 export const UNREAD = 2;
 /** Дело со своими задачами и ответами. */
 export type Full = { c: Case; tasks: Task[]; answers: Map<string, Answer> };
 
 export const caseIn = (x: StoredCase): Case => ({ ...x, ready: JSON.parse(x.ready) as ReadyLine[], pace: JSON.parse(x.pace) as Pace, links: JSON.parse(x.links) as string[], human: !!x.human, urgent: !!x.urgent });
-const taskIn = ({ word, ...x }: StoredTask): Task => ({ ...x, or: word, options: x.options === null ? null : JSON.parse(x.options) as string[], cond: x.cond === null ? null : JSON.parse(x.cond) as WsWhen });
+const taskIn = ({ word, ...x }: StoredTask): Task => ({ ...x, or: word, options: x.options === null ? null : JSON.parse(x.options) as string[], cond: x.cond === null ? null : JSON.parse(x.cond) as When });
 
 /** Чтение дел по условию which — со всеми задачами и ответами; fullOf складывает строки. */
 export const READ = (which: string, ...params: (string | number)[]): Op[] => { const of = `n IN (SELECT n FROM cases WHERE ${which})`; return [[`SELECT * FROM cases WHERE ${which} ORDER BY n`, ...params], [`SELECT * FROM tasks WHERE ${of} ORDER BY k`, ...params], [`SELECT * FROM answers WHERE ${of}`, ...params]]; };
@@ -282,7 +284,7 @@ export async function revise(p: Place, n: number, change: (f: Full, now: number)
   return undefined;
 }
 /** Новая задача. */
-export type Fresh = { kind: Task["kind"]; row?: string; who: string | null; by: string; text: string; options?: string[]; till?: number; or?: string; cond?: WsWhen };
+export type Fresh = { kind: Task["kind"]; row?: string; who: string | null; by: string; text: string; options?: string[]; till?: number; or?: string; cond?: When };
 export const taskOp = (n: number, t: Fresh, now: number): Op => ["INSERT INTO tasks (n, kind, row, who, by, text, options, at, heard, till, word, cond) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING k", n, t.kind, t.row ?? null, t.who, t.by, t.text, stored(t.options), now, now, t.till ?? null, t.or ?? null, stored(t.cond)];
 /** Задача кончена. */
 export const overOp = (k: number, end: NonNullable<Task["end"]>, line: string | null, now: number): Op => ["UPDATE tasks SET over = ?, end = ?, line = coalesce(?, line), told = 0 WHERE k = ? AND over IS NULL", now, end, line, k];
