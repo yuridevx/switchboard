@@ -180,7 +180,7 @@ describe("слово человека и снятая задача", () => {
       asked.push(p.get("param_session")!);
       return Response.json({ data: TALK.map((r) => ({ data: JSON.stringify(r) })) });
     };
-    const bring = (text: string, who = "far@laptop") => x.s.ask("yard.do", { project: "site", do: "case", title: "Обойти столб", gist: "Столб обходить справа", word: { text, session: who } }, "klaptop");
+    const bring = (text: string, who = "far@laptop") => x.act("root@laptop", { do: "case", title: "Обойти столб", gist: "Столб обходить справа", word: { text, session: who } });
     const got = x.need<{ id: string; said: unknown }>(await bring("обойди столб"));
     expect(got.said).toEqual({ by: YURI, text: "обойди столб" });
     expect((await x.get(got.id)).lines).toMatchObject([{ by: YURI, text: "Столб обходить справа (сообщение m3 в разговоре far@laptop)" }]);
