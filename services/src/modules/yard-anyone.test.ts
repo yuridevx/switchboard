@@ -56,6 +56,34 @@ describe("чужое дело", () => {
   });
 });
 
+// чьё: приёмка y89, 2 янв. 2027 — от чужой правки в хронологии оставались одни имена полей, а у ведущей после вести красным шло «ждёт её решения»
+describe("чужую правку видно и можно вернуть", () => {
+  it("прежний заголовок, суть, «готово» и ссылки лежат в хронологии целиком: по ней дело возвращают", async () => {
+    const was = { title: "Обойти столб", gist: "Столб в воде", ready: [CLEAN, { text: "слито", ask: "pr", code: true }], links: ["team/site#7"] }, x = await yard(), id = await x.does(R, { do: "case", tag: "road", in: "9h", ...was });
+    await x.does(H, { do: "edit", ticket: id, title: "Снести столб", gist: "Столб мешает", ready: [], links: [], line: "так лучше" });
+    const line = (await x.get(id)).lines.at(-1)!;
+    expect(line).toMatchObject({ sys: true, text: `прежнее: заголовок — ${was.title}; суть — ${was.gist}; «готово» — ${JSON.stringify(was.ready)}; ссылки — ${JSON.stringify(was.links)}` });
+    await x.does(R, { do: "edit", ticket: id, ...was });
+    expect(await x.get(id)).toMatchObject({ title: was.title, gist: was.gist, links: was.links });
+  });
+  it("весть о чужой правке решения не ждёт: на странице у ведущей срока нет", async () => {
+    const x = await yard(), id = await x.does(L, { do: "case", title: "Столб", tag: "road", in: "20h" }), heard = since(x), waits = async () => (await x.page()).goals.find((g) => g.tag === "road")!.waits;
+    await later(x, HOUR);
+    const before = await waits();
+    await x.does(H, { do: "edit", ticket: id, gist: "иначе", line: "точнее" });
+    await later(x, HOUR);
+    expect([before, heard(L).join().includes("точнее"), await waits()]).toEqual([undefined, true, undefined]);
+  });
+  it("поручение дала заново другая, и той же сессии: чьи это слова, сказано", async () => {
+    const x = await yard(), id = await x.does(B, { do: "task", to: A, title: "Посчитай" });
+    await x.run();
+    const heard = since(x);
+    await x.does(H, { do: "task", ticket: id, title: "считай за неделю" });
+    await x.run();
+    expect(heard(A)).toEqual([expect.stringContaining("helper@laptop: считай за неделю")]);
+  });
+});
+
 describe("чужое поручение", () => {
   it("соседка поправила, отдала другой и сняла: делавшая слышит сразу, давшая — каждую правку и ответ, по разу", async () => {
     const x = await yard(), id = await x.does(B, { do: "task", to: A, title: "Посчитай прогоны" });
