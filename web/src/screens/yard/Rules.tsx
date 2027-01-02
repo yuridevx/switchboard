@@ -23,7 +23,7 @@ function Branches({ on }: { on: YardOn }) {
       ); })}</tbody></table></div>
   );
 }
-const PACES: Array<[keyof Pace, string]> = [["quiet", "тишина"], ["beat", "сводка"], ["early", "ответ"], ["watch", "присмотр"], ["rounds", "круги"], ["size", "рук"]];
+const PACES: Array<[Exclude<keyof Pace, "load">, string]> = [["quiet", "тишина"], ["beat", "сводка"], ["early", "ответ"], ["watch", "присмотр"], ["rounds", "круги"], ["size", "рук"]];
 const UNIT: Record<string, string> = { s: "с", m: "мин", h: "ч", d: "дн" };
 const termWord = (v: string | number | undefined) => (typeof v === "string" ? v.replace(/^(\d+)([smhd])$/, (_, n: string, u: string) => `${n} ${UNIT[u]}`) : v === 0 ? "—" : v);
 /** Имя впереди — сессия постоянная. */

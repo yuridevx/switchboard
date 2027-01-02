@@ -182,6 +182,8 @@ describe("мелочи первого дня", () => {
   it("дело держала работница другого дела — «отдать работнику» открывает свою, и прежняя остаётся при своём", async () => {
     const x = await moored(), own = await x.does(R, { do: "case", title: "Своё" });
     await x.run();
+    // своё у неё ждёт: второго дела, пока первое в руках, не дают
+    await x.does(W, { do: "say", ticket: own, line: "жду прогона", in: "5h", or: "сниму" });
     const id = await x.does(R, { do: "case", title: "Забор", to: W });
     await x.run();
     expect((await x.get(id)).who).toBe(W);

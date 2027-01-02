@@ -162,6 +162,6 @@ describe("разговор постоянной", () => {
   });
   it("машине окна названы по именам: рука и приёмщица — 300 тысяч, если своего нет; ведущая — только названное", async () => {
     const x = await moored({ ...YARD, judge: { name: "eye" }, tags: [...YARD.tags, { name: "data", lead: { compact: 500_000 }, worker: { name: "data-dev", compact: 200_000 } }] });
-    expect((x.need(await x.s.ask(workDictionary.name, { project: "site" }, "klaptop")) as { windows: object }).windows).toEqual({ eye: 300_000, "roll-dev": 300_000, data: 500_000, "data-dev": 200_000 });
+    expect(x.need<{ windows: object }>(await x.s.ask(workDictionary.name, { project: "site" }, "klaptop")).windows).toEqual({ eye: 300_000, "roll-dev": 300_000, data: 500_000, "data-dev": 200_000 });
   });
 });

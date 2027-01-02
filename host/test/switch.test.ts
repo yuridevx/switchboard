@@ -211,7 +211,7 @@ describe("смена на лету", () => {
     delete windows.site;
     await s.restart("pult~yuri@example.com");
     expect(launched()).toBe("400000");
-    const pair = (key: string) => launchEnv({ key, model: "m", protocol: "claude", window: 1_000_000 } as Parameters<typeof launchEnv>[0], 300_000);
+    const pair = (key: string) => launchEnv({ key, model: "m", protocol: "claude", window: 1_000_000 }, 300_000);
     expect([pair("gemini"), pair("chatgpt"), pair("claude")]).toEqual([{ AGY_CLI_AUTO_COMPACT_OVERRIDE: "300000" }, {}, { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "300000" }]);
   });
 
