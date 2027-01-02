@@ -8,7 +8,7 @@ import { askOf, isWork, keyOf, next, opened, seen, unsettled } from "./flow.ts";
 import type { Slot } from "./pick.ts";
 import { type Goal, leadOf, POST, postsOf, seatOf, termsOf, titleOf, type Tree, underLead } from "./tree.ts";
 import { dueOp, hushed, madeTask, walk, wordsFor } from "./walk.ts";
-import { bare, caseSays, loadOf, loadText, queueOf, shown, type World } from "./world.ts";
+import { bare, caseSays, loadOf, loadText, mendsOf, queueOf, shown, type World } from "./world.ts";
 
 const MIN = 60_000, DAY = 24 * 60 * MIN;
 /** Что решил проход: ops — записи; calls — обращения; till — раньше какого часа прийти снова; logs — строки истории. */
@@ -29,7 +29,7 @@ export function decide(w: World): Plan {
   for (const f of w.open) step(w, f, p);
   // ответ родился в этом же проходе: его везут, и ждущая нужна, пока не услышит
   w.unsaid.push(...w.open.flatMap(({ c }) => (c.over !== null && c.asker ? [c] : [])));
-  w.open = w.open.filter((f) => f.c.over === null);
+  w.open = w.open.filter((f) => f.c.over === null), w.mends = mendsOf(w);
   hands(w, p);
   for (const f of w.open) carry(w, f, p);
   for (const c of w.unsaid) if (!down(bySerial(w.sessions, c.asker))) p.call(`report/${c.n}/${c.over}`, { n: c.n, over: c.over });

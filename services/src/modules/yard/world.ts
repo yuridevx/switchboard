@@ -20,7 +20,7 @@ export function mainOf(ends: Ends, n: number): number { const x = ends.get(n), t
 /** above — под кем стоит хоть одна сессия флота; told — что ведущим сказано; calls — обращения в пути; unsaid и says — ответы и слова, что ещё не отвезли; calm — до этого часа красным
  *  числам рук не дают. */
 export type World = Omit<Yard, "sessions"> & {
-  now: number; rev: number; calm: number; sessions: SessionRow[]; above: ReadonlySet<string>; shot: ReadonlyMap<string, Shot>; open: Full[]; unsaid: Full["c"][]; says: Say[]; ends: Ends;
+  now: number; rev: number; calm: number; sessions: SessionRow[]; above: ReadonlySet<string>; shot: ReadonlyMap<string, Shot>; open: Full[]; unsaid: Full["c"][]; says: Say[]; ends: Ends; mends: ReadonlyMap<string, number>;
   told: { who: string; key: string; first: number; at: number }[]; calls: ReadonlyMap<string, number>; lead: (g: Goal) => Seated | undefined;
 };
 export async function worldOf(y: Yard, now: number): Promise<World> {
@@ -30,7 +30,8 @@ export async function worldOf(y: Yard, now: number): Promise<World> {
     ["SELECT n FROM rev"], ["SELECT calm FROM def"], ["SELECT * FROM told"], ["SELECT * FROM calls"], ["SELECT s.*, c.tag IS NULL AND c.over IS NOT NULL AS back, c.tag FROM says s LEFT JOIN cases c ON c.n = s.n ORDER BY s.id"], ["SELECT * FROM cases WHERE over IS NOT NULL AND answer IS NOT NULL"],
     ENDS(y.project), ...READ(OPEN),
   ]) as unknown as [{ n: number }[], { calm: number }[], World["told"], { id: string; at: number }[], Say[], Parameters<typeof caseIn>[0][], StoredEnd[], ...Parameters<typeof fullOf>];
-  return { ...y, now, rev: rev[0]!.n, calm: def[0]!.calm, sessions, above: new Set(all.flatMap((s) => s.spec.under ?? [])), shot, open: fullOf(...rows), says, unsaid: unsaid.map(caseIn), ends: endsIn(ends), told, calls: new Map(calls.map((x) => [x.id, x.at])), lead: await y.leads(sessions) };
+  const open = fullOf(...rows), ended = endsIn(ends);
+  return { ...y, now, rev: rev[0]!.n, calm: def[0]!.calm, sessions, above: new Set(all.flatMap((s) => s.spec.under ?? [])), shot, open, says, unsaid: unsaid.map(caseIn), ends: ended, mends: mendsOf({ open, ends: ended }), told, calls: new Map(calls.map((x) => [x.id, x.at])), lead: await y.leads(sessions) };
 }
 export const shown = (v: number): string => String(Number(v.toPrecision(6)));
 /** Взята ли цель: её главное число в цели. Числа нет или оно не снято — не взята. */
@@ -77,13 +78,12 @@ export const mendsOf = ({ open, ends }: Pick<World, "open" | "ends">): ReadonlyM
 };
 /** Красные числа без своего дела. Дела у них нет, пока не дошла рука: число и есть напоминание. */
 function redsOf(w: World): Red[] {
-  const own = mendsOf(w);
   const cells = Object.entries(w.def.numbers).flatMap(([name, x]) => (x.tag && !x.main && w.tree.of.has(x.tag) ? [{ name, x, tag: x.tag, place: placeOf(w.tree, x), s: w.shot.get(name) }] : []));
   const holds = (place?: string) => new Set(cells.flatMap((c) => (place !== undefined && c.place === place && c.s?.out ? c.tag : []))).size;
   return cells.flatMap(({ name, x, tag, place, s }): Red[] => {
     const red = { number: name, tag, holds: holds(place), ...(place === undefined ? {} : { place }), ...(x.urgent ? { urgent: true } : {}), own: ownFree(w, { c: { tag, place: place ?? null }, tasks: [] }, "worker") };
     // одно и то же у многих: предметы идут от худшего — так их и отдаёт книга; следующее дело — о следующем
-    return x.each ? (s?.parts ?? []).filter((q) => q.out && !own.has(`${name}/${q.key}`)).map((q) => ({ ...red, part: q.key })) : s?.out && !own.has(name) ? [red] : [];
+    return x.each ? (s?.parts ?? []).filter((q) => q.out && !w.mends.has(`${name}/${q.key}`)).map((q) => ({ ...red, part: q.key })) : s?.out && !w.mends.has(name) ? [red] : [];
   });
 }
 /** Места, которые сейчас чинят, — и ради чьей цели. */
