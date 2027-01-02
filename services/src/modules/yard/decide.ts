@@ -6,9 +6,9 @@ import { addOps, BARE, cut, deedOf, down, editOps, FLIGHT_MS, folderIn, type Ful
 import { digestText, due, type News, SHOWN } from "./digest.ts";
 import { askOf, isWork, keyOf, next, opened, seen, unsettled } from "./flow.ts";
 import type { Slot } from "./pick.ts";
-import { type Goal, leadOf, seatOf, termsOf, titleOf, type Tree, underLead } from "./tree.ts";
+import { type Goal, leadOf, POST, postsOf, seatOf, termsOf, titleOf, type Tree, underLead } from "./tree.ts";
 import { dueOp, hushed, madeTask, walk, wordsFor } from "./walk.ts";
-import { caseSays, doerOf, queueOf, shown, type World } from "./world.ts";
+import { caseSays, loadOf, loadText, queueOf, shown, type World } from "./world.ts";
 
 const MIN = 60_000, DAY = 24 * 60 * MIN;
 /** Что решил проход: ops — записи; calls — обращения; till — раньше какого часа прийти снова; logs — строки истории. */
@@ -60,7 +60,7 @@ export function hearer(w: Pick<World, "sessions" | "project" | "now">, f: Full |
   return down(row) || (s.kind === "note" && !isUp(row.state)) ? Infinity : row;
 }
 function words(w: World, p: Plan): void {
-  for (const s of w.says) if (!w.tree.of.has(s.who)) {
+  for (const s of w.says) if (s.kind !== "edit") {
     const to = hearer(w, w.open.find((f) => f.c.n === s.n), s);
     if (to === undefined) p.ops.push(["DELETE FROM says WHERE id = ?", s.id]);
     else if (typeof to === "number") p.soon(to);
@@ -107,7 +107,7 @@ function hands(w: World, p: Plan): void {
     if (s.want) {
       const f = w.open.find((x) => x.c.n === s.want.n)!, { move } = next(deedOf(tree, f), now);
       if (move.do !== "give") continue;
-      const t = { kind: move.kind, who: doerOf(w, f), by: YARD, text: wordsFor(tree, f, move.kind) };
+      const t = { kind: move.kind, who: s.to ?? null, by: f.c.who ? f.c.asker ?? f.c.by : YARD, text: wordsFor(tree, f, move.kind) };
       put(p, f.c.n, { set: { bid: null }, ops: [taskOp(f.c.n, t, now), ...heardOps(f, now), ...(move.line ? roundOps(tree, f) : [])] }, now);
       f.tasks.push(madeTask(f.c.n, t, now));
       p.log("hand", f.c.n, t.text, { tag: f.c.tag });
@@ -121,7 +121,7 @@ function hands(w: World, p: Plan): void {
     // с чего начать, решает то же правило, что у любого дела: есть строка замысла — с него
     const c = newCase({ tag, title, gist: `Число ${shown(v!)} при цели ${x.goal}.`, by: YARD, ready: [{ text: `${title}: ${x.goal}`, ask: numberLink(part === undefined ? number : `${number}/${part}`) }], place: place ?? null, urgent: !!x.urgent, after: other === undefined ? null : now + termsOf(tree.of.get(tag)!).early }, now);
     const { move } = next(deedOf(tree, { c: { n: 0, ...c }, tasks: [], answers: new Map() }), now), lines = [{ text: other === undefined ? "до числа дошла рука" : `место уже чинят ради цели «${other}»: дело подождёт`, by: YARD, sys: true }];
-    p.ops.push(...addOps(c, { tasks: move.do === "give" ? [{ kind: move.kind, who: null, by: YARD, text: move.kind === "do" ? "сделай дело: верни число в цель" : BARE.plan }] : [], lines }, now));
+    p.ops.push(...addOps(c, { tasks: move.do === "give" ? [{ kind: move.kind, who: s.to ?? null, by: YARD, text: move.kind === "do" ? "сделай дело: верни число в цель" : BARE.plan }] : [], lines }, now));
   }
 }
 /** Отвезти то, что ещё не отвезено. Не вышло дольше предела — слышит ведущая: рука занята, а работать некому. */
@@ -144,18 +144,18 @@ function served(tree: Tree, f: Full, who: string): boolean {
   const last = f.tasks.findLast((t) => t.who === who)!, { ready, answers } = deedOf(tree, f);
   return last.kind === "judge" && last.end === "done" && !ready.some((l) => l.ask === askOf(last.row!) && answers.get(keyOf(l))?.word !== "yes");
 }
-/** Кого отпустить и с какого часа: молчащую — остановить, ненужную — убрать. Только открытых службами: ведущих — никогда, с кем говорит человек — пока он говорит, а кого он
+/** Кого отпустить и с какого часа: молчащую — остановить, ненужную — убрать. Только открытых службами: ведущих — никогда, постоянных не убирают, а с пометкой «с человеком» и не останавливают, с кем говорит человек — пока он говорит, а кого он
  *  остановил — тех вовсе. Нужна сессия, пока открыто её дело, пока ей не ответили, пока под ней стоит другая и пока её не отпустил человек: пометку «с человеком» снимают, когда он
  *  отпустил. Ввод к ней в пути — не трогают вовсе. */
 export function rest(w: World): (s: SessionRow) => { type: "session.stop" | "session.remove"; at: number } | undefined {
-  const { tree, sessions, open } = w, folder = folderIn(w, sessions)?.serial, leads = new Set([...tree.of.values()].flatMap((g) => w.lead(g)?.serial ?? [])), named = new Set(w.def.tags.flatMap((t) => (t.lead ? t.name : [])));
+  const { tree, sessions, open } = w, folder = folderIn(w, sessions)?.serial, leads = new Set([...tree.of.values()].flatMap((g) => w.lead(g)?.serial ?? [])), posts = postsOf(tree);
   const hears = w.says.flatMap((s) => { const to = s.kind === "word" || s.kind === "news" ? hearer(w, open.find((f) => f.c.n === s.n), s) : undefined; return typeof to === "object" ? to.serial! : []; });
   const coming = new Set([...open.map((f) => unsent(f)?.who), ...w.unsaid.map((c) => c.asker).filter((who) => !down(bySerial(sessions, who))), ...hears]), asks = open.flatMap((f) => f.tasks.flatMap((t) => (t.kind === "ask" && t.over === null ? t.by : [])));
   const needed = new Map<string, Full["c"] | undefined>([...w.above, ...open.map((f) => f.c.asker), ...asks].flatMap((x) => (x ? [[x, undefined]] : [])));
   for (const f of open) if (f.c.good === null) for (const { who } of f.tasks) if (who && !served(tree, f, who)) needed.set(who, f.c);
   return (s) => {
-    if (!s.serial || s.serial === folder || s.spec.project !== w.project || coming.has(s.serial) || held(s) || leads.has(s.serial) || named.has(s.spec.name) || (s.by !== YARD && s.by !== WORKSHOP)) return undefined;
-    const c = needed.get(s.serial), { quiet } = termsOf(goalOf(tree, c?.tag ?? null), c?.pace), up = isUp(s.state), type = !needed.has(s.serial) && s.by === YARD && !s.spec.human ? "session.remove" : up ? "session.stop" : undefined;
+    if (!s.serial || s.serial === folder || s.spec.project !== w.project || coming.has(s.serial) || held(s) || leads.has(s.serial) || posts.get(s.spec.name)?.who === "lead" || (posts.has(s.spec.name) && s.spec.human) || (s.by !== YARD && s.by !== WORKSHOP)) return undefined;
+    const c = needed.get(s.serial), { quiet } = termsOf(goalOf(tree, c?.tag ?? null), c?.pace), up = isUp(s.state), type = !needed.has(s.serial) && s.by === YARD && !s.spec.human && !posts.has(s.spec.name) ? "session.remove" : up ? "session.stop" : undefined;
     // работа идёт или с ней говорит человек. Дело кончено — ушла бы сразу, но картина могла ещё не узнать о её ходе; у стоящей хода нет
     if (!type || (up && (s.state !== "idle" || awake(s, w.now)))) return undefined;
     return { type, at: Math.max(withHuman(s, quiet), up ? (s.last ?? s.since) + (type === "session.remove" ? Math.min(quiet, FLIGHT_MS) : quiet) : 0) };
@@ -165,8 +165,8 @@ function sweep(w: World, p: Plan): void {
   const due = rest(w);
   for (const s of w.sessions) { const d = due(s); if (d && w.now < d.at) p.soon(d.at); else if (d) p.call(`leave/${s.serial}`, { who: s.serial, type: d.type }); }
   if (!folderIn(w, w.sessions) && w.open.some(({ c }) => c.tag !== null && !c.who && !leadOf(goalOf(w.tree, c.tag)).up)) p.call("folder", {});
-  // у цели своя ведущая, а сессии нет — открыть; остановленную не поднимают: остановил её человек
-  for (const g of w.tree.of.values()) if (g.up && g.own.lead && !w.lead(g)) p.call(`lead/${g.tag}`, { tag: g.tag });
+  // ведущая, рука или приёмщица названа, а сессии нет — открыть. Руку и приёмщицу — не раньше той, под кем ей стоять, и не на занятой машине. Остановленную не поднимают: остановил её человек
+  for (const [name, { g, who }] of postsOf(w.tree)) if ((who === "lead" || (w.lead(g) && loadOf(w, g) === undefined)) && !w.sessions.some((s) => sessionName(s.callsign) === name)) p.call(`stand/${name}`, { name });
 }
 
 /** Сводки: новое и вставшее — ведущим, а что стоит у верхней слишком долго — человеку. Без повода — ни одной. */
@@ -174,15 +174,15 @@ function brief(w: World, p: Plan): void {
   const { now, tree, open } = w, id = (n: number) => caseId(w.project, n), at = (f: Full): Goal => goalOf(tree, f.c.tag), deeds = open.filter((f) => f.c.tag !== null), { news } = p;
   for (const g of tree.of.values()) {
     // чужие правки дел её ветки — один повод, сколько бы их ни было
-    const edits = w.says.filter((x) => tree.of.has(x.who) && leadOf(goalOf(tree, x.who)) === g), rest = [...new Set(edits.slice(SHOWN).map((x) => id(x.n)))];
+    const edits = w.says.filter((x) => x.kind === "edit" && leadOf(tree.of.get(x.who) ?? goalOf(tree, x.tag ?? null)) === g), rest = [...new Set(edits.slice(SHOWN).map((x) => id(x.n)))];
     if (edits.length) news.push({ goal: g, key: `edits:${edits[0]!.id}`, says: edits.map((x) => x.id), text: ["дела твоей ветки правили другие", ...edits.slice(0, SHOWN).map((x) => `· ${x.text}`), ...(rest.length ? [`· и ещё ${rest.length}: ${rest.join(", ")} — кто и почему, в хронологии`] : [])].join("\n  ") });
     const s = g.main ? w.shot.get(g.main) : undefined, goal = g.main ? w.def.numbers[g.main]!.goal : "";
     if (s?.crossed !== undefined && now - s.crossed < DAY) news.push({ goal: g, key: `${s.out ? "left" : "won"}:${g.tag}:${s.crossed}`, text: `цель «${titleOf(g)}» ${s.out ? "ушла" : "взята"}: ${shown(s.value!)} при ${goal}` });
-    // упала — новое в её ветке не слышит никто, пока её не поднимут: остановленную человеком он и поднимет
-    if (g.own.lead && w.lead(g)?.state === "failed") news.push({ goal: g.up!, key: `down:${g.tag}`, stands: true, text: `${w.lead(g)!.callsign}, ведущая цели «${titleOf(g)}», упала: что нового в её ветке, не слышит никто` });
     // не взята, а в ветке ничего не делают — самый дорогой простой: руки ушли не туда
     if ((g.own.lead || !g.up) && s?.out && !deeds.some((f) => f.c.good === null && underLead(g).includes(at(f)))) news.push({ goal: g, key: `idle:${g.tag}`, stands: true, text: `цель «${titleOf(g)}» не взята, а в ветке ничего не делают: заведи дело, поправь порядок целей или число рук` });
   }
+  // постоянная упала — место её пусто, пока её не поднимут: остановленную человеком он и поднимет
+  for (const [name, { g, who }] of postsOf(tree)) if (w.sessions.some((s) => sessionName(s.callsign) === name && s.state === "failed")) news.push({ goal: who === "lead" ? g.up! : g, key: `down:${name}`, stands: true, text: `${name}, ${POST[who]} цели «${titleOf(g)}», упала: ${who === "lead" ? "что нового в её ветке, не слышит никто" : "её дела берут пришедшие"}` });
   // своё дело ведущей не новость
   for (const f of deeds) if (f.c.by !== YARD && f.c.by !== w.lead(at(f))?.callsign && now - f.c.since < DAY) news.push({ goal: at(f), key: `new:${f.c.n}`, text: `${id(f.c.n)} «${f.c.title}» — от ${nameOf(f.c.by, w.sessions)}` });
   const told = new Map<string, Map<string, { first: number; at: number }>>();
@@ -202,5 +202,6 @@ function digest(w: World, g: Goal, mine: News[]): string {
   const { now, tree, open } = w, id = (n: number) => caseId(w.project, n), branch = underLead(g), s = g.main ? w.shot.get(g.main) : undefined;
   const live = open.filter((f) => f.c.tag !== null && branch.includes(goalOf(tree, f.c.tag))).flatMap((f) => { const { state } = seen(deedOf(tree, f), now); return state === "go" || state === "wait" ? `${id(f.c.n)} «${f.c.title}»${state === "wait" ? " — ждёт" : ""}` : []; });
   const rest = queueOf(w).order.filter((x) => branch.some((b) => b.tag === (x.want ?? x.red).tag)).map(({ want, red }: Slot) => (want ? `${id(want.n)} «${open.find((f) => f.c.n === want.n)!.c.title}»` : `число «${w.def.numbers[red.number]!.title}»${red.part ? ` · ${red.part}` : ""}`));
-  return digestText(`Сводка цели «${titleOf(g)}»${s?.value === undefined ? "" : `: ${shown(s.value)} при цели ${w.def.numbers[g.main!]!.goal}`}`, mine, live, rest);
+  const load = loadText(w, g);
+  return digestText(`Сводка цели «${titleOf(g)}»${s?.value === undefined ? "" : `: ${shown(s.value)} при цели ${w.def.numbers[g.main!]!.goal}`}${load ? `. Новых сессий не открываю: ${load}` : ""}`, mine, live, rest);
 }

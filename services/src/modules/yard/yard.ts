@@ -15,13 +15,14 @@ import { event, give, hookable, hooked, owes, pr, turn } from "./events.ts";
 import { opened } from "./flow.ts";
 import "./pass.ts";
 import { readHandlers } from "./read.ts";
+import { windowsOf } from "./tree.ts";
 
 model({
   name: NAME, event, hookable, hooked, pr, turn, give, owes,
   // определения нет посреди переезда: словарь пуст, а память пишут те же семейства, что у всего флота
   async dictionary(env, w, fleet, project) {
     const y = await yardOf(placeOf(env, w, fleet, project)), def = y?.def, persist = (await db(env, fleet, project).first<{ persist: string | null }>("SELECT persist FROM def"))?.persist;
-    return { kinds: def?.kinds ?? [], places: def?.places ?? [], tags: def?.tags.map(({ name, title, about }) => ({ name, ...(title ? { title } : {}), ...(about ? { about } : {}) })) ?? [], asks: def?.asks ?? [], writers: def?.writers ?? MEMORY_WRITERS, ...(persist ? { persist } : {}), ...(def?.compact ? { compact: def.compact } : {}), ...(def?.map === undefined ? {} : { map: def.map }), yard: true };
+    return { kinds: def?.kinds ?? [], places: def?.places ?? [], tags: def?.tags.map(({ name, title, about }) => ({ name, ...(title ? { title } : {}), ...(about ? { about } : {}) })) ?? [], asks: def?.asks ?? [], writers: def?.writers ?? MEMORY_WRITERS, ...(persist ? { persist } : {}), ...(def?.compact ? { compact: def.compact } : {}), ...(y ? { windows: windowsOf(y.tree) } : {}), ...(def?.map === undefined ? {} : { map: def.map }), yard: true };
   },
   // книга только снимает: что из снимка следует, решит проход — он читает уже записанное
   async numbers(env, w, fleet, project, live) {

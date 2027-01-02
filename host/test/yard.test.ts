@@ -57,7 +57,7 @@ describe("Верфь зовёт сессию", () => {
     await until(() => st.proc(CS).inputs.length === 1, "задача во вводе");
     await st.turn(CS);
     const mine = { serial: row().serial }, other = { serial: "s-00000000-0000-4000-8000-000000000009" }, note = { to: CS, kind: "task", ticket: "site-y1", text: "не тебе", uuid: uuid(8) };
-    for (const r of [await task(7, "не тебе", other), await st.request("notice", { ...note, ...other }, YARD), ...(await Promise.all(["session.start", "session.stop", "session.remove"].map((t) => st.request(t, { to: CS, ...other }, YARD))))])
+    for (const r of [await task(7, "не тебе", other), await st.request("notice", { ...note, ...other }, YARD), ...(await Promise.all(["session.start", "session.stop", "session.remove"].map((t) => st.request(t, { to: CS, ...other }, YARD)))), await st.request("session.call", { to: CS, method: "compact", ...other }, YARD)])
       expect(r).toMatchObject({ ok: false, error: "not_found", why: expect.stringContaining("другая сессия") });
     expect([row().state, st.proc(CS).inputs.length]).toEqual(["idle", 1]);
     expect(await st.request("role.wake", { to: "@laptop", name: "site-y2", text: "не тебе", spec: { name: "site-y2", cwd: join(st.dir, "site"), project: "site" }, ...other }, YARD)).toMatchObject({ ok: false, error: "not_found" });

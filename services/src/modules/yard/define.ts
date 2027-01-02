@@ -7,7 +7,7 @@ import { exact } from "../keys/contract.ts";
 import { active, applying, common, parsed, persisted, type Reach, reachOf, source, unreached } from "../work/contract.ts";
 import { callPass, FOLDER, NAME, ours, placeIn, whens, type Yard, yardWith } from "./base.ts";
 import { move, plan } from "./move.ts";
-import { badPlan, handFor, termsOf, treeOf } from "./tree.ts";
+import { badPlan, handFor, postsOf, termsOf, treeOf } from "./tree.ts";
 
 /** Имя ведущей — позывной её сессии. */
 const LATIN = /^[a-z0-9][a-z0-9_-]{0,62}$/;
@@ -30,6 +30,11 @@ export function check(text: string, project: string, fleet: Reach): YardDef {
     if (t.lead && !LATIN.test(t.name)) errors.push(`${at}.name: у тега «${t.name}» своя ведущая, а имя тега — её позывной: латиница, цифры, дефис. Имя для людей — title`);
     session(`${at}.worker`, t.worker); session(`${at}.judge`, t.judge); session(`${at}.lead`, t.lead); ready(`${at}.ready`, t.ready);
   });
+  for (const [who, x] of [def, ...def.tags].flatMap((t) => [["worker", t.worker], ["judge", t.judge]] as const)) {
+    if (x?.name === FOLDER(project)) errors.push(`${who}.name: ${x.name} — так зовётся папка пришедших работниц: назови постоянную иначе`);
+    if (x?.compact && !x.name) errors.push(`${who}.compact: окно — у постоянной, а имени (name) нет; пришедшие живут по окну проекта — compact в корне файла`);
+  }
+  for (const [at, pace] of [["pace", def.pace] as const, ...def.tags.map((t, i) => [`tags.${i}.pace`, t.pace] as const)]) if (pace?.load && !def.numbers[pace.load]) errors.push(`${at}.load: числа ${pace.load} нет в numbers`);
   for (const name of twice(def.tags.map((t) => t.name))) errors.push(`tags: тег ${name} назван дважды`);
   for (const h of twice([def, ...def.tags].flatMap((t) => t.hook ?? []))) errors.push(`hook: адрес ${h} назван дважды`);
   for (const [name, x] of Object.entries(def.numbers)) if (x.tag !== undefined && !of.has(x.tag)) errors.push(`numbers.${name}.tag: цели ${x.tag} нет в tags; число всего проекта — ${TOP}`);
@@ -52,12 +57,12 @@ function notesFor(def: YardDef): Note[] {
     ...(lost.length ? [{ sign: "место", text: `мест нет в places: ${[...new Set(lost)].join(", ")}. Цель будет в списке, а не на карте` }] : []),
   ];
 }
-/** Имя ведущей на её машине занято сессией другого проекта: машина чужой сессии работы не даст, и ведущей не будет. */
+/** Имя ведущей, руки или приёмщицы на её машине занято сессией другого проекта: машина чужой сессии работы не даст, и постоянной не будет. */
 async function taken(y: Yard): Promise<Note[]> {
   const sessions = await y.everyone(), root = await y.root(sessions), at = root ? `@${machineOf(root.callsign)}` : "";
-  return [...y.tree.of.values()].filter((g) => g.up && g.own.lead).flatMap((g) => {
-    const mine = sessions.some((s) => ours(y, s) && sessionName(s.callsign) === g.tag), other = mine ? undefined : sessions.find((s) => s.callsign === `${g.tag}${handFor(g, "lead", { at, cwd: "" }).at}` && !ours(y, s));
-    return other ? [{ sign: "имя занято", text: `ведущую цели ${g.tag} открыть нельзя: ${other.callsign} — сессия ${other.spec.project ? `проекта ${other.spec.project}` : "без проекта"}. Назови тег иначе или освободи имя` }] : [];
+  return [...postsOf(y.tree)].flatMap(([name, { g, who }]) => {
+    const mine = sessions.some((s) => ours(y, s) && sessionName(s.callsign) === name), other = mine ? undefined : sessions.find((s) => s.callsign === `${name}${handFor(g, who, { at, cwd: "" }).at}` && !ours(y, s));
+    return other ? [{ sign: "имя занято", text: `постоянную ${name} у цели ${g.tag} открыть нельзя: ${other.callsign} — сессия ${other.spec.project ? `проекта ${other.spec.project}` : "без проекта"}. Назови иначе или освободи имя` }] : [];
   });
 }
 /** Модели сессий словами — в точные имена по каталогу: слова негодны — определение не принято; каталог не ответил — принято, сессию откроет её первая задача. Чего у сессии не названо, берут

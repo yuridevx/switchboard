@@ -341,9 +341,9 @@ export const SDK_METHODS = Object.keys(CALL_REPLY) as [SdkMethod, ...SdkMethod[]
 /** Методы, которые сессия зовёт у другой сессии инструментом: остальные — только страница. */
 export const TOOL_METHODS = ["interrupt", "compact", "restart", "mcpStatus", "mcpReconnect", "mcpToggle", "contextUsage", "status"] as const;
 export const sessionCall = request("session.call", {
-  owner: "host", target: "session",
+  owner: "host", target: "session", hidden: ["serial", "project"],
   tool: "Действие над живой сессией: method — interrupt (прервать ход; ход соседа прерывай срочным сообщением — message с priority now: из него он узнает, кто прервал и что делать, а здесь подумает на человека и встанет ждать), compact (сжать разговор), restart (новый процесс, когда сессия затихнет: ход кончен и фоновых работ нет; с ним встают правки, ждущие нового процесса), mcpStatus (серверы MCP), mcpReconnect (args: имя сервера), mcpToggle (args: [имя сервера, включён]), contextUsage (занятость контекста), status (состояние). Ответ — по форме метода. Отказ stopped — сессия остановлена.", example: {"to":"site@laptop","method":"interrupt"},
-  input: z.object({ to: Callsign, method: z.enum(SDK_METHODS), args: z.unknown().optional() }),
+  input: z.object({ to: Callsign, method: z.enum(SDK_METHODS), args: z.unknown().optional(), ...Meant }),
   /** форма ответа — по методу: CALL_REPLY; тип по методу даёт callSession */
   output: z.unknown(),
 });

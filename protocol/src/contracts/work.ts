@@ -82,6 +82,8 @@ export const isAbove = (chain: string, from: string): boolean => from !== chain 
 export const TagDef = z.strictObject({ name: z.string().min(1), title: z.string().optional(), about: z.string().optional() });
 export type TagDef = z.infer<typeof TagDef>;
 
+/** Окно сжатия разговора, токены. */
+export const CompactAt = z.number().int().min(200_000).max(1_000_000);
 /** Что в определении проекта от модели его работы не зависит: кого звать, проверки, подключения и словарь документов — виды, готовые просьбы, кто
  *  пишет память, текст непрерывного режима, окно сжатия. */
 export const ProjectDef = {
@@ -104,7 +106,7 @@ export const ProjectDef = {
   persist: z.string().min(1).optional(),
   /** окно, по которому сжимаются разговоры сессий Claude Code проекта, токены: само сжатие — на 33 тысячи раньше. Уже окна модели, чаще сжатие.
    *  Не названо — по окну модели. Новый процесс берёт его при запуске, живой работает на прежнем */
-  compact: z.number().int().min(200_000).max(1_000_000).optional(),
+  compact: CompactAt.optional(),
 };
 
 /* ===== Словарь и работа проекта ===== */
@@ -117,6 +119,8 @@ export const Dictionary = z.object({ kinds: z.array(KindDef), places: z.array(Pl
   persist: z.string().optional(),
   /** окно, по которому сжимаются разговоры сессий Claude Code проекта, токены; не названо — окно модели */
   compact: z.number().optional(),
+  /** окна постоянных сессий проекта, имя → токены: своё сильнее общего, и у agy тоже */
+  windows: z.record(z.string(), z.number()).optional(),
   /** место карты проекта; карты нет — поля нет */
   map: z.string().optional(),
   /** проект на Верфи; на мастерской поля нет */
