@@ -393,7 +393,7 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
 export const actHandlers: Bound[] = [
   handle(yardDo, async (raw, ctx) => {
     const y = await yardIn(ctx, raw.project ?? (raw.ticket ? caseOf(raw.ticket)?.project : undefined)), all = await y.everyone(), sessions = all.filter((s) => ours(y, s)), now = Date.now();
-    const i = await keyless(ctx, y.project, raw, "на Верфи"), me = meIn({ ctx, y, sessions: all }), spoke = await spoken(ctx, sessions, y.project, i.word, me.human ? undefined : me.addr, "в дело");
+    const i = await keyless(ctx, y.project, raw, "на Верфи"), me = meIn({ ctx, y, sessions: all }), spoke = await spoken(ctx, all, y.project, i.word, me.human ? undefined : me.addr, "в дело");
     return ACTIONS[i.do]({ i, ctx, y, sessions, now, me, spoke, lead: await y.leads(sessions), stops: [] });
   }),
 ];

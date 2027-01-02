@@ -7,7 +7,7 @@ import { sendTo } from "../reach/contract.ts";
 import { keep } from "../secrets/contract.ts";
 
 /** Слово человека: кто сказал и где — из записи истории флота, а не из вызова: строка встаёт от его имени. Его фразы в работе нет: смысл с контекстом пишет
- *  сессия, фраза остаётся в разговоре, и на неё ведёт ref. mine — разговор спросившей: сказал не ей — его называет word. */
+ *  сессия, фраза остаётся в разговоре, и на неё ведёт ref. sessions — картина всего флота; mine — разговор спросившей: сказал не ей — его называет word. */
 export async function spoken(ctx: Ctx, sessions: SessionRow[], project: string, word: WordAt | undefined, mine: string | undefined, where: string): Promise<{ by: string; words: string; ref: string } | undefined> {
   if (!word) return undefined;
   const session = word.session ?? mine;
