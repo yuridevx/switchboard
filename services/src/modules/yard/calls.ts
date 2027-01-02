@@ -128,18 +128,18 @@ export async function report(y: Yard, { n, over, answer }: Case): Promise<string
 /** Узнать о задаче дела у машины: чего она не брала — отвезти сейчас, взяла — спросить, прочли ли. */
 export async function settle(y: Yard, f: Full): Promise<void> { const t = opened(f); if (t && (unsent(f) || t.told === UNREAD)) await call(y, { project: y.project, id: sendId(t), n: f.c.n, k: t.k, at: t.at }); }
 /** Чего сессия me о деле ещё не прочла: слова своей задачи и слова делу. Знает это машина; чего она не брала, везут сейчас же. Взятое, но не прочитанное, отдаёт ответ вызова: не всякая программа
- *  читает ввод посреди хода, и до его конца отказывали бы раз за разом. Ввод при этом остаётся в очереди: потеряется ответ — слова придут с ним. key — какие это слова, ops — они прочитаны. Пусто —
- *  отвезти не вышло или задача уже другая. */
-export async function unread(y: Yard, sessions: SessionRow[], f: Full, me: string): Promise<{ words: string[]; key: string; ops: Op[] } | undefined> {
+ *  читает ввод посреди хода, и до его конца отказывали бы раз за разом. Ввод при этом остаётся в очереди: потеряется ответ — слова придут с ним. key — код этих слов, task — среди них
+ *  сама задача, ops — они прочитаны. Пусто — отвезти не вышло или задача уже другая. */
+export async function unread(y: Yard, sessions: SessionRow[], f: Full, me: string): Promise<{ words: string[]; key: string; task: boolean; ops: Op[] } | undefined> {
   const t = opened(f), now = Date.now();
-  if (t?.who !== me || t.kind === "ask" || f.c.asker === me) return { words: [], key: "", ops: [] };
+  if (t?.who !== me || t.kind === "ask" || f.c.asker === me) return { words: [], key: "", task: false, ops: [] };
   await settle(y, f);
   const [g] = await casesBy(y, "n = ?", f.c.n), u = g && opened(g);
   if (u?.k !== t.k || u.at !== t.at || u.sent === null) return undefined;
   const says = (await y.d.all<Say>("SELECT * FROM says WHERE n = ? AND kind = 'word' ORDER BY id", f.c.n)).filter((s) => { const to = hearer({ sessions, project: y.project, now }, g, s); return typeof to === "object" && to.serial === me; });
   for (const s of says) await call(y, { project: y.project, id: `say/${s.id}`, who: me });
-  const left = await y.d.all<Say>("SELECT * FROM says WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id", JSON.stringify(says.map((s) => s.id))), ids = left.map((s) => s.id);
-  return { words: [...(u.told === UNREAD ? [await wordsOf(y, g!, u, sessions)] : []), ...left.map((s) => s.text)], key: [u.k, u.at, u.told, ...ids].join("/"), ops: [["UPDATE tasks SET told = 0 WHERE k = ?", u.k], ["DELETE FROM says WHERE id IN (SELECT value FROM json_each(?))", JSON.stringify(ids)]] };
+  const left = await y.d.all<Say>("SELECT * FROM says WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id", JSON.stringify(says.map((s) => s.id))), ids = left.map((s) => s.id), task = u.told === UNREAD;
+  return { words: [...(task ? [await wordsOf(y, g!, u, sessions)] : []), ...left.map((s) => s.text)], key: [u.k, u.at.toString(36), ids.at(-1) ?? 0].join("-"), task, ops: [["UPDATE tasks SET told = 0 WHERE k = ?", u.k], ["DELETE FROM says WHERE id IN (SELECT value FROM json_each(?))", JSON.stringify(ids)]] };
 }
 export const machineText = async (y: Yard, c: Case): Promise<string> => (c.was ? (await former().past(y.env, y.fleet, y.project, c.was))?.machine ?? "" : "");
 
