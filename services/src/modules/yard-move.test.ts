@@ -79,7 +79,7 @@ describe("переезд", () => {
     await x.does("coder@laptop", { do: "say", ticket: (await x.get(one)).id, in: "6h", or: "проверю столб" });
     const said = await tomorrow(x), all = x.s.seen.delivered.map((f) => JSON.stringify(f)).join("\n");
     expect(all).not.toContain("Обойти столб» — Срок пришёл");
-    expect(said("coder-2@laptop")).toContain("проект переехал на Верфь");
+    expect(said("coder-2@laptop")).toMatch(/проект переехал на Верфь[^]*yard_do в списке инструментов нет — позови board_get/);
   });
   it("взятое человеком с доски роли — вопрос ему: сутки молчания работнику ничего не дают, а «сделано» дело кончает", async () => {
     const x = await shop(), id = await post(x, "root@laptop", { title: "Договор с банком" });

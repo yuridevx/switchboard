@@ -7,7 +7,7 @@ import { askText, casesBy, cut, deedOf, type Full, goalOf, nameOf, type Yard, ya
 import { isWork, keyOf, type Line, opened, seen, unsettled } from "./flow.ts";
 import { branchOf, type Goal, isEdit, numbersIn, placeOf, seatOf, titleOf } from "./tree.ts";
 import { newest, WHOLE, wholeBy } from "./words.ts";
-import { atWork, awaited, inHand, queueOf, shown, taken, type World, worldOf } from "./world.ts";
+import { atWork, awaited, idle, inHand, queueOf, shown, taken, type World, worldOf } from "./world.ts";
 
 type Answer = OutputOf<typeof yardGet>;
 /** NEXT — сколько следующих по порядку в ответе сессии, FOUND — сколько найденных, LOOKED — среди скольких последних дел ищут. */
@@ -61,7 +61,7 @@ function goalView(w: World, g: Goal, at: ReadonlyMap<string, number>, heads: (g:
   const x = g.main ? w.def.numbers[g.main] : undefined, s = g.main ? w.shot.get(g.main) : undefined, own = w.open.filter((f) => f.c.tag !== null && goalOf(w.tree, f.c.tag) === g), under = new Set(branchOf(g)), all = w.open.filter((f) => f.c.tag !== null && f.c.good === null && under.has(goalOf(w.tree, f.c.tag)));
   // не начатое, что ждёт часа или другого дела, целью не занимается
   const states = all.flatMap((f) => { const { state } = stepOf(w, f, w.sessions, w.now); return state === "wait" && !f.tasks.length ? [] : state; }), hands = own.filter((f) => inHand(w, f)).length, lead = g.own.lead || !g.up ? w.lead(g) : undefined;
-  const state: GoalState = taken(w)(g) ? "won" : g.own.pace?.size === 0 ? "paused" : states.some((x) => x === "go" || x === "wait") ? "go" : states.some((x) => x === "stuck" || x === "you") ? "stands" : at.has(g.tag) || s?.out ? "waits" : "blank";
+  const state: GoalState = taken(w)(g) ? "won" : g.own.pace?.size === 0 ? "paused" : idle(w, g) ? "idle" : states.some((x) => x === "go" || x === "wait") ? "go" : states.some((x) => x === "stuck" || x === "you") ? "stands" : at.has(g.tag) || s?.out ? "waits" : "blank";
   const { worker, judge, ready, pace } = g.own, rules = { ...(worker ? { worker } : {}), ...(judge ? { judge } : {}), ...(ready?.length ? { ready: ready.map((l) => l.text) } : {}), ...(pace ? { pace } : {}) };
   return {
     tag: g.tag, title: titleOf(g), ...(g.own.about ? { about: g.own.about } : {}), ...(g.own.place ? { place: g.own.place } : {}), ...(g.up ? { up: g.up.tag } : {}), state,
@@ -118,7 +118,7 @@ export const readHandlers: Bound[] = [
     }
     const made = new Map((await y.d.all<{ tag: string; c: number }>("SELECT tag, count(*) AS c FROM cases WHERE over > ? AND end = 'done' AND tag IS NOT NULL GROUP BY tag", now - DAY)).map((x) => [goalOf(w.tree, x.tag).tag, x.c]));
     const base = g ?? w.tree.top, view = (x: Goal) => { const v = goalView(w, x, at, () => ({})), under = branchOf(x), cases = deeds.filter((f) => under.includes(goalOf(w.tree, f.c.tag))).length, hands = under.reduce((n, k) => n + goalView(w, k, at, () => ({})).hands, 0), day = under.reduce((n, k) => n + (made.get(k.tag) ?? 0), 0); return { tag: v.tag, title: v.title, ...(v.value !== undefined ? { number: `${shown(v.value)} при цели ${v.goal}` } : v.goal ? { number: `не снято, цель ${v.goal}` } : {}), state: v.state, ...(hands ? { hands } : {}), ...(cases ? { cases } : {}), ...(day ? { day } : {}), ...(v.lead ? { lead: v.lead } : {}) }; };
-    const kids = base.kids.map((x) => ({ x, v: view(x) })), hot = kids.filter(({ v }) => v.state === "go" || v.state === "stands" || v.state === "paused"), wait = kids.filter(({ v }) => v.state === "waits").sort((a, b) => (at.get(a.x.tag) ?? 1e9) - (at.get(b.x.tag) ?? 1e9)), rest = kids.length - hot.length - Math.min(wait.length, NEXT);
+    const kids = base.kids.map((x) => ({ x, v: view(x) })), hot = kids.filter(({ v }) => v.state === "go" || v.state === "stands" || v.state === "idle" || v.state === "paused"), wait = kids.filter(({ v }) => v.state === "waits").sort((a, b) => (at.get(a.x.tag) ?? 1e9) - (at.get(b.x.tag) ?? 1e9)), rest = kids.length - hot.length - Math.min(wait.length, NEXT);
     const mine = me ? w.open.filter((f) => opened(f)?.who === me) : kindOf(ctx.who.addr) === "session" ? [] : w.open.filter((f) => opened(f)?.kind === "ask"), rank = { go: 1, next: 2, wait: 3, stuck: 0, you: 0, watch: 4, over: 5 };
     const cases = deeds.filter((f) => (g ? goalOf(w.tree, f.c.tag) === g : !!opened(f) || ["stuck", "you", "next"].includes(row(f).state))).map(row).sort((a, b) => rank[a.state] - rank[b.state] || (a.queue ?? 1e9) - (b.queue ?? 1e9) || b.moved - a.moved), cells = g ? [...g.cells.map((name) => cellOf(w, name)), ...Object.entries(w.def.numbers).flatMap(([name, x]) => (x.tag && x.tag !== g.tag && !x.main && seatOf(w.tree, placeOf(w.tree, x)) === g ? [cellOf(w, name)] : []))].sort((a, b) => Number(!!b.out) - Number(!!a.out)) : [];
     const left = [rest > 0 && `целей под этой ещё ${rest}`, cases.length > 12 && `дел ещё ${cases.length - 12}`, cells.length > 12 && `чисел ещё ${cells.length - 12}`].filter(Boolean).join(", ");

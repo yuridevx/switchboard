@@ -6,14 +6,14 @@ import { addOps, BARE, cut, deedOf, down, editOps, FLIGHT_MS, folderIn, type Ful
 import { digestText, due, type News, SHOWN } from "./digest.ts";
 import { askOf, isWork, keyOf, next, opened, seen, unsettled } from "./flow.ts";
 import type { Slot } from "./pick.ts";
-import { type Goal, leadOf, seatOf, termsOf, titleOf, type Tree, underLead } from "./tree.ts";
+import { branchOf, type Goal, leadOf, seatOf, termsOf, titleOf, type Tree, underLead } from "./tree.ts";
 import { dueOp, hushed, madeTask, walk, wordsFor } from "./walk.ts";
-import { caseSays, doerOf, queueOf, shown, type World } from "./world.ts";
+import { caseSays, doerOf, idle, queueOf, shown, type World } from "./world.ts";
 
 const MIN = 60_000, DAY = 24 * 60 * MIN;
 /** Что решил проход: ops — записи; calls — обращения; till — раньше какого часа прийти снова; logs — строки истории. */
 export type Plan = {
-  ops: Op[]; calls: { id: string; input: Record<string, unknown> }[]; news: News[]; logs: { kind: string; n: number; text: string; data: Record<string, unknown> }[]; till: number;
+  ops: Op[]; calls: { id: string; input: Record<string, unknown> }[]; news: News[]; logs: { kind: string; n: number; text: string; data: Record<string, unknown> }[]; till: number; /** цели, чьему красному числу дело завёл этот проход */ begun: Set<string>;
   /** обратиться наружу, если такое же обращение не в пути */
   call(id: string, input: Record<string, unknown>): void;
   soon(at: number): void;
@@ -21,7 +21,7 @@ export type Plan = {
 };
 export function decide(w: World): Plan {
   const { now } = w, p: Plan = {
-    ops: [], calls: [], news: [], logs: [], till: Infinity,
+    ops: [], calls: [], news: [], logs: [], till: Infinity, begun: new Set(),
     call(id, input) { const went = w.calls.get(id); if (went !== undefined && now - went < FLIGHT_MS) return p.soon(went + FLIGHT_MS); p.ops.push(["INSERT OR REPLACE INTO calls (id, at) VALUES (?, ?)", id, now]); p.calls.push({ id, input }); },
     soon(at) { p.till = Math.min(p.till, Math.max(at, now)); },
     log(kind, n, text, data = {}) { p.logs.push({ kind, n, text, data }); },
@@ -116,6 +116,7 @@ function hands(w: World, p: Plan): void {
     // первый час после переезда ведущая правит порядок и строки: ждёт и красное число, кроме сторожа
     if (now < w.calm && !s.red.urgent) { p.soon(w.calm); continue; }
     const { number, part, tag, place } = s.red, x = w.def.numbers[number]!, snap = w.shot.get(number)!, v = part === undefined ? snap.value : snap.parts!.find((q) => q.key === part)!.value, title = part === undefined ? x.title : `${x.title} · ${part}`;
+    p.begun.add(tag);
     const other = s.crowded === undefined ? undefined : titleOf(goalOf(tree, s.crowded));
     if (other !== undefined) p.news.push({ goal: seatOf(tree, place) ?? tree.top, key: `one:${number}${part ? `/${part}` : ""}`, text: `«${title}» — о том же месте, что чинят ради цели «${other}»: дело подождёт. Одна причина — слей: yard_do {do: "drop", ticket, into, line}; разные — начни сейчас: {do: "edit", ticket, in: "1m"}` });
     // с чего начать, решает то же правило, что у любого дела: есть строка замысла — с него
@@ -180,8 +181,8 @@ function brief(w: World, p: Plan): void {
     if (s?.crossed !== undefined && now - s.crossed < DAY) news.push({ goal: g, key: `${s.out ? "left" : "won"}:${g.tag}:${s.crossed}`, text: `цель «${titleOf(g)}» ${s.out ? "ушла" : "взята"}: ${shown(s.value!)} при ${goal}` });
     // упала — новое в её ветке не слышит никто, пока её не поднимут: остановленную человеком он и поднимет
     if (g.own.lead && w.lead(g)?.state === "failed") news.push({ goal: g.up!, key: `down:${g.tag}`, stands: true, text: `${w.lead(g)!.callsign}, ведущая цели «${titleOf(g)}», упала: что нового в её ветке, не слышит никто` });
-    // не взята, а в ветке ничего не делают — самый дорогой простой: руки ушли не туда
-    if ((g.own.lead || !g.up) && s?.out && !deeds.some((f) => f.c.good === null && underLead(g).includes(at(f)))) news.push({ goal: g, key: `idle:${g.tag}`, stands: true, text: `цель «${titleOf(g)}» не взята, а в ветке ничего не делают: заведи дело, поправь порядок целей или число рук` });
+    // самый дорогой простой. Дела из главного числа сами не заводятся: что делать, решает ведущая, а своей у цели нет — ближайшая сверху
+    if (idle(w, g) && !branchOf(g).some((x) => p.begun.has(x.tag))) news.push({ goal: g, key: `idle:${g.tag}`, stands: true, text: `цель «${titleOf(g)}» вне меры (${shown(s!.value!)} при ${goal}), а дел нет ни у неё, ни под ней: заведи дело, поправь порядок целей или число рук; не сейчас — поставь на паузу (pace.size: 0)` });
   }
   // своё дело ведущей не новость
   for (const f of deeds) if (f.c.by !== YARD && f.c.by !== w.lead(at(f))?.callsign && now - f.c.since < DAY) news.push({ goal: at(f), key: `new:${f.c.n}`, text: `${id(f.c.n)} «${f.c.title}» — от ${nameOf(f.c.by, w.sessions)}` });
