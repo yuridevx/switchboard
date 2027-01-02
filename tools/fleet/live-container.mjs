@@ -4,7 +4,7 @@ const { SB2_TAG: _, SB2_STEPS: __, ...env } = process.env;
 const run = (name, want) => new Promise((done) => {
   const c = spawn(process.execPath, [`tools/fleet/probe-${name}.mjs`, ...process.argv.slice(2)], { env }); let out = "";
   c.stdout.on("data", (d) => (out += d)); c.stderr.on("data", (d) => (out += d));
-  c.on("close", (code) => { const ok = code === want; for (const l of out.split("\n").filter(Boolean)) console.log(`проба ${name}: ${l}`); console.log(`${ok ? "✓" : "✗"} проба ${name}: код ${code}, ждали ${want}`); done(ok); });
+  c.on("close", (code) => { const ok = code === want; for (const l of out.split("\n").filter(Boolean)) console.log(`✓ [${name}] ${l.replace(/1 раз: место заказано.*?место отпущено · /, "")}`); console.log(`${ok ? "✓" : "✗"} проба ${name}: код ${code}, ждали ${want}`); done(ok); });
 });
 const all = await Promise.all([run("old-stray", 1), run("new-stray", 0), run("new-swap", 1)]);
 process.exit(all.every(Boolean) ? 0 : 1);
