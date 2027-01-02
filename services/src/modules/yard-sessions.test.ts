@@ -1,6 +1,6 @@
 // Верфь и сессии: кого открывают, будят и укладывают, что делать с потерянным ответом машины и с ходом без решения. Номера — дизайна page/d-workshop-lead.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HOUR, MIN, moored, session, type Site, site, YURI } from "../../test/yard.ts";
+import { HOUR, MIN, moored, read, session, type Site, site, YURI } from "../../test/yard.ts";
 
 const W = "site-y1@laptop";
 afterEach(() => vi.useRealTimers());
@@ -581,6 +581,15 @@ describe("сессии", () => {
     await x.does("road@laptop", { do: "done", ticket: own[2], line: "12" });
     await x.run();
     expect(await now()).toEqual([["go", "road@laptop"], ["next", "ждёт road@laptop"], ["over", "сделано"]]);
+  });
+  // чьё: живая проверка у POE2 2 янв. 2027 (y123) — 52 дела из 87, что отдали другой, пришли ей от имени завёвшей
+  it("завела одна, отдала другая: ввод — от Верфи, и давшая названа в самих словах; с кем назвали сразу — от завёвшей", async () => {
+    const x = await moored({}, [session("talk@laptop", 5), session("build@laptop", 6)]), from = (to: string) => x.sent("notice").flatMap((f) => (f.to === to ? f.from : [])), id = await x.does("talk@laptop", { do: "case", title: "Обойти столб", to: "talk@laptop" });
+    await x.run();
+    expect(from("talk@laptop")).toEqual(["talk@laptop"]);
+    await x.does("root@laptop", { do: "task", ticket: id, to: "build@laptop", line: "обойди слева" });
+    await x.run();
+    expect([from("build@laptop"), read(x, "build@laptop").includes("Сейчас: root@laptop: обойди слева")]).toEqual([[".yard"], true]);
   });
   // чьё: стоп совета 1 янв. 2027 — побудка ведущей уходила сессии другого проекта
   it("имя ведущей занято сессией другого проекта: применение об этом говорит, чужая ничего не слышит; освободили имя — своя открыта", async () => {

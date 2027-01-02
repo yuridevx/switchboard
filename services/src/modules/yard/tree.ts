@@ -1,6 +1,6 @@
 // Дерево целей: кто над кем, кто отвечает, что наследуется. Поля родства у цели нет: выше стоит та, чьё место на карте ближайшее сверху, а цель без места —
 // прямо под проектом. Соседи — по порядку тегов определения. Чистые функции: те же ответы у прохода, у чтения и у страницы.
-import { askerOf, type SessionDef, isAbove, PACE, type Pace, PACK, prOf, type ReadyLine, SIZE, SIZE_ALL, type Spec, termMs, TOP, type YardDef, type YardNumber, type YardTag } from "@sb/protocol";
+import { askerOf, type SessionDef, isAbove, PACE, type Pace, prOf, type ReadyLine, SIZE, SIZE_ALL, type Spec, termMs, TOP, type YardDef, type YardNumber, type YardTag } from "@sb/protocol";
 import { keyOf, type Line, type Terms } from "./flow.ts";
 
 /** Цель. own — что названо у неё самой; main — имя её главного числа; cells — имена прочих её чисел, по порядку определения. */
@@ -44,8 +44,8 @@ export function postsOf({ of }: Pick<Tree, "of">): Map<string, Post> {
   // одна рука у двух целей стоит у первой
   return new Map([...at("judge").reverse(), ...at("worker").reverse(), ...at("lead")]);
 }
-/** Окна сжатия постоянных: имя → токены. Ведущая без своего живёт по окну проекта. */
-export const windowsOf = (tree: Pick<Tree, "of">): Record<string, number> => Object.fromEntries([...postsOf(tree)].flatMap(([name, { g, who }]) => { const at = g.own[who]?.compact ?? (g.own.worker?.name === name ? g.own.worker.compact : undefined) ?? (who === "lead" ? undefined : PACK); return at ? [[name, at]] : []; }));
+/** Окна сжатия постоянных: имя → токены. Не названо — живёт по окну проекта: малое окно само не ставится, оно ухудшает работу (слово владельца 2 янв. 2027). */
+export const windowsOf = (tree: Pick<Tree, "of">): Record<string, number> => Object.fromEntries([...postsOf(tree)].flatMap(([name, { g, who }]) => { const at = g.own[who]?.compact ?? (g.own.worker?.name === name ? g.own.worker.compact : undefined); return at ? [[name, at]] : []; }));
 /** Имя постоянной руки или приёмщицы, что служит и этой цели: у ближайшей вверх, кто его назвал, — но не выше своей ведущей. */
 export const ownName = (g: Goal, who: "worker" | "judge"): string | undefined => upward(g).find((x) => x.own[who]?.name || x.own.lead)?.own[who]?.name;
 /** Чьё это место: цель, которая на нём стоит или стоит над ним ближе всех. */
@@ -60,8 +60,10 @@ export function termsOf(g: Goal, own?: Pace): Terms {
   const watch = at("watch");
   return { quiet: termMs(at("quiet")), beat: termMs(at("beat")), early: termMs(at("early")), watch: watch === 0 ? 0 : termMs(watch), rounds: at("rounds") };
 }
-/** Рук разом у цели со всем, что под ней: от верхних не наследуется. */
+/** Пришедших рук разом у цели со всем, что под ней: от верхних не наследуется. */
 export const sizeOf = (g: Goal): number => g.own.pace?.size ?? (g.up ? SIZE : SIZE_ALL);
+/** На паузе ли цель или та, что выше: не берёт здесь дел и своя рука. */
+export const paused = (g: Goal): boolean => upward(g).some((x) => sizeOf(x) === 0);
 
 /** Чем открыть сессию: каждое поле — у ближайшей, кто его назвал: first — свои слова, за ними who у цели и выше, потом worker там же, а нет нигде — у корневой сессии. */
 export function handFor(g: Goal, who: "worker" | "judge" | "lead", root: Pick<Spec, "cwd" | "key" | "model" | "effort" | "tags"> & { at: string }, first?: SessionDef): SessionDef & { at: string; cwd: string } {

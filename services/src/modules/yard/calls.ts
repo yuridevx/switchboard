@@ -45,8 +45,8 @@ async function reach(y: Yard, s: SessionRow, from: string, frame: Record<string,
 const whom = (y: Yard, s: SessionRow) => ({ serial: s.serial, project: y.project });
 /** Взяла, а ход ввода ещё не прочёл. На повтор номера машина отвечает о прежнем вводе: так узнают, прочла ли его сессия. */
 const queued = (r: { result?: unknown }): number => ((r.result as { queued?: boolean } | undefined)?.queued ? UNREAD : 0);
-/** Чьими словами говорят с той, у кого задача: поручение и дело названной — словами давшей, ей же машина отдаст и вопросы о нём; прочее — Верфи. */
-const voice = (f: Full, t: Task, sessions: SessionRow[]): string => (given(f, t) ? nameOf(t.by, sessions) : YARD);
+/** Чьими словами говорят с той, у кого задача: поручение и дело, с которым её назвали сразу, — словами давшей, ей же машина отдаст и вопросы о нём; прочее — Верфи: о деле решали и потом — отдала его, может быть, не завёвшая, и давшую называют сами слова. */
+const voice = (f: Full, t: Task, sessions: SessionRow[]): string => (given(f, t) && (f.c.tag === null || !f.c.decided) ? nameOf(t.by, sessions) : YARD);
 /** Задача и ответ на поручение — от имени той, кто дала или ответила; человека и ушедшую машина не знает — от Верфи. */
 const hand = (y: Yard, s: SessionRow, by: string, what: { kind: "task" | "result"; ticket: string; text: string }, key: string) => reach(y, s, kindOf(by) === "session" ? by : YARD, { type: "notice", to: s.callsign, ...what }, key);
 /** Сказать словами Верфи — после хода, одной сводкой с прочим. */

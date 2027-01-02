@@ -6,7 +6,7 @@ import { type Shot, shots } from "../work/contract.ts";
 import { type Case, caseIn, cut, deedOf, down, FLIGHT_MS, type Full, fullOf, goalOf, held, OPEN, ours, READ, type Say, type Seated, withHuman, withMain, type Yard } from "./base.ts";
 import { away, isWork, lastWork, next, opened } from "./flow.ts";
 import { pick, type Red, type Slot, type Want } from "./pick.ts";
-import { branchOf, type Goal, numbersIn, ownName, placeOf, seatOf, termsOf, upward } from "./tree.ts";
+import { branchOf, type Goal, numbersIn, ownName, paused, placeOf, seatOf, termsOf, upward } from "./tree.ts";
 
 /** Чем кончились дела, которых ждут открытые, и те, с кем их слили. */
 export type Ends = ReadonlyMap<number, { over: number | null; end: YardEnd | null; links: string[]; ready: ReadyLine[] }>;
@@ -37,7 +37,7 @@ export const shown = (v: number): string => String(Number(v.toPrecision(6)));
 /** Взята ли цель: её главное число в цели. Числа нет или оно не снято — не взята. */
 export const taken = (w: Pick<World, "shot">) => (g: Goal): boolean => !!g.main && w.shot.get(g.main)?.out === false;
 /** Главное число вне меры, а у цели и под ней нет ни дела в работе, ни красного числа в очереди (queued — теги целей в ней): сама она не сдвинется. О той, что на паузе, хотя бы и выше, уже решили. */
-export const bare = (w: Pick<World, "shot" | "open" | "tree">, g: Goal, queued: { has(tag: string): boolean }): boolean => { const under = new Set(branchOf(g)); return !!g.main && !!w.shot.get(g.main)?.out && !upward(g).some((x) => x.own.pace?.size === 0) && ![...under].some((x) => queued.has(x.tag)) && !w.open.some(({ c }) => c.tag !== null && c.good === null && under.has(goalOf(w.tree, c.tag))); };
+export const bare = (w: Pick<World, "shot" | "open" | "tree">, g: Goal, queued: { has(tag: string): boolean }): boolean => { const under = new Set(branchOf(g)); return !!g.main && !!w.shot.get(g.main)?.out && !paused(g) && ![...under].some((x) => queued.has(x.tag)) && !w.open.some(({ c }) => c.tag !== null && c.good === null && under.has(goalOf(w.tree, c.tag))); };
 /** Число, из-за которого новых сессий у цели не открывают: названо в pace.load у неё или выше и вышло из своей цели. Не снято или «рано» — не держит, а не ответила мера — держит
  *  ещё три её срока: на занятой машине она и молчит. */
 export const loadOf = (w: Pick<World, "shot" | "def" | "now">, g: Goal): string | undefined => upward(g).flatMap((x) => x.own.pace?.load ?? []).find((name) => { const s = w.shot.get(name); return s?.out && !s.early && (s.quiet === undefined || w.now - s.at! < 3 * termMs(w.def.numbers[name]!.every)); });
@@ -69,8 +69,8 @@ export function caseSays({ ends, open, tree }: Pick<World, "ends" | "open" | "tr
 
 /** Говорит ли с сессией человек: нового ей тогда не дают. */
 export const talking = (w: Pick<World, "tree" | "now">, s: SessionRow, tag: string | null): boolean => withHuman(s, termsOf(goalOf(w.tree, tag)).quiet) > w.now;
-/** Постоянная, которой дело можно дать. */
-export const ownFree = (w: Pick<World, "sessions" | "tree" | "now">, f: Parameters<typeof ownOf>[1], who: "worker" | "judge"): string | undefined => { const s = ownOf(w, f, who); return s && !talking(w, s, f.c.tag) ? s.serial : undefined; };
+/** Постоянная, которой дело можно дать: новой работы на паузе не дают и ей. */
+export const ownFree = (w: Pick<World, "sessions" | "tree" | "now">, f: Parameters<typeof ownOf>[1], who: "worker" | "judge"): string | undefined => { const s = ownOf(w, f, who); return s && !talking(w, s, f.c.tag) && !(who === "worker" && paused(goalOf(w.tree, f.c.tag))) ? s.serial : undefined; };
 /** Какое открытое дело чинит число: названо своей строкой у него или у дубля, что в него влили, — иначе число завело бы дубль снова. */
 export const mendsOf = ({ open, ends }: Pick<World, "open" | "ends">): ReadonlyMap<string, number> => {
   const live = new Set(open.map((f) => f.c.n)), dups = [...ends].flatMap(([n, x]) => { const main = mainOf(ends, n); return x.end === "dup" && live.has(main) ? numbersIn(x.ready).map((k) => [k, main] as const) : []; });
@@ -101,15 +101,15 @@ export const atWork = (w: Pick<World, "tree" | "now"> & { sessions: SessionRow[]
 const atTask = ({ tree, sessions, now }: Parameters<typeof atWork>[0], f: Full): boolean => { const t = opened(f), s = bySerial(sessions, t?.who); return !!t && t.kind !== "ask" && !away(t, termsOf(goalOf(tree, f.c.tag), f.c.pace)) && (!s || isUp(s.state) || (!held(s) && now - (t.sent ?? now) < FLIGHT_MS)); };
 /** У кого дело, поручение или приёмка сейчас в руках, кроме самого дела but: второго им не дают. Ожидание себе рук не держит. */
 export const handsOf = (w: Pick<World, "tree" | "now" | "sessions" | "open">, but?: Full): Set<string> => new Set(w.open.flatMap((f) => { const who = f === but ? undefined : opened(f)?.who; return who && who !== f.c.asker && atTask(w, f) ? who : []; }));
-/** Держит ли дело руку из предела: названная сессия её не занимает. */
-export const inHand = (w: Parameters<typeof atWork>[0], f: Full): boolean => !f.c.who && atWork(w, f);
+/** Держит ли дело руку из предела: он — пришедшим, названная сессия и своя рука места в нём не занимают. */
+export const inHand = (w: Parameters<typeof atWork>[0], f: Full): boolean => !f.c.who && atWork(w, f) && ownOf(w, f, "worker")?.serial !== opened(f)!.who;
 /** Дела, которым нужна рука, красные числа и порядок, в котором до них дойдут; now — те, кому рука нашлась сейчас. */
 export function queueOf(w: World): { order: Slot[]; now: Slot[] } {
   const at = (f: Full) => goalOf(w.tree, f.c.tag).tag, deeds = w.open.filter((f) => f.c.tag !== null), busy = new Map<string, number>(), waited = awaited(w);
   const wants = deeds.flatMap((f): Want[] => {
     if (inHand(w, f)) busy.set(at(f), (busy.get(at(f)) ?? 0) + 1);
-    const { move } = next(deedOf(w.tree, f), w.now), who = f.c.who ?? doerOf(w, f), last = lastWork(f);
-    return move.do === "give" ? [{ n: f.c.n, tag: at(f), since: f.c.since, ...(who ? { who } : { own: ownFree(w, f, "worker") }), ...(f.c.who ? { named: true } : {}), ...(who && last?.who === who && last.end === "lost" && last.over === f.c.decided ? { on: true } : {}), ...(f.c.urgent ? { urgent: true } : {}), ...(f.c.human ? { human: true } : {}), ...(move.line || f.c.bid !== null ? { again: true } : {}), ...(waited.has(f.c.n) ? { for: waited.get(f.c.n)! } : {}) }] : [];
+    const { move } = next(deedOf(w.tree, f), w.now), who = f.c.who ?? doerOf(w, f), own = ownFree(w, f, "worker"), last = lastWork(f);
+    return move.do === "give" ? [{ n: f.c.n, tag: at(f), since: f.c.since, ...(who ? { who } : { own }), ...(f.c.who || (who && who === own) ? { free: true } : {}), ...(who && last?.who === who && last.end === "lost" && last.over === f.c.decided ? { on: true } : {}), ...(f.c.urgent ? { urgent: true } : {}), ...(f.c.human ? { human: true } : {}), ...(move.line || f.c.bid !== null ? { again: true } : {}), ...(waited.has(f.c.n) ? { for: waited.get(f.c.n)! } : {}) }] : [];
   });
   const r = pick(w.tree, taken(w), busy, mendingOf(w), wants, redsOf(w), handsOf(w), (g) => loadOf(w, g) !== undefined);
   return { order: r.queue, now: r.now };
