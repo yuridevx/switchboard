@@ -43,13 +43,15 @@ const brief = ({ id, tag, title, state, step, who, asker, urgent, till }: YardRo
 
 /** Дело — одним ответом: у прежнего тикета бывает по сто тысяч знаков и в части для машин, и в хронологии. Свежее — целиком, о начале сказано, сколько его и чем прочесть. */
 function fitted(one: YardCase): Pick<Answer, "more" | "case"> {
-  const size = (x: unknown) => JSON.stringify(x).length, { machine = "", lines } = one, room = WHOLE - 300 - size({ ...one, machine: "", lines: [] });
+  const size = (x: unknown) => JSON.stringify(x).length, { machine = "", lines } = one, room = Math.max(WHOLE / 4, WHOLE - 300 - size({ ...one, machine: "", lines: [] }));
   if (size(machine) + size(lines) <= room) return { case: one };
   // хронологии — то, чего не займёт часть для машин, и не меньше половины; части для машин — всё, что осталось
   let left = room - Math.min(size(machine), room / 2), from = lines.length;
-  while (from && (left -= size(lines[from - 1]) + 1) >= 0) from--;
-  const last = lines.slice(from), { text, gone } = newest(machine, room - size(last));
-  return { more: `здесь свежее, а раньше — ещё ${[gone && `${gone} знаков machine`, from && `${from} строк lines`].filter(Boolean).join(" и ")}: ${wholeBy(one.id)}`, case: { ...one, machine: text || undefined, lines: last } };
+  // последняя строка видна всегда: не вошла целиком — концом
+  const end = lines.at(-1), said = end && newest(end.text, left - size({ ...end, text: "" })), past = said?.gone ? [...lines.slice(0, -1), { ...end!, text: `…${said.text}` }] : lines;
+  while (from && (left -= size(past[from - 1]) + 1) >= 0) from--;
+  const last = past.slice(from), { text, gone } = newest(machine, room - size(last));
+  return { more: `здесь свежее, а раньше — ещё ${[gone && `${gone} знаков machine`, from && `${from} строк lines`, said?.gone && `${said.gone} знаков последней строки lines`].filter(Boolean).join(" и ")}: ${wholeBy(one.id)}`, case: { ...one, machine: text || undefined, lines: last } };
 }
 /** Клетка числа: значение, цель и дело о нём. */
 function cellOf(w: World, name: string): YardCell {

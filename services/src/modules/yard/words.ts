@@ -22,11 +22,15 @@ const WAYS = (id: string) => [
 /** Сколько знаков сессия прочтёт одним ответом: длиннее Claude Code кладёт файлом, а Codex и agy обрезают. */
 export const WHOLE = 40_000;
 export const wholeBy = (id: string): string => `yard_get {ticket: "${id}", full: true}`;
-/** Конец текста, который займёт в ответе не больше room знаков; gone — сколько знаков начала не вошло. */
+/** Конец текста, который займёт в ответе не больше room знаков, с целой строки, а далеко до неё — с целого слова. gone — сколько знаков начала не вошло. */
 export const newest = (text: string, room: number): { text: string; gone: number } => {
-  // кавычки и концы строк в ответе занимают вдвое: лишнее считается по концу, а не по всему тексту
-  const end = text.slice(text.length - Math.min(text.length, Math.max(0, Math.floor(room)))), last = end.slice(Math.max(0, Math.ceil(JSON.stringify(end).length - room)));
-  return { text: last, gone: text.length - last.length };
+  if (JSON.stringify(text).length <= room) return { text, gone: 0 };
+  // кавычки и концы строк в ответе занимают вдвое: место считается познаково с конца
+  const end = [...text.slice(Math.max(0, text.length - room))];
+  let left = room - 2, from = end.length;
+  while (from && (left -= JSON.stringify(end[from - 1]).length - 2) >= 0) from--;
+  const size = end.slice(from).join("").length, at = text.length - size, near = text.slice(at - 1, at + size / 10), line = near.indexOf("\n"), gone = at + Math.max(0, line < 0 ? near.search(/\s/) : line);
+  return { text: text.slice(gone), gone };
 };
 /** Строка хронологии: sys — написала служба. */
 export type Past = { by: string; text: string; sys: number };

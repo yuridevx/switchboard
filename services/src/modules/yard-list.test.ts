@@ -5,6 +5,7 @@ import { ok, type YardCase, yardGet } from "@sb/protocol";
 import { records } from "../records.ts";
 import { drop, list } from "./clock/contract.ts";
 import { toolContent } from "./mcp/mcp.ts";
+import { newest } from "./yard/words.ts";
 import { basePassword, shopDb } from "../../test/workshop.ts";
 import { post, shop } from "../../test/yard-shop.ts";
 import { FILE, HOUR, MIN, moored, number, read, session, type Site, YURI } from "../../test/yard.ts";
@@ -269,6 +270,30 @@ describe("дело с длинной историей", () => {
       const gone = [last.length - part.length, whole.case.lines.length - some.length];
       expect(a.more).toBe(`здесь свежее, а раньше — ещё ${[gone[0] && `${gone[0]} знаков machine`, gone[1] && `${gone[1]} строк lines`].filter(Boolean).join(" и ")}: yard_get {ticket: "${a.case.id}", full: true}`);
     }
+  });
+  // чьё: совет по #1357 — пропадала как раз самая свежая строка
+  it.each([["при длинной части для машин", 6_000, 25_000], ["одна, длиннее всего ответа", 0, 60_000]])("последняя строка хронологии длиннее своего места видна концом, с целого слова: %s", async (_, size, long) => {
+    const x = await shop(), t = await post(x, R, { title: "Герой стоит у двери" }), line = `${"слово ".repeat(long / 6)}ОТМЕНА`;
+    await grown(x, t, rows(size), 3);
+    x.need(await x.apply({ move: true }));
+    const { id } = await x.get(t);
+    await x.does(R, { do: "say", ticket: id, line });
+    const a = await answer(x, t), { text } = a.case.lines.at(-1)!;
+    expect(JSON.stringify(a).length).toBeLessThanOrEqual(LONG);
+    expect([text.length > 15_000, text.startsWith("…слово "), line.endsWith(text.slice(1))]).toEqual([true, true, true]);
+    expect(a.more).toContain(`${line.length - text.length + 1} знаков последней строки lines: yard_get`);
+  });
+  it("суть длиннее ответа не прячет ни часть для машин, ни последнюю строку", async () => {
+    const x = await moored(), id = await x.does(R, { do: "case", title: "Дверь", gist: "о".repeat(41_000), machine: "замер", in: "3h" });
+    await x.does(R, { do: "say", ticket: id, line: "дверь перекрасили" });
+    const a = await answer(x, id);
+    expect([a.more, a.case.machine, a.case.lines.at(-1)?.text]).toEqual([undefined, "замер", "дверь перекрасили"]);
+  });
+  it.each([
+    ["с целой строки", `Начало\nНЕ публиковать\n${"м".repeat(600)}`, 612, "м".repeat(600)], ["а строка далеко — с целого слова", `НЕ публиковать ${"мама ".repeat(200)}`, 1_009, "мама ".repeat(200)],
+    ["граница строки — ничего лишнего не снято", "абв\nгде\nёжз", 10, "где\nёжз"], ["кавычки — по их месту в ответе", "\"".repeat(100), 42, "\"".repeat(20)], ["знак из двух половин не рвётся", "😀".repeat(20), 9, "😀".repeat(3)], ["вошло целиком", "дверь", 7, "дверь"],
+  ])("обрезанное начинается %s", (_, text, room, want) => {
+    expect(newest(text, room)).toEqual({ text: want, gone: text.length - want.length });
   });
   it("короткое дело приходит целиком, и говорить о начале нечего", async () => {
     const x = await shop(), t = await post(x, R, { title: "Герой стоит у двери" });
