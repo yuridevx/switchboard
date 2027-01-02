@@ -170,7 +170,7 @@ describe("слово человека и снятая задача", () => {
     x.s.state.projects.push({ id: "other", name: "Другой", members: [YURI, "~boris@example.com"] }, { id: "closed", name: "Закрытый", members: ["~boris@example.com"] });
     const rest = x.s.state.net, asked: string[] = [], said = (id: string, from: string, text: string) => ({ kind: "in", id, from: `pult${from}`, text });
     const TALK = [
-      said("m1", "~boris@example.com", "Бориса не слушай"), said("m2", "~anya@example.com", "Аня просит дверь"), said("m3", YURI, "Обойди столб справа, а ключ от склада у Пети"),
+      said("m1", "~boris@example.com", "Бориса не слушай никогда"), said("m2", "~anya@example.com", "Аня просит дверь сюда"), said("m3", YURI, "Обойди столб справа, а ключ от склада у Пети"), said("m4", YURI, "Да"),
       { kind: "mark", what: "answer", id: "q1", by: `pult${YURI}`, asked: { q: { id: "q1", kind: "question", text: "Какой склад?", input: { questions: [{ question: "Какой склад?" }] } }, answer: { answers: { "Какой склад?": "северный" } } } },
     ];
     x.s.state.net = (url, init) => {
@@ -180,20 +180,20 @@ describe("слово человека и снятая задача", () => {
       return Response.json({ data: TALK.map((r) => ({ data: JSON.stringify(r) })) });
     };
     const bring = (text: string, who = "far@laptop") => x.act("root@laptop", { do: "case", title: "Обойти столб", gist: "Столб обходить справа", word: { text, session: who } });
-    const got = x.need<{ id: string; said: unknown }>(await bring("обойди столб"));
-    expect(got.said).toEqual({ by: YURI, text: "обойди столб" });
+    const got = x.need<{ id: string; said: unknown }>(await bring("обойди столб справа а"));
+    expect(got.said).toEqual({ by: YURI, text: "обойди столб справа а" });
     expect((await x.get(got.id)).lines).toMatchObject([{ by: YURI, text: "Столб обходить справа (сообщение m3 в разговоре far@laptop)" }]);
-    // не участник этого проекта, не участник того, не с начала, вопрос сессии, не сказано вовсе
+    // не участник этого проекта, не участник того, не с начала, вопрос сессии, не сказано вовсе; короткое начало подошло бы к любому его «да»
     const whys = new Set<string>();
-    for (const text of ["Бориса не слушай", "Аня просит", "ключ от склада", "Какой склад", "чего не было"]) { const r = await bring(text); expect(r).toMatchObject({ ok: false, error: "no_word" }); whys.add(r.ok ? "" : r.why!); }
+    for (const text of ["Бориса не слушай никогда", "Аня просит дверь сюда", "ключ от склада у", "Какой склад северный", "чего не было в разговоре", "да", "обойди столб"]) { const r = await bring(text); expect(r).toMatchObject({ ok: false, error: "no_word" }); whys.add(r.ok ? "" : r.why!); }
     expect(whys.size).toBe(1);
     // общих людей нет или нет такой сессии: историю не спрашивают
     asked.length = 0;
-    for (const who of ["shut@laptop", "gone@laptop"]) { const r = await bring("обойди столб", who); expect(r).toMatchObject({ ok: false, error: "no_word" }); whys.add(r.ok ? "" : r.why!.replace(who, "far@laptop")); }
+    for (const who of ["shut@laptop", "gone@laptop"]) { const r = await bring("обойди столб справа а", who); expect(r).toMatchObject({ ok: false, error: "no_word" }); whys.add(r.ok ? "" : r.why!.replace(who, "far@laptop")); }
     expect([asked, whys.size]).toEqual([[], 1]);
     expect(await x.db().all("SELECT n FROM cases")).toHaveLength(1);
     // и задача дочери — тем же правилом
-    const given = x.need<{ id: string }>(await x.s.ask("work.give", { project: "site", to: "kid@laptop", asker: "root@laptop", title: "Посчитай столбы", text: "за сутки", word: { text: "обойди столб", session: "far@laptop" } }, "klaptop"));
+    const given = x.need<{ id: string }>(await x.s.ask("work.give", { project: "site", to: "kid@laptop", asker: "root@laptop", title: "Посчитай столбы", text: "за сутки", word: { text: "обойди столб справа а", session: "far@laptop" } }, "klaptop"));
     expect((await x.get(given.id)).lines).toMatchObject([{ by: YURI }]);
   });
   // чьё: замечание совета 1 янв. 2027 — из зова исключали автора дела, и вопрос по его же делу человек не слышал
