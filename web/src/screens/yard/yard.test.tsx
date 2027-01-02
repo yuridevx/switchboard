@@ -151,6 +151,15 @@ describe("дело", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Снять" }));
     await waitFor(() => expect(calls("yard.do").slice(1)).toEqual([{ do: "drop", project: "lavka", ticket: "lavka-y19", line: "не нужно" }]));
     await waitFor(() => expect(text('[data-deed="lavka-y19"] .gl-step')).toEqual(["снято"]));
+    // чьё: слово владельца 2 янв. 2027 — снятого в списке нет; раскрытый лист под человеком не закрывается, стоит над сделанным, а закрыл — строки нет
+    expect([all('[data-deed="lavka-y19"] .gl-more .gl-gist').length, all("[data-deed]").map((x) => x.dataset.deed).slice(-2)]).toEqual([1, ["lavka-y19", "lavka-y24"]]);
+    fireEvent.click(document.querySelector('[data-deed="lavka-y19"] button')!);
+    expect(all('[data-deed="lavka-y19"]')).toHaveLength(0);
+    // по прямой ссылке — в своей цели
+    cleanup();
+    open(`${HOME}/goals?d=lavka-y19`);
+    await seen('[data-deed="lavka-y19"] .gl-gist');
+    expect([text(".gl-one h1"), text('[data-deed="lavka-y19"] .gl-step')]).toEqual([["Доставка"], ["снято"]]);
   });
 });
 

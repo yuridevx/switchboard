@@ -3,7 +3,7 @@
 import { caseOf, HUMAN, Refusal, type YardAsk, type YardCase, type YardCell, yardDo, yardGet, type YardRow, type YardWord } from "@sb/protocol";
 import { IconArrowUp, IconCheck, IconChevronLeft, IconMap2, IconMessage, IconX } from "@tabler/icons-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { act } from "../../api.ts";
 import { Failed, useCall } from "../../common.tsx";
 import { mapPath } from "../../lib/map.ts";
@@ -86,25 +86,27 @@ function More({ on, c, me }: { on: YardOn; c: YardCase; me: YardRow }) {
     </div>
   );
 }
-function DeedRow({ on, d, open, flip, far }: { on: YardOn; d: YardRow; open: boolean; flip: () => void; /** дело другой цели, а эта его ждёт */ far?: string }) {
-  const got = useCall(yardGet, open ? { project: on.project, ticket: d.id } : null), c = got.data?.case, box = useRef<HTMLDivElement>(null);
+function DeedRow({ on, id, d: row, open, flip, far }: { on: YardOn; id: string; /** в списке его нет — что прочёл лист */ d?: YardRow; open: boolean; flip: () => void; /** дело другой цели, а эта его ждёт */ far?: string }) {
+  const got = useCall(yardGet, open ? { project: on.project, ticket: id } : null), c = got.data?.case, d = row ?? c, box = useRef<HTMLDivElement>(null);
   // раскрыто адресом — перед глазами, даже когда над ним длинная цель
   useEffect(() => { if (open) box.current!.scrollIntoView({ block: "center" }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <div ref={box} className={`gl-deed${open ? " open" : ""}`} data-deed={d.id}>
-      <button type="button" className="gl-line" aria-expanded={open} onClick={flip}><span className="gl-title">{d.title}{far && <mark>{far}</mark>}</span><Steps d={d} /><span className={`gl-step ${d.end ?? d.state}`}>{d.step}</span><span className="gl-who">{d.who && d.who !== HUMAN ? nameOf(d.who) : ""}</span><span className="gl-when">{ago(d.moved, on.now)}</span></button>
-      {open && (c ? <More on={on} c={c} me={d} /> : got.error ? <Failed error={got.error} retry={() => void got.refetch()} /> : <div className="gl-more" />)}
+    <div ref={box} className={`gl-deed${open ? " open" : ""}`} data-deed={id}>
+      {d && <button type="button" className="gl-line" aria-expanded={open} onClick={flip}><span className="gl-title">{d.title}{far && <mark>{far}</mark>}</span><Steps d={d} /><span className={`gl-step ${d.end ?? d.state}`}>{d.step}</span><span className="gl-who">{d.who && d.who !== HUMAN ? nameOf(d.who) : ""}</span><span className="gl-when">{ago(d.moved, on.now)}</span></button>}
+      {open && (c && d ? <More on={on} c={c} me={d} /> : got.error ? <Failed error={got.error} retry={() => void got.refetch()} /> : <div className={d ? "gl-more" : "sh-wait"} />)}
     </div>
   );
 }
 const byRank = (a: YardRow, b: YardRow) => RANK[a.state] - RANK[b.state] || (a.queue ?? 1e9) - (b.queue ?? 1e9) || b.moved - a.moved;
-/** Дела цели и те, которых она ждёт у других. */
+/** Дела цели и те, которых она ждёт у других. Раскрытое из списка ушло — сняли, слили — и лист стоит, пока его не закроют: над сделанными. */
 function Deeds({ on, g, all }: { on: YardOn; g?: Goal; all: Array<{ d: YardRow; far?: string }> }) {
   const [q] = useSearchParams(), [open, set] = useState(q.get("d") ?? ""), done = g?.own.filter((c) => c.state === "over" && c.end === "done" && c.moved > on.now - DAY).length ?? 0;
-  return all.length ? (
+  const rows: Array<{ id: string; d?: YardRow; far?: string }> = all.map((x) => ({ id: x.d.id, ...x })), over = all.findIndex(({ d }) => d.state === "over");
+  if (open && !rows.some((x) => x.id === open)) rows.splice(over < 0 ? rows.length : over, 0, { id: open });
+  return rows.length ? (
     <div className="gl-deeds">
       <div className="gl-line gl-head"><span className="gl-title">{done > 0 && `готово за сутки ${done}`}</span><span className="gl-steps">{STAGES.map(([s, w]) => <span key={s}>{w}</span>)}</span></div>
-      {all.map(({ d, far }) => <DeedRow key={d.id} on={on} d={d} far={far} open={open === d.id} flip={() => set(open === d.id ? "" : d.id)} />)}
+      {rows.map((x) => <DeedRow key={x.id} on={on} {...x} open={open === x.id} flip={() => set(open === x.id ? "" : x.id)} />)}
     </div>
   ) : null;
 }
@@ -187,10 +189,12 @@ function Search({ on }: { on: YardOn }) {
 }
 
 export function Goals({ on, map }: { on: YardOn; map?: string }) {
-  const [q] = useSearchParams(), { y } = on, id = q.get("d"), d = id && caseOf(id) ? y.goals.flatMap((g) => g.own).find((c) => c.id === id) ?? y.asks.find((a) => a.id === id) : undefined, g = y.of.get(q.get("g") ?? d?.tag ?? "");
-  // дело названо адресом: открывается цель, в которой оно лежит, и само оно; поручение и давно законченное — одно
+  const [q] = useSearchParams(), go = useNavigate(), { y } = on, id = q.get("d"), row = id && caseOf(id) ? y.goals.flatMap((g) => g.own).find((c) => c.id === id) ?? y.asks.find((a) => a.id === id) : undefined;
+  // в списке его нет — сняли, слили, кончилось давно: цель называет оно само
+  const read = useCall(yardGet, id && !row ? { project: on.project, ticket: id } : null).data?.case, d = row ?? (read?.id === id ? read : undefined), g = y.of.get(q.get("g") ?? d?.tag ?? "");
+  // дело названо адресом: открывается цель, в которой оно лежит, и само оно; поручение и прежний тикет — одно, закрыл — цели
   if (g) return <One key={`${g.tag} ${id}`} on={on} g={g} map={map} />;
-  if (id) return <div className="gl"><nav className="gl-nav"><Link to={on.home} className="gl-back"><IconChevronLeft size={18} stroke={2} />Цели</Link></nav><Lone key={id} on={on} id={id} d={d} /></div>;
+  if (id) return <div className="gl"><nav className="gl-nav"><Link to={on.home} className="gl-back"><IconChevronLeft size={18} stroke={2} />Цели</Link></nav><div className="gl-deeds"><DeedRow key={id} on={on} id={id} d={row} open flip={() => void go(on.home)} /></div></div>;
   return (
     <div className="gl">
       {y.goals.length > 12 && <Search on={on} />}
@@ -199,9 +203,4 @@ export function Goals({ on, map }: { on: YardOn; map?: string }) {
       <Deeds on={on} g={y.top} all={y.top.own.map((d) => ({ d })).sort((a, b) => byRank(a.d, b.d))} />
     </div>
   );
-}
-/** Работа без цели на странице: поручение, вопрос или дело, которое кончилось давно. */
-function Lone({ on, id, d }: { on: YardOn; id: string; d?: YardRow }) {
-  const got = useCall(yardGet, { project: on.project, ticket: id }), c = got.data?.case;
-  return got.error ? <Failed error={got.error} retry={() => void got.refetch()} /> : c ? <div className="gl-deeds"><div className="gl-deed open"><div className="gl-line"><span className="gl-title">{c.title}</span><Steps d={d ?? c} /><span className={`gl-step ${c.end ?? c.state}`}>{c.step}</span><span className="gl-who">{c.who && c.who !== HUMAN ? nameOf(c.who) : ""}</span><span className="gl-when">{ago(c.moved, on.now)}</span></div><More on={on} c={c} me={d ?? c} /></div></div> : <div className="sh-wait" />;
 }

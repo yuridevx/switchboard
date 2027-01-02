@@ -320,4 +320,14 @@ describe("все дела проекта", () => {
     expect(await x.as(R, "yard.get", { full: "дальше" })).toMatchObject({ ok: false, error: "bad_input" });
     expect(x.need<{ page?: object }>(await x.as(R, "yard.get", { page: true })).page).toBeDefined();
   });
+  // чьё: слово владельца 2 янв. 2027 — десятки снятых и дублей закрывали собой работу; снятое ищут
+  it("странице — живое и сделанное; снятое и дубль — поиском и по номеру", async () => {
+    const x = await moored(), [live, made, cut, dup] = [await x.does(R, { do: "case", title: "Забор" }), await x.does(R, { do: "case", title: "Забор у реки" }), await x.does(R, { do: "case", title: "Забор в поле" }), await x.does(R, { do: "case", title: "Забор снова" })];
+    await x.answers(made, "готово", { all: true });
+    await x.does(R, { do: "drop", ticket: cut, line: "не нужно" });
+    await x.does(R, { do: "drop", ticket: dup, into: live, line: "то же" });
+    expect((await x.page()).cases.map((c) => [c.id, c.end])).toEqual([[live, undefined], [made, "done"]]);
+    expect(x.need<{ cases: { id: string }[] }>(await x.s.ask("yard.get", { project: "site", find: "забор" })).cases.map((c) => c.id).sort()).toEqual([live, made, cut, dup]);
+    expect([(await x.get(cut)).end, (await x.get(dup)).end]).toEqual(["dropped", "dup"]);
+  });
 });
