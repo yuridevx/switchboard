@@ -178,6 +178,35 @@ describe("что осталось смыслом", () => {
     const more = await x.does(A, { do: "case", title: "Ряд", tag: "misc", to: A, in: "5h" });
     await x.does(A, { do: "edit", ticket: more, tag: "fight" });
   });
+  // чьё: совет prod181, 2 янв. 2027, 208 и 209 — дело завели мелким, а правки ещё нет: условия цели действуют, и снять их нельзя ни разом, ни в два шага
+  it("мелкое вступит с правкой, а до неё та, что делает дело, условий цели не снимает — и назвав правку, тоже; свои строки уточняет и правку называет сама", async () => {
+    const EYE = { text: "вид сверен", ask: "session" }, LATE = { ...SELF, code: true }, tags = [{ name: "road", ready: [EYE] }, { name: "code", ready: [{ ...EYE, code: true }] }], no = { ok: false, error: "bad_input", why: expect.stringContaining("вид сверен (session)") };
+    const x = await moored({ tags }), id = await x.does(R, { do: "case", title: "Столб", tag: "road", ready: [LATE] }), rows = async () => (await x.get(id)).ready.map((l) => l.text), off = { do: "edit", ticket: id, tag: "project", ready: [] };
+    await x.run();
+    expect(await rows()).toEqual(["вид сверен", "Мелочь"]);
+    for (const f of [off, { ...off, links: ["team/site#7"] }, { do: "edit", ticket: id, tag: "project" }]) expect(await x.act(W, f)).toMatchObject(no);
+    await x.does(W, { do: "edit", ticket: id, ready: [{ ...LATE, text: "столб цел" }] });
+    await x.does(W, { do: "edit", ticket: id, links: ["team/site#7"] });
+    expect(await rows()).toEqual(["столб цел"]);
+    expect(await x.act(W, { ...off, links: [] })).toMatchObject(no);
+    // условие о коде у мелкого не действует ни до правки, ни с ней: терять нечего
+    const code = await x.does(R, { do: "case", title: "Забор", tag: "code", ready: [LATE] });
+    await x.run();
+    await x.does("site-y2@laptop", { do: "edit", ticket: code, tag: "project" });
+  });
+  // чьё: совет prod181, 2 янв. 2027, Y1 и Y2
+  it("сдала с правкой — ссылку на неё не снимает: строки о коде погасли бы; ведущая, что дело брала и отдала, цель меняет", async () => {
+    const x = await moored({ tags: [{ name: "road", lead: {}, ready: [{ text: "вид сверен", ask: "session", code: true }] }, { name: "way", lead: {} }] }), id = await x.does(R, { do: "case", title: "Столб", tag: "road" });
+    await x.run();
+    await x.does(W, { do: "done", ticket: id, line: "сделала", links: ["team/site#7"] });
+    await x.run();
+    expect(await x.act(W, { do: "edit", ticket: id, links: [] })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("вид сверен (session, code)") });
+    await x.does(W, { do: "edit", ticket: id, links: ["team/site#8"] });
+    const own = await x.does(L, { do: "case", title: "Забор", tag: "road", to: L });
+    expect(await x.act(L, { do: "edit", ticket: own, tag: "way" })).toMatchObject({ ok: false });
+    await x.does(L, { do: "task", ticket: own, to: ".yard", title: "пусть делает работница" });
+    await x.does(L, { do: "edit", ticket: own, tag: "way", line: "это про дорожку" });
+  });
   it("команду срока ставит только та, на чьей машине она пойдёт; чужой срок её команды не снимает", async () => {
     const x = await yard(), when = { run: "ready", for: "30s", every: "5m" }, wait = await x.does(B, { do: "task", to: B, title: "жду сборку", in: "5h", or: "гляну" }), again = { do: "task", ticket: wait, to: B, line: "уточни", in: "1h", or: "гляну", when };
     expect([await x.act(H, again), await x.act(H, { do: "say", ticket: wait, in: "1h", or: "гляну", when })]).toEqual(Array(2).fill(expect.objectContaining({ ok: false, error: "bad_input" })));

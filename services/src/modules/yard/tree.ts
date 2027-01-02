@@ -75,14 +75,15 @@ export function handFor(g: Goal, who: "worker" | "judge" | "lead", root: Pick<Sp
 export const tagsFor = (hand: SessionDef, ...goals: (Goal | undefined)[]): string[] | undefined => (hand.tags ? [...new Set([...hand.tags, ...goals.flatMap((g) => (g && g.up ? g.tag : []))])] : undefined);
 
 type Rows = { tag: string; place?: string | null; ready: ReadyLine[]; links?: string[] };
-/** Строки «готово» дела, действуют они сейчас или нет: проект, цели сверху вниз, цель места правки, свои; у мелкого дела — одни свои: only при строке, которая действует. */
-export function rowsOf(tree: Tree, c: Rows): Line[] {
-  if (c.ready.some((l) => l.only && (!onCode(l) || editsOf(c.links ?? []).length))) return c.ready;
+/** Строки «готово» дела, действуют они сейчас или нет: проект, цели сверху вниз, цель места правки, свои; у мелкого дела — одни свои: only при строке, которая действует. named — названа ли правка. */
+export function rowsOf(tree: Tree, c: Rows, named = (c.links ?? []).some(isEdit)): Line[] {
+  if (c.ready.some((l) => l.only && (named || !onCode(l)))) return c.ready;
   const g = tree.of.get(c.tag) ?? tree.top, seat = seatOf(tree, c.place ?? undefined), from = (x: Goal): Line[] => (x.own.ready ?? []).map((l) => ({ ...l, from: x.tag }));
   return [...upward(g).reverse().flatMap(from), ...(seat && !upward(g).includes(seat) ? from(seat) : []), ...c.ready];
 }
-/** Условия цели и места, по которым дело примут, когда назовут правку, — словами с ответчиком; у мелкого их нет. */
-export const goalRows = (tree: Tree, c: Omit<Rows, "tag"> & { tag: string | null }): string[] => (c.tag === null || c.ready.some((l) => l.only) ? [] : rowsOf(tree, { ...c, tag: c.tag }).flatMap((l) => (l.from ? `${l.text} (${[l.ask, l.plan && "plan", l.code && "code"].filter(Boolean).join(", ")})` : [])));
+const goalRows = (tree: Tree, c: Rows, named: boolean): string[] => rowsOf(tree, c, named).flatMap((l) => (l.from && (named || !onCode(l)) ? [`${l.text} (${[l.ask, l.plan && "plan", l.code && "code"].filter(Boolean).join(", ")})`] : []));
+/** Условия цели и места, которые правка дела снимает, — словами с ответчиком: пока правка кода не названа, когда названа — и когда её убрали. Назвать её — не снять: с нею вступает мелкое. */
+export const lostRows = (tree: Tree, was: Rows, now: Rows): string[] => [...new Set([[false, false], [true, true], ...((was.links ?? []).some(isEdit) && !(now.links ?? []).some(isEdit) ? [[true, false]] : [])].flatMap(([had, has]) => { const left = goalRows(tree, now, has!); return goalRows(tree, was, had!).filter((l) => !left.includes(l)); }))];
 /** Замысел принимают раньше правок, и о них он не бывает: чем такая строка негодна. */
 export const badPlan = (l: ReadyLine): string | undefined => (l.plan && (l.code || l.ask === "pr") ? `plan и ${l.code ? "code" : "ask: pr"} вместе не бывают: замысел принимают раньше, чем есть правка. Нужно и то и другое — две строки` : undefined);
 /** Строка о коде: действует, когда правка названа. */

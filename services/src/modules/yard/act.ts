@@ -9,7 +9,7 @@ import { add, after, answerOp, askText, broughtOps, BUMP, callPass, type Case, c
 import { machineText, pastOf, report, unread } from "./calls.ts";
 import { answered, isWork, keyOf, lastWork, opened, SAID, saidOf, sentAt, unsettled } from "./flow.ts";
 import { rowOf } from "./read.ts";
-import { badPlan, type Goal, goalRows, isEdit, leadOf as leadGoal, numbersIn, rowsOf, seatOf, upward, wantsEdit } from "./tree.ts";
+import { badPlan, type Goal, isEdit, leadOf as leadGoal, lostRows, numbersIn, rowsOf, seatOf, upward, wantsEdit } from "./tree.ts";
 import { kept, was } from "./words.ts";
 import { doerOf, ENDS, endsIn, mainOf } from "./world.ts";
 
@@ -386,8 +386,8 @@ const ACTIONS: Record<YardDo, (c: Call) => Promise<Answer>> = {
     // повторили прежнее — не правка: иначе вопрос человеку задали бы заново, а круги начали бы счёт
     const named = (["title", "gist", "ready", "tag", "place", "pace", "links", "urgent"] as const).filter((k) => i[k] !== undefined), set: NonNullable<Edit["set"]> = Object.fromEntries(named.filter((k) => JSON.stringify(i[k]) !== JSON.stringify(f.c[k])).map((k) => [k, i[k]]));
     if (i.in !== undefined) set.after = now + termMs(i.in);
-    // принимает не та, что делала: строк цели и места дело по её слову не теряет, чем бы она их ни снимала
-    const hers = !me.human && !c.spoke && (f.c.who === me.who || f.tasks.some((t) => isWork(t) && t.who === me.who)), stay = hers ? goalRows(y.tree, { ...f.c, ...set }) : [], gone = hers ? goalRows(y.tree, f.c).filter((l) => !stay.includes(l)) : [];
+    // принимает не та, что делала: строк цели и места дело по слову той, у кого оно в руках или кто его сдал, не теряет, чем бы она их ни снимала. Отдала несделанным — оно уже не её
+    const was = { ...f.c, tag: f.c.tag! }, hers = f.c.tag !== null && !me.human && !c.spoke && (f.c.who === me.who || f.tasks.some((t) => isWork(t) && t.who === me.who && (t.over === null || t.end === "done"))), gone = hers ? lostRows(y.tree, was, { ...was, ...set, tag: set.tag ?? was.tag }) : [];
     if (gone.length) throw bad(`ты это дело делаешь, а правка снимает с него условия цели: ${gone.join("; ")}. Такую правку делает ведущая или другая сессия, у которой дела не было, — скажи, зачем: do "say"`);
     if (!named.length && i.in === undefined) throw bad("переписать нечего: title, gist, ready, tag, place, pace, links, in, urgent");
     if (!Object.keys(set).length && !i.line && !i.machine) return done(c, f.c.n, { notes: [{ sign: "уже так", text: `${id} таким и было: ничего не изменилось` }] });
