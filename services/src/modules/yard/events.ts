@@ -171,7 +171,7 @@ export async function turn(ctx: Ctx, i: { project: string; serial: string; gone?
 
 /** Первая задача дочери — поручением от открывшей её сессии: везёт её проход. word — слово человека, по которому её дали. */
 export async function give(ctx: Ctx, i: InputOf<typeof workGive>): Promise<{ id: string }> {
-  const p = placeIn(ctx, i.project), y = await acting(p), sessions = await y.sessions(), serial = (c: string) => { const s = sessions.find((x) => x.callsign === c); if (!ours(p, s)) throw new Refusal("not_given", `сессии ${c} в проекте нет`); return s.serial; };
+  const p = placeIn(ctx, i.project), y = await acting(p), sessions = await y.everyone(), serial = (c: string) => { const s = sessions.find((x) => x.callsign === c); if (!ours(p, s)) throw new Refusal("not_given", `сессии ${c} в проекте нет`); return s.serial; };
   const asker = serial(i.asker), who = serial(i.to), spoke = await spoken(ctx, sessions, p.project, i.word, i.asker, "в дело"), now = Date.now();
   const r = await p.d.batch([...addOps({ title: i.title, machine: i.text, asker, by: i.asker, human: !!spoke }, { tasks: [{ kind: "do", who, by: asker, text: i.title }], lines: spoke ? [{ by: spoke.by, text: `${i.title} (${spoke.ref})` }] : [] }, now), BUMP]), n = Number(r[0]![0]!.n);
   ctx.after(callPass(p, now).then(() => history(y, { msg: "case", kind: "errand", n, who: i.asker, text: i.title, data: { to: i.to } })));
