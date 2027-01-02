@@ -611,7 +611,9 @@ export function kit(o) {
        *  номер и время запуска: тот же процесс — те же слова; записи нет — who так и говорит, а pid нет. */
       async proc() {
         const { serial } = await row();
-        const out = await node(machine, `const f=(process.env.SB_HOME??os.homedir()+"/.switchboard2/${o.fleet}")+"/procs/${PROC_FILES.record.replace("{id}", serial)}";if(fs.existsSync(f)){const {pid,start,programs}=JSON.parse(fs.readFileSync(f,"utf8"));process.stdout.write(JSON.stringify({pid,start,programs}))}`);
+        // bash, а не Node: в отдельном месте Node на пути нет. Ключ держателя с машины не уходит
+        const { code, out } = await shell(machine, { shell: "bash", script: `f="\${SB_HOME:-\${USERPROFILE:-$HOME}/.switchboard2/${o.fleet}}/procs/${PROC_FILES.record.replace("{id}", serial)}"; if [ -f "$f" ]; then sed -E 's/"key": *"[^"]*"/"key":""/' "$f"; fi` });
+        if (code) throw new Failed(`запись о процессе ${cs} не прочитана: ${short(out)}`);
         if (!out) return { who: "процесса нет" };
         const { pid, start, programs } = JSON.parse(out);
         return { pid, who: `${programs.filter((p) => p.name !== "holder").map((p) => `${p.name} ${p.version}`).join(", ")}, процесс ${pid}, запущен ${new Date(start).toISOString()}` };

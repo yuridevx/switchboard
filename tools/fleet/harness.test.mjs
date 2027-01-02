@@ -967,10 +967,10 @@ test("процесс сессии — по записи держателя: чу
   c.after(() => fs.rmSync(home, { recursive: true }));
   fs.mkdirSync(path.join(home, "procs"));
   const file = path.join(home, "procs", serial + ".json");
-  const holds = (pid, start) => fs.writeFileSync(file, JSON.stringify({ id: serial, holder: pid - 1, pid, start, programs: [{ name: "holder", version: "ab" }, { name: "claude", version: "0.3.357" }] }));
+  const holds = (pid, start) => fs.writeFileSync(file, JSON.stringify({ id: serial, holder: pid - 1, pid, start, key: "тайна", programs: [{ name: "holder", version: "ab" }, { name: "claude", version: "0.3.357" }] }));
   const s = stand(), seen = [];
   // скрипт машины исполняется по-настоящему: его вход — папка флота на диске
-  s.transport.call = ((call) => async (f) => (f.type !== "shell.run" || f.script.includes("tmpdir") ? call(f) : { type: "reply", id: f.id, ok: true, result: { run: "r", state: "done", out: execFileSync(process.execPath, ["--input-type=module", "-e", f.script], { env: { ...process.env, SB_HOME: home }, encoding: "utf8" }) } }))(s.transport.call);
+  s.transport.call = ((call) => async (f) => (f.shell !== "bash" ? call(f) : { type: "reply", id: f.id, ok: true, result: { run: "r", state: "done", out: execFileSync("bash", ["-c", f.script], { env: { ...process.env, SB_HOME: home }, encoding: "utf8" }) } }))(s.transport.call);
   // часы стенда стоят: настоящий процесс ждут по его событиям
   const code = await s.t.run(async (t) => {
     const x = await t.session({ name: "pr" });
