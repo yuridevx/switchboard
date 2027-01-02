@@ -166,7 +166,7 @@ const CaseBrief = YardRow.pick({ id: true, tag: true, title: true, state: true, 
 
 export const yardGet = request("yard.get", {
   owner: "yard", target: "service", atHand: true, reads: true, hidden: ["page"], long: { list: "cases" },
-  tool: "Работа проекта на Верфи: цели и дела. Без полей — mine: твои открытые задачи; goals: чем заняты и что следующее по порядку, прочее — счётом. tag — одна цель: её число, чем держится (cells), цели под ней, дела; project — весь проект. ticket — дело целиком: «готово» с ответами, задачи, хронология; и прежний тикет — w41. find — слова, и у законченных. full — все открытые дела строками, с tag — его ветки; cut — вошло не всё: дальше full: номер последнего. Бери перед работой: не делают ли это уже.",
+  tool: "Работа проекта на Верфи: цели и дела. Без полей — mine: твои открытые задачи; goals: чем заняты и что следующее по порядку, прочее — счётом. tag — одна цель: её число, чем держится (cells), цели под ней, дела; project — весь проект. ticket — дело: «готово» с ответами, задачи, хронология; длинное — свежим концом, с full: true — всё; и прежний тикет — w41. find — слова, и у законченных. full — все открытые дела строками, с tag — его ветки; cut — вошло не всё: дальше full: номер последнего. Бери перед работой: не делают ли это уже.",
   example: { tag: "sekhema" },
   /** full — с ticket: дело со всей историей прежнего тикета; без него — открытые дела по порядку номеров, номер — только те, что после него. page — ответ для страницы: все цели и открытые дела */
   input: z.object({ project: z.string().optional(), tag: z.string().optional(), ticket: z.string().optional(), find: z.string().min(1).optional(), full: z.union([z.literal(true), z.string()]).optional(), page: z.literal(true).optional() }),
