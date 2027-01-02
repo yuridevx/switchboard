@@ -147,7 +147,7 @@ shotsBy(async (env, fleet, project) => {
     const mine = parts.filter((p) => p.name === r.name), first = mine[0], last = mine.at(-1);
     // вне цели большие — цель «не больше»: худшие в конце
     if (last?.out && !first?.out) mine.reverse();
-    return [r.name, { ...(r.value === null ? {} : { value: r.value, at: r.at!, out: !!r.out }), ...(at.has(r.name) ? { crossed: at.get(r.name)! } : {}), ...(r.asked === null ? {} : { quiet: r.why ?? "" }), ...(mine.length ? { parts: mine.map((p) => ({ key: p.key, value: p.value, at: p.at, out: !!p.out })) } : {}) }];
+    return [r.name, { ...(r.value === null ? {} : { value: r.value, at: r.at!, out: !!r.out }), ...(at.has(r.name) ? { crossed: at.get(r.name)! } : {}), ...(r.asked === null ? {} : { quiet: r.why ?? "" }), ...(quietOf(r) === "early" ? { early: true as const } : {}), ...(mine.length ? { parts: mine.map((p) => ({ key: p.key, value: p.value, at: p.at, out: !!p.out })) } : {}) }];
   }));
 });
 
