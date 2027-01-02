@@ -22,6 +22,8 @@ describe("чужое дело", () => {
     await x.run();
     expect([heard(W).join(), (await x.get(id)).tasks.at(-1)!.or]).toEqual([expect.stringMatching(/helper@laptop — ждёт до .*глянь на столб\nвезут краску/), "глянь на столб"]);
     await x.does(H, { do: "drop", ticket: id, line: "столба нет" });
+    // «снято» она слышит раньше, чем её уберут: час спустя то и другое пришлось бы на один проход
+    await x.run();
     await later(x, HOUR);
     expect(heard(W).join()).toMatch(/helper@laptop — снято: столба нет/);
     expect(heard(L).join()).toMatch(/правили другие[^]*переписала: суть — старый снесли[^]*сняла — столба нет/);
