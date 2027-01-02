@@ -63,7 +63,8 @@ describe("имя и место", () => {
     expect([x.row(J), x.row(W)?.state, (await x.get(id)).step]).toEqual([undefined, "idle", expect.stringContaining("правка слита — «рано»")]);
     await x.does(W, { do: "say", ticket: id, line: "ещё одна", links: ["team/site#8"] });
     await x.run();
-    expect([x.row(J)?.state, (await x.get(id)).who]).toEqual(["idle", J]);
+    // у новой и имя новое: сказанное прежней до неё не дойдёт
+    expect([x.row(J), x.row("site-y1-judge-2@laptop")?.state, (await x.get(id)).who]).toEqual([undefined, "idle", "site-y1-judge-2@laptop"]);
   });
 });
 

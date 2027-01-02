@@ -200,10 +200,10 @@ export function deedOf(tree: Tree, { c, tasks, answers }: Full): Deed {
   const holds = c.bid === null && ready.every((l) => { const a = live.get(keyOf(l)); return a?.word === "yes" && (!!l.plan || a.at >= sent); });
   return { ready, tasks, answers: live, after: c.after, decided: c.decided, bid: c.bid !== null, good: holds ? c.good : null, terms: termsOf(goalOf(tree, c.tag), c.pace) };
 }
-/** Имя сессии, которую открывают на задачу дела: его номер, а у приёмки — и кто отвечает: назвала строка модель — её словами. От прежних задач дела имя не зависит. */
-export function seatName(project: string, { c }: Pick<Full, "c">, t: Pick<Task, "kind" | "row">): string {
-  const model = askOf(t.row ?? "").replace(/^session:?/, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 32).replace(/-$/, "");
-  return [caseId(project, c.n), ...(t.kind === "judge" ? ["judge"] : []), ...(model ? [model] : [])].join("-");
+/** Имя сессии, которую открывают на задачу дела: его номер, а у приёмки — и кто отвечает: назвала строка модель — её словами. Место прежней у того же ответчика занято ею: следующая — вторая. */
+export function seatName(project: string, { c, tasks }: Pick<Full, "c" | "tasks">, t: Pick<Task, "kind" | "row">): string {
+  const model = askOf(t.row ?? "").replace(/^session:?/, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 32).replace(/-$/, ""), before = new Set(tasks.slice(0, tasks.findIndex((x) => x === t)).flatMap((x) => (t.kind === "judge" && x.kind === "judge" && x.who && askOf(x.row!) === askOf(t.row!) ? x.who : []))).size;
+  return [caseId(project, c.n), ...(t.kind === "judge" ? ["judge"] : []), ...(model ? [model] : []), ...(before ? [before + 1] : [])].join("-");
 }
 /** Место ли это задачи t: сессию открыла Верфь под её именем — пока ответ машины в пути или потерялся, выдаёт её оно. Кто дело делал, тот его не принимает, и наоборот, а принимавшая за одного
  *  ответчика не отвечает за другого: это — по номеру, имя сменить можно. */

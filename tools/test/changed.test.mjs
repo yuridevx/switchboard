@@ -45,8 +45,8 @@ test("общее для пакетов, запуск проверки, ci.yml и
 
 test("матрица: часть на Linux, долгая — долями, зависящая от системы — ещё и на Windows", () => {
   assert.deepEqual(matrix(["host", "tools"]), [{ part: "host", os: "ubuntu-latest" }, { part: "tools", os: "ubuntu-latest" }, { part: "host", os: "windows-latest" }]);
-  assert.deepEqual(matrix(["services"]), ["1/3", "2/3", "3/3"].map((shard) => ({ part: "services", os: "ubuntu-latest", shard })));
-  assert.equal(matrix(PARTS).length, 16);
+  assert.deepEqual(matrix(["services"]), ["1/4", "2/4", "3/4", "4/4"].map((shard) => ({ part: "services", os: "ubuntu-latest", shard })));
+  assert.equal(matrix(PARTS).length, 17);
 });
 
 test("каждый файл репозитория правилам известен: «всё целиком» — только у названного общим", () => {
