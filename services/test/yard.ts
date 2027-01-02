@@ -80,7 +80,7 @@ export async function site(def: object = {}, sessions: SessionRow[] = [], projec
     if (m.speed.turn < Infinity) m.ends(callsign);
     return r;
   }, need = <T>(r: Reply): T => { if (!r.ok) throw new Error(`${r.error}: ${r.why}`); return r.result as T; };
-  const page = async () => need<{ page: { goals: YardGoal[]; cases: YardRow[]; asks: YardAsk[] } }>(await s.ask("yard.get", { project, full: true })).page;
+  const page = async () => need<{ page: { goals: YardGoal[]; cases: YardRow[]; asks: YardAsk[] } }>(await s.ask("yard.get", { project, page: true })).page;
   const sent = (type: string) => s.seen.delivered.filter((f) => f.type === type) as (Frame & { to: string; name?: string; text?: string; ticket?: string; spec?: SessionRow["spec"]; kind?: string; uuid?: string })[];
   return {
     s, repo, says, prs, broken, late, warns, outside, run, as, need, sent, m, row: m.row, put: m.put,

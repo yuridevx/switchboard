@@ -21,7 +21,7 @@ await check(async (t) => {
     checks: { fixed: { title: "починка на месте", at, run: fixed, for: "20s" } }, numbers: { bad: { title: "Бед в файле", goal: "= 0", every: "5s", tag: "bad", check: { at, run: count, for: "20s" } } },
   };
   t.defer(`проект ${P} и его папка`, async (go) => { const r = await go("project.remove", { project: P }); await go("session.remove", { to: `${P}-hands${at}` }); await go("session.remove", { to: cs }); await commit(t, repo, { [P]: null }, `уборка ${t.tag}`); return r; });
-  const deed = async (ticket) => (await t.must("yard.get", { project: P, ticket })).case, all = async () => (await t.must("yard.get", { project: P, full: true })).page;
+  const deed = async (ticket) => (await t.must("yard.get", { project: P, ticket })).case, all = async () => (await t.must("yard.get", { project: P, page: true })).page;
   /** Работник пришёл на дело, дело кончено — и его больше нет. ticket — номер дела или прежнего тикета; работник зовётся номером дела. */
   const over = async (ticket) => {
     const { id } = await deed(ticket), here = async () => (await t.must("fleet.list", { q: id })).sessions.some((s) => s.callsign === `${id}@${t.machine}`);
